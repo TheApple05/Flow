@@ -4,7 +4,7 @@
 
 ## Alpha 1
 
-[Watch stock and Flow side by side](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.1/comparison.mp4) · [Capped frame measurements](performance.md)
+[Watch stock and Flow side by side](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.1/comparison.mp4) Â· [Capped frame measurements](performance.md)
 
 ![Stock retains the supply while Flow drains the reservoir](comparison.png)
 

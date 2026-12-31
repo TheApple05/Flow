@@ -2,9 +2,9 @@
 
 [![Flow dam release video](preview.png)](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.2/Flow-dam.mp4)
 
-[Watch the public download run](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.2/Flow-dam.mp4) · [Measurements](download.json)
+[Watch the public download run](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.2/Flow-dam.mp4) Â· [Measurements](download.json)
 
-All six original release assets matched their staged hashes. The downloaded `Flow.hmod` hash was `3fdaa609ebfe77f4a76041a89d56690446ff2de6da831d30b462252c714b319d`. In a fresh isolated instance the stock launcher selected its identical cached native build. The downloaded package repeated the dam test at 1280×720, render distance 7. After closure the reservoir held 3,758 units and the village held 730. A server query put the boat at x = 5.83. After the spring started, the total reached 4,548 with 60 supplied.
+All six original release assets matched their staged hashes. The downloaded `Flow.hmod` hash was `3fdaa609ebfe77f4a76041a89d56690446ff2de6da831d30b462252c714b319d`. In a fresh isolated instance the stock launcher selected its identical cached native build. The downloaded package repeated the dam test at 1280Ã—720, render distance 7. After closure the reservoir held 3,758 units and the village held 730. A server query put the boat at x = 5.83. After the spring started, the total reached 4,548 with 60 supplied.
 
 For the recording, hide the HUD, select realistic water and high quality, build with `--build-only`, then use `/tp @s 5.5 83 112.5` and `horizon-ctl look-at 0 67 100` with the same socket. Run again with `--open-only --record`. The video plays real sampled screenshots at twice the recorded speed, with labels added in the lower margin. The updated capture script is on the development branch.
 
