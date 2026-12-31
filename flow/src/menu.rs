@@ -2,9 +2,28 @@
 //! commands and the server applies its normal permission checks to each one.
 use crate::surface;
 use mod_api::*;
+use std::sync::atomic::AtomicU64;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
-use std::time::Instant;
+use std::time::Duration;
+
+// The WebAssembly target has no OS monotonic clock. Both builds interpolate
+// against the same intervals reported by Horizon's frame time counter.
+static RENDER_TIME: AtomicU64 = AtomicU64::new(0);
+#[derive(Clone, Copy)]
+pub(crate) struct Moment(u64);
+impl Moment {
+    pub fn now() -> Self {
+        Self(RENDER_TIME.load(Ordering::Relaxed))
+    }
+    fn duration_since(self, earlier: Self) -> Duration {
+        Duration::from_nanos(self.0.saturating_sub(earlier.0))
+    }
+    pub fn elapsed(self) -> Duration {
+        Self::now().duration_since(self)
+    }
+}
+use Moment as Instant;
 
 const MOD: &str = "flow";
 static GUIDE: LazyLock<Mutex<Guide>> = LazyLock::new(Default::default);
@@ -87,15 +106,25 @@ pub fn observe(bytes: usize, cells: usize, drops: usize) {
         g.drops = drops;
     }
 }
-pub fn frame(e: &RenderLevelStageEvent<'_>) {
+pub fn frame(h: &dyn ClientHost, e: &RenderLevelStageEvent<'_>) {
     if e.stage != RenderLevelStage::AfterLevel {
         return;
     }
+    let nanos = h
+        .client_session()
+        .client_frame_stats()
+        .and_then(|s| s.frame_time_ns);
+    // Before the first completed frame only, progress interpolation but
+    // omit that sample from diagnostics and adaptive quality.
+    RENDER_TIME.fetch_add(nanos.unwrap_or(16_666_667), Ordering::Relaxed);
     let Ok(mut g) = GUIDE.try_lock() else { return };
     let now = Instant::now();
     let Some(old) = g.last.replace(now) else {
         return;
     };
+    if nanos.is_none() {
+        return;
+    }
     let dt = now.duration_since(old).as_secs_f64() * 1000.;
     if !dt.is_finite() || dt <= 0. {
         return;

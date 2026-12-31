@@ -1,10 +1,10 @@
 //! Turn the server's water samples into a continuous, depth-tested surface.
 //! The client never owns water. It interpolates between whole observations.
 use super::codec::{Bead, Picture, Sample, picture};
+use crate::menu::Moment as Instant;
 use crate::surf::{FREE, H, LANES, N, W};
 use mod_api::*;
 use std::sync::{LazyLock, Mutex};
-use std::time::Instant;
 
 const ID: &str = "flow:shore";
 const CORNERS: usize = (W + 1) * (H + 1);

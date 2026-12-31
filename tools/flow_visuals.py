@@ -27,7 +27,7 @@ impl Hooks for Visuals {
     manifest = files["horizon-mod.toml"].decode()
     manifest = manifest.replace('name = "Flow"', 'name = "Flow Visuals"')
     manifest = manifest.replace('side = "both"', 'side = "client"')
-    manifest = manifest.replace('Finite water, pressure-driven flow and protected springs for Horizon',
+    manifest = manifest.replace('Continuous surf, waterfalls, finite water and protected springs for Horizon',
                                 'Client-only water surface effects for servers without Flow')
     # Retain the same id and shader namespace. Installing both would
     # otherwise register the same commands and render every surface twice.

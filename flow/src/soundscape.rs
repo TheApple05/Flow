@@ -1,8 +1,9 @@
 //! Continuous, positional water sounds. Each emitter has its own noise and
 //! bubble resonator. No audio samples, files or microphone access are used.
+use crate::menu::Moment as Instant;
 use mod_api::*;
 use std::sync::{LazyLock, Mutex};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 pub const NAMES: [&str; 6] = ["fall", "surf", "creek", "spray", "bubbles", "rainfall"];
 const RANGE: [f32; 6] = [132., 72., 25., 31., 13., 23.];
