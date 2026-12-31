@@ -1,34 +1,271 @@
-# Flow roadmap
+# Flow development roadmap
 
-[Specification](Flow.md) · [Detailed acceptance checklist](flow-proof/coverage.md) · [Upstream](https://github.com/horizon-rust/horizon) · [Flow history](https://github.com/TheApple05/Flow/commits/flow)
+[Product specification](Flow.md) · [Alpha installation and recovery](https://github.com/TheApple05/Flow/blob/flow/FLOW-GUIDE.md) · [Public releases](https://github.com/TheApple05/Flow/releases) · [Development history](https://github.com/TheApple05/Flow/commits/flow)
 
-| Stage | Status | Required proof |
+**Current release · [0.1.0-alpha.3](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3) · Experimental**
+
+**Next playable goal · A breaking wave meets a working waterfall at Cascade Cove.**
+
+The alpha moves real water on stock Horizon, but the vanilla surface still dominates. Existing streams can drain, the last dedicated two-player test used alpha 2 and the alpha 3 FPS test failed. **Use a disposable save.**
+
+[Evidence](#current-evidence) · [Five milestones](#delivery-plan) · [Performance](#m4-performance-throughout-development) · [Release checks](#m5-standalone-release) · [Future work](#future-work) · [Engine dependencies](#engine-dependencies) · [Revisions](#revision-history)
+
+## Next playable goal
+
+Start with one rock shelf, one section of the main fall, a tide pool and the exposed and sheltered sides of the same outcrop. Keep the old basin and village fixtures as controls.
+
+1. **Save a repeatable starting point.** Record the world recipe, source rates, gate state, tide, time, weather, camera route and input sequence. Capture stock Horizon, the alpha and the new candidate. Establish the empty native and disabled comparisons before attributing costs to water.
+2. **Make one interaction convincing.** Let a swell meet freshwater, curl over the shelf, entrain bubbles and return as backwash. Follow one trail of foam. Wade into the pool. Move a rock and redirect the fall. The impact, current, sound, spray and wet line should move with it.
+3. **Try to disprove the result.** Turn optical effects off. The water must still change shape and move objects. Close the feed and reconcile what remains. Check both players' views, inspect a submerged camera and time the same route with capture disabled. Keep the first side-by-side comparison with the rock pool reference.
+4. **Keep the standalone path working.** Repeat the dedicated gate test with two clients using the public alpha 3 gameplay package as a baseline, then on the candidate. Label any capability that only runs in the experimental fork. Record its smallest missing stock interface and the test that will retire the dependency.
+
+Expand to the rest of the watershed after this interaction works in play. Continue the performance and standalone checks through every milestone.
+
+## Current evidence
+
+The results below are attached to specific versions. [Original acceptance notes](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/coverage.md) and [test instructions](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/README.md) remain available. Counts in alpha measurements are **eighths of a block**. The new solver must exceed that precision.
+
+| What ran | Observed result | Limit of the evidence |
 | --- | --- | --- |
-| 1. Finite water | [Basin and two clients passed](flow-proof/README.md) | Published alpha 1 repeated the gate with a stock and disabled [comparison](flow-proof/performance.md). [Both operators, unload and restart](flow-proof/dedicated.md) passed on alpha 2 |
-| 2. Living worlds | [Regional and automatic tests](flow-proof/dam/README.md) | Spring diversion, fixed ocean, canal isolation, pressure fountain, saved dam, rain and cross-chunk drop passed. [Real ocean, ice, groundwater, survival buckets and held water](flow-proof/alpha3/README.md) passed. Need robust natural supplies, existing-world conversion and long-distance validation |
-| 3. Gameplay and appearance | Partial | Boat crossed the dam. Three local styles rendered. [Client-only effects on a stock server](flow-proof/alpha3/README.md) passed. Need full roll and inversion, extreme waves, live hazard tests, stronger optics and motion comparisons |
-| 4. Performance | [Uncapped regression](flow-proof/uncapped.md) | The average FPS target failed in both closed and opening tank tests. An empty mod lost over 20% too. Server load, hardware tiers and engine parity remain open. |
-| 5. Standalone distribution | [Standalone prerelease](FLOW-GUIDE.md) | Client, dedicated server save, restart, disable, re-enable, removal and recovery tested on copies. [Two-client dedicated test](flow-proof/dedicated.md) passed on alpha 2. Cross-platform installs remain open |
-| Future | Deferred | Configurable erosion and damage, disabled by default |
+| [Alpha 1 basin](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/README.md) and [comparison](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/performance.md) | The packaged client kept 800 units through the gate test and reached 860 with 60 supplied. Development LAN and restart checks also ran. | The capped comparison cannot establish FPS parity. A jet cell was missing in one earlier restore check. |
+| [Alpha 2 dedicated server](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/dedicated.md) | Two independent clients operated both gates. The dam retained 4,488 units and 730 remained downstream after closure. Rejoin, travel and restart agreed with the supply counts. Village solids stayed intact. | Loopback on one PC. When both players left, unloaded water paused. Retest the pair on alpha 3 and every release candidate. |
+| [Alpha 2 hydraulic tests](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/dam/README.md) | Spring diversion, fixed ocean return flow, canal isolation, rain, pressure fountain and cross-chunk drop ran. A submerged pipe lifted 16 of 80 units to a collector. | Selected fixtures cover short distances. Long rivers, complete seasons and automatic preservation remain open. |
+| [Alpha 3 gameplay](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#public-download-verification) and [52 passing tests](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/unit.txt) | The downloaded package conserved 4,488 through the breach and closure, left 720 downstream and reached 4,524 after 36 entered. A boat reached x = 5.83. Survival buckets, feather versus iron and a 6,776-unit underwater TNT test ran. | Transport and wave motion were observed. Full hull orientation, righting, blast pressure and drowning still need gameplay proof. The [dam clip](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/Flow-dam.mp4) plays sampled frames at twice capture speed. |
+| [Alpha 3 hydrology](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#natural-coast-and-persistence) | A registered real coast supplied 32 units. A closed canal held 29, with 11 displaced units across two locations saved and released after restart. Another test accounted for 40 liquid and 32 frozen units out of 72, plus separate recharge and seepage. | Coastal permission is tied to a coordinate. Disconnection after edits needs detection. Queues can stall or lose pending work. |
+| [Alpha 3 distribution](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md) | All eight public assets matched SHA-256 on download. Two fresh Windows instances reused matching native build caches. A dedicated export reopened a save without clients. A stock client reopened a copy after removal. [Visuals joined a stock server](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#server-without-flow). | Cold installation, additional platforms, two players on this dedicated build and other server implementations remain open. Disabling or removing Flow can change levels immediately. |
+| [Alpha 3 uncapped comparison](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/uncapped.md#published-alpha-3) | **Failed.** Average FPS fell **25.16% closed** and **24.49% opening** against stock. Installed but disabled lost 22.96% and 21.35%. | Fifteen Windows RTX 3090 offscreen trials at 960 × 540 on a light workload. This does not predict other devices or isolate the solver's cost. |
 
-## Baseline
+**Alpha rendering.** The three [style captures](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/dam/README.md#local-styles) show a local overlay on the stock surface. The [client code](https://github.com/TheApple05/Flow/blob/flow/flow/src/surface.rs) limits the sample radius to 16 blocks and exposes Auto, Low, Medium and High. The six new graphics presets, six world modes and replacement renderer are design targets.
 
-- Initial upstream lookup `a9595eebd18cc9e775a53171b5ce681069810837`. Integration started at `73759eb175c3b6fb91acdf0f664287be52e1b7d7` after upstream advanced during setup.
-- Runtime candidate [signed SDK 66610a2](https://github.com/horizon-rust/horizon/releases/tag/sdk-66610a21ef0f07dd79a9c333f58d96a10c3b4186) for 26.4.1. The fork continues to track main independently of the published SDK.
-- [Scheduled fluid tick hook](https://github.com/horizon-rust/horizon/pull/31794) merged at `b3cc7b17f3270723d7ed90ae2e3c53a913c58c36`. [Fluid registry indexing](https://github.com/horizon-rust/horizon/pull/32019) merged at `50b99d440d77844658f4ce1c4294dda0b8fd6761`. [Model overrides](https://github.com/horizon-rust/horizon/pull/30715) merged at `c911b0ee7e699d0cacafbd58f68b683f4551eb6f`.
-- Integrated `a37f5f3d8a87acb4f854ce895e72d15967beb567` at `9e7b5626ea60919f96d509c73f3c27ed9d9f9972`. The four upstream splits left Flow source and tests unchanged.
-- [First playable implementation](https://github.com/TheApple05/Flow/commit/0abe783e4a) used zero fork-only engine changes. [Entity forces and weather controls](https://github.com/TheApple05/Flow/commit/227afa013d) compiled with the stock SDK. The surface is a local overlay, and simulation covers one explicitly selected volume. See [the test notes](flow-proof/README.md) for limits.
+**Alpha operating limits.** Both regional and automatic simulation start inactive. One selected Overworld volume can contain up to 4,096 cells including solids. Separate automatic updates cover loaded areas and can stop at unloaded edges. Only air and simple water participate. Partial shapes act as walls. A full sealed region can fail to place displaced water. Check held reserves before removal. Preserve a whole-save backup.
 
-- Upstream client, mod and renderer file splits through `a7f300370f285a5aa0c2f00be90f52b9a212fb78` and `fbc79840a77ce5da368030e4471ab0f0b67fbfe0` integrated at `85b259c60634bf10eee9f6094fb3c6c4bbcad175`. No change in Flow source. [Try the packaged basin](FLOW-GUIDE.md).
+**Alpha installation.** [Flow.hmod](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/Flow.hmod) is the gameplay project. [Flow-Visuals.hmod](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/Flow-Visuals.hmod) is client-only. They share an ID. Choose separate instances. A stock server refused the gameplay package even with simulation disabled. Both packages are unsigned native code. Follow the [guide](https://github.com/TheApple05/Flow/blob/flow/FLOW-GUIDE.md) to check the [digests](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/SHA256SUMS.txt), review the code, extract and build with explicit trust through the stock launcher. Dropping the archive into a mods folder was insufficient on the tested build.
 
-- [Alpha 1](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.1) released from `cf556b9ff2ed42b481572b85679b86ca3380475a`. [Download verification and comparison](https://github.com/TheApple05/Flow/commit/59f49d00d2efd1d1a2d39591760ceaba18500904).
-- [Alpha 2 source](https://github.com/TheApple05/Flow/commit/e3a81583c1bd2398f765edf2eb75d9109b130bc6) added event-driven catchments, four-phase sleep, server-owned hydrology reserves, hull motion and pressure fronts. The shader uses local surface samples and a damped wave field. The native test executable passed 40 tests. The launcher built standalone client and dedicated exports. [Gameplay results](flow-proof/dam/README.md).
-- Integrated `44dece07deaeb5ab3f42e49e5b14a8defc1c5c03` at `05913b942b768dec0333ae7a4cab0dbeb569aa53` and `9110e00f5250bd0bbf66026dd92e354e7c4b0091` at `0c4b9c28ae90a3667a744079646d9fd4b28bd534`. Motion and rendering files were split. The new internal motion paths are outside the public API used by Flow. Mod source was unchanged. Runtime evidence uses the signed nightly above.
-- Separate high-end, integrated GPU, other OS and server performance qualification remains open. Capped averages do not establish parity. Latency and crowded multiplayer still require testing. Existing automation may sleep indefinitely at a missing chunk or saturated queue until a new event or explicit wake.
+**Repository check.** At this baseline the [whole-tree check](https://github.com/TheApple05/Flow/blob/flow/tools/check_public_tree.py) flags Flow's existing [surface shader](https://github.com/TheApple05/Flow/blob/flow/flow/assets/flow/shaders/pipeline/surface.wgsl). The check treats unlisted `assets` directories as private. Resolve the classification of this mod-owned file while preserving the exclusions for game assets. Check both the full project and the exact changes being published.
 
-- [Alpha 2](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.2) released from `bdc937fb9f1c56653301c9f7257956afba901e05`. [Verified download](https://github.com/TheApple05/Flow/commit/9b6d364d3f) reproduced the dam. [Five rotated comparisons](flow-proof/uncapped.md) measured a significant regression against stock.
-- Upstream `3309515b326f3555935ee5ada38884486d02abf1` and `b55a7229915369cf5f72fa45b8edf10171eeaf15` integrated at `e64c6fdb5a0be26882e7b403f5f2b5dd9163f902`. Item, internal API generator, travel and command source splits left the public SDK pin and all mod files unchanged.
+## Delivery plan
 
-- [Alpha 3 gameplay source](https://github.com/TheApple05/Flow/commit/403312a2796c0264bc304366f0e7691b93bff6d0) passed 52 automated tests. [Gameplay evidence](flow-proof/alpha3/README.md) covers survival buckets, freezing, recharge, the natural sea, moving a boat, restarting a sealed canal, server export and visual-only support on a stock server. The release retains the signed SDK pin above. The mod packages themselves are unsigned. Source integration through upstream `b55a7229915369cf5f72fa45b8edf10171eeaf15` is separate from the runtime pin.
-- The earlier [renderer benchmark](flow-proof/uncapped.md) used `9ffbf73da5a8fd80e6f331f3a1ffd60838d2b879`. The subsequent change gives active automatic flows priority for four of every five updates. The measured scenes used a selected region with automatic simulation off. The queue is bounded and heavy world activity can still delay updates. No performance parity has been established.
-- [Public alpha 3 release](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3) at `c390d4f57993232934afe0ba56fac251f9b4dbcf`. [Download checks](flow-proof/alpha3/README.md#public-download-verification) passed in two new instances. A stock client reopened a save copy after removal. The [15-run public package comparison](flow-proof/uncapped.md#published-alpha-3) measured a 25.16% average FPS loss closed and 24.49% opening. No universal performance or final release claim.
+| Milestone | State | Next decision |
+| --- | --- | --- |
+| [M1 · Water in Horizon](#m1-water-in-horizon) | Basin demonstrated. Cove open. | Can the same water break, rejoin, move a player and conserve volume in the first cove scene? |
+| [M2 · Living worlds](#m2-living-worlds) | Partial regional tests | Can existing worlds keep their flows while players change them and leave the area? |
+| [M3 · Gameplay and appearance](#m3-gameplay-and-appearance) | Early interactions and overlay | Can players recognize each environment by its movement, light and sound on the same physics? |
+| [M4 · Performance throughout development](#m4-performance-throughout-development) | Failed on the measured workload | Where does the cost occur, and can it be removed while preserving quality and timing? |
+| [M5 · Standalone release](#m5-standalone-release) | Standalone prerelease | Does the exact public package pass the full set of checks on clean stock installations? |
+
+The numbered links below cover all 41 [design decisions](Flow.md). Each row gives a representative check and inherits the full linked requirement. **Partial** links to the smaller behavior demonstrated in the alpha. **Open** means the target still needs proof. **Failed** records a measured miss. Keep versioned passes even when a later build must repeat them. M4 starts with M1. Packaging, multiplayer, API design and save safety start there too.
+
+## M1 Water in Horizon
+
+**Repeat the basin before changing the model.** Start at different levels with the feed off. Open a submerged gate. Confirm pressure-driven equalization, total volume and levels independently of the server counter. Close it, enable a protected waterfall and count its inflow. Let both operators open and close the gate. Unload, reconnect and restart. Retain the stock comparison, short gameplay footage and launcher-built client and server packages. Reuse the [basin](https://github.com/TheApple05/Flow/blob/flow/tools/flow_basin.py) and [two-player](https://github.com/TheApple05/Flow/blob/flow/tools/flow_pair.py) checks.
+
+| Requirement | State | Evidence needed to close it |
+| --- | --- | --- |
+| [41 Architecture](Flow.md#41-three-layers-and-one-standalone-mod) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#dedicated-export-and-master-switch) | Build the same scenario in the experimental fork and a clean stock instance. List every difference and its removal test. Keep reusable engine changes separate. |
+| [37 Joint development](Flow.md#37-build-the-physics-and-the-experience-together) | Open | For each material change, compare the same Cove run for motion, water balance, rendered quality, sound, player response, server agreement and cost. |
+| [20 Primary scene](Flow.md#20-where-freshwater-meets-surf) | Open | Follow one freshwater plume through incoming surf, tidal pools, backwash and a second crest. Retain waterline and submerged views. |
+| [21 Art direction](Flow.md#21-the-landscape) | Open | Show the forest, moss, mist and sharply cubic coast using ordinary lighting and default Minecraft assets with external shaders absent. |
+| [39 Cove geography](Flow.md#39-cascade-cove) | Open | Survey the 150–250 block relief and main drop over 100 blocks. Traverse lake, valley, cliffs, caves, shelves, islands, beaches and deep water. Check playable building space. |
+| [01 Hybrid geometry](Flow.md#01-continuous-surfaces-and-breaking-water) | Open | Show calm surface, curling crest, separated sheet, droplets and reunion with optics disabled. Change an obstacle mid-flow. Check continuity and volume through both transitions. |
+| [02 Water states](Flow.md#02-volume-motion-and-composition) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#bucket-freezing-held-water-and-groundwater) | Resolve a sub-eighth film and small displacement. Mix fluids of different composition, entrain air, settle mud and cycle water through freezing, thaw and vapor. Reconcile each store. |
+| [04 Surface replacement](Flow.md#04-replace-the-water-surface) | Open | Capture matching banks, falls and underwater views. No tiled water showing through, double faces or cracks. Disable Flow and verify ordinary rendering returns. |
+
+**First deliverable.** Publish the repeatable scene recipe, comparison clips at normal speed, water totals, timings and package compatibility. Keep the wider world under development while recording which parts of the Cove remain unfinished.
+
+## M2 Living worlds
+
+**Protect existing worlds before broad activation.** Start from copies of old generated terrain and player builds. Save a before-and-after source map, expected routes, storage, compatibility choices and rollback instructions. Prove an ambiguous fountain survives the preview unchanged. A depleted pool and a protected stream must be distinguishable after a restart.
+
+| Requirement | State | Evidence needed to close it |
+| --- | --- | --- |
+| [11 Persistent supplies](Flow.md#11-protect-the-supply-of-existing-flows) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/coverage.md#water-model) | Test a natural spring, stream, river, cave flow, waterfall and player fountain through drought, diversion, damming, release and reload. Remove one protection independently. Confirm a drained pond stays empty. |
+| [09 Small-scale water](Flow.md#09-water-smaller-than-a-block) | Open | Let drops merge, run down a wall, cling to an edge, drip into a puddle and soak in or evaporate. Account for fractions retained, transferred and removed. |
+| [22 Block contacts](Flow.md#22-contact-with-minecraft-blocks) | Open | Route water through the open parts of stairs, slabs, a fence and waterlogged shapes. Compare glass, soil, rock and leaves through wetting and drying. Inspect the last wave mark. |
+| [10 Weather cycle](Flow.md#10-weather-and-the-water-cycle) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#bucket-freezing-held-water-and-groundwater) | Run rain, runoff, saturation, groundwater recharge, seepage, snowmelt, evaporation, freeze and thaw. Compare soils. Trigger temporary falls and flood a valley. Toggle flooding and drought separately. |
+| [29 Unloaded water](Flow.md#29-water-beyond-loaded-chunks) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/dedicated.md) | Release a dam and leave for several game days. Compare upstream storage, arrival time downstream, rain, lake loss and aquifers with a loaded control. Test split players, shutdown, queue saturation and recovery without forced loads. |
+| [30 Compatibility](Flow.md#30-world-modes) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#server-without-flow) | Switch all six world modes on copies with farms, generators, elevators, fountains and redstone. Check migration warnings and owner choices. Confirm Visual Only preserves stock mechanics. |
+| [31 Player control](Flow.md#31-building-and-controlling-water) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#bucket-freezing-held-water-and-groundwater) | Use a fractional bucket, rain cauldron, finite sponge, piston, doors and trapdoors. Test creative brushes, source editing, boundary protection, inspections and operator permissions. Keep specialist machinery optional. |
+
+### Hydraulic checks
+
+| Test | Required outcome |
+| --- | --- |
+| Open ocean and canal | Exchange water both ways. Close the canal and then isolate the bay by editing terrain. Confirm that both trapped volumes become finite immediately and after reload. |
+| Tower and sealed cave | Send water through a submerged passage and drive a fountain until the head drops. Open a cave below the reservoir, measure inflow and seal it again. |
+| Displacement | Place and remove single blocks, fill a sealed space, unload it, then open a path. Reconcile held volume. Repeat with mass movement, a crater and several impulse limits. |
+| Long river and dam breach | Reroute part of a river, flood a village, reclose the gate and follow the new downstream discharge. Keep buildings intact and the protected feeder running. |
+
+For each run, record starting and ending storage, inputs, outputs, held volume and in-flight transfers. Count flow through a shared boundary once. Check independent block or sub-block samples against the solver. Publish precision and error bounds before testing. Check repeated cycles for drift. Start with the existing [hydraulic](https://github.com/TheApple05/Flow/blob/flow/tools/flow_living.py), [coast](https://github.com/TheApple05/Flow/blob/flow/tools/flow_coast.py), [automatic flow](https://github.com/TheApple05/Flow/blob/flow/tools/flow_auto.py) and [seasonal](https://github.com/TheApple05/Flow/blob/flow/tools/flow_seasons.py) fixtures.
+
+## M3 Gameplay and appearance
+
+Finish the interactions together in Cascade Cove. Repeat them in the connected sites and in ordinary worlds. Save matching cameras at the shore, near the bed, behind the falls, on a boat and high above the coast. Compare real-time footage with stock and the [reference scenes](Flow.md#development-and-delivery). Mark different terrain, camera, speed or lighting explicitly. Include sound. A still cannot demonstrate a wake or the lifetime of foam.
+
+### Motion and environment
+
+| Requirement | State | Evidence needed to close it |
+| --- | --- | --- |
+| [05 Character](Flow.md#05-a-place-has-a-history) | Open | Recognize creek, lake, swamp, river, fall and ocean from movement alone. Watch a gust pass, a sheltered surface settle completely and a muddy river clear. |
+| [08 Shoreline](Flow.md#08-the-moving-shoreline) | Open | Follow a wave around an island and through a gap. Inspect shoaling, curl, beach run-up, backwash collision, cliff spray, residual pools and a calmer lee. |
+| [12 Waterfalls](Flow.md#12-waterfalls) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/README.md#observations) | Compare a trickle, a broken stream and a heavy curtain. Vary height, feed, lip, rock and wind. Track plunge circulation, bubbles, undertow, mist, rainbows and changing impact sound. |
+| [17 Extreme events](Flow.md#17-waves-surges-and-extreme-events) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#public-download-verification) | Compare TNT, a falling mass and a breach. Check interference, standing and rogue waves, tides, whirlpools, surge, valley amplification, seabed effects and conditional tsunami drawdown. Verify operator limits and disaster defaults. |
+| [19 Living detail](Flow.md#19-life-and-small-disturbances) | Open | Track debris in eddies, insects, drips, wet footprints, bent plants, fish wakes and schools, algae and disturbed bioluminescence. Change density and hardware settings. |
+| [24 Whitewater](Flow.md#24-whitewater-from-impact-to-stillness) | Open | Trace entrained bubbles to surfacing and foam. Follow filaments around a hull into an eddy until they fade. Track windblown drops to wet rock or secondary ripples. |
+| [25 Atmosphere](Flow.md#25-water-and-air) | Open | Compare fog at dawn and noon, rainbows from two viewpoints, forest mist in changing wind, steam at lava, cold condensation, frost and growing icicles. |
+| [26 Spatial audio](Flow.md#26-sound-as-a-way-to-navigate) | Open | Find a hidden stream by sound. Approach a fall behind a wall, enter a cave and dive. Compare depth, stone, sand, gravel, weather, boats and blasts. Check category controls, variation and low-cost playback. |
+
+### Optical comparisons
+
+| Requirement | State | Evidence needed to close it |
+| --- | --- | --- |
+| [03 Styles](Flow.md#03-three-views-of-the-same-water) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/dam/README.md#local-styles) | Replay Smooth, Realistic and Voxel with identical authoritative state. Compare each with the alpha and the intended visual reference. Confirm Smooth is the initial style. |
+| [06 Procedural detail](Flow.md#06-procedural-detail) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/coverage.md#visual-and-numerical-references) | Inspect a single block and a long coastal pan. Follow micro-ripples, bubbles, streaks and changing roughness without texture repetition or sliding. |
+| [07 Color transport](Flow.md#07-color-that-travels-with-the-water) | Open | Join a clear creek and muddy tributary. Track the moving boundary, mixing and settling. Compare mineral-rich lake, swamp, shallows, open sea and biome influence. |
+| [23 Transmission](Flow.md#23-clarity-and-transmission) | Open | Look down and then across the same surface. Vary thickness and turbidity. Capture a drop lens, thin curtain, backlit curling crest, aerated water and the dark ocean floor. |
+| [13 Lighting](Flow.md#13-light-throughout-the-day) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/dam/README.md#local-styles) | Track reflections of clouds, trees, structures, entities, torch and lava. Observe moving bed shadows, caustics, shafts, sunset, stars, moonlight and a lightning flash. |
+| [18 Mood](Flow.md#18-atmosphere-changes-with-conditions) | Open | Follow one calm lake from morning mist through a gathering storm and back toward stillness without changing presets. Include a sunny lagoon comparison. |
+| [14 Immersion](Flow.md#14-crossing-the-surface) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#natural-coast-and-persistence) | Hold the camera halfway through passing waves, dive into clear and muddy water, find a cave air pocket and resurface. Check pressure, visibility, sediment, distortion, bubbles, sound and optional camera drops. |
+
+### Players, boats and controls
+
+| Requirement | State | Evidence needed to close it |
+| --- | --- | --- |
+| [15 Bodies and items](Flow.md#15-players-mobs-and-items) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#public-download-verification) | Compare footsteps, swimming strokes, dives from two heights, mobs of different sizes and loads, iron and feathers. Test water shed on exit, wet gear, currents, wave lift, beaching, drag, undertow, drowning and blast pressure independently. |
+| [16 Watercraft](Flow.md#16-boats-and-larger-vessels) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#open-the-dam) | Steer, paddle, board, load cargo, surf, take water, spin, invert, right and recover a hull. Verify draft, bow wave, wake and both clients' view of passengers. Switch rocking, flooding, capsize and sinking separately. |
+| [32 Configuration](Flow.md#32-settings-diagnostics-and-sharing) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/coverage.md#gameplay-and-rendering) | Change an effect in the live preview, edit physics as owner, inspect a source and drainage route, view performance, export, import and reset. Reject unauthorized edits, including via presets. |
+| [33 Interface](Flow.md#33-interface-design) | Open | Have a new player choose a style through Horizon settings. Use the advanced graphs and collapsible tools to diagnose a flow. Return to a clear view with overlays hidden. |
+
+### Multiplayer checks for every milestone
+
+Run the same build in single-player, LAN and on a dedicated server with two real clients. Alternate gate operators and place players upstream, downstream and far apart. Compare server state with independent observations at matched times. Introduce latency, late join, reconnect, boundary crossings, unload, restart and crowded activity. Check prediction corrections, duplicate impulses, bandwidth, missed events and permissions. Repeat with different graphics tiers on the two clients. Separately verify that a cosmetic client respects vanilla or unsupported server water, commands and movement.
+
+## M4 Performance throughout development
+
+**Target zero measurable regression against unmodified Horizon** in average FPS, frame times and server tick performance on every supported hardware tier. Start with the [existing protocol](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/performance.md), [raw alpha 3 trials](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/public-bench.jsonl), [runner](https://github.com/TheApple05/Flow/blob/flow/tools/flow_perf.py) and [report tool](https://github.com/TheApple05/Flow/blob/flow/tools/flow_report.py).
+
+| Requirement | State | Evidence needed to close it |
+| --- | --- | --- |
+| [27 Hardware scaling](Flow.md#27-graphics-and-performance) | [Failed](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/uncapped.md#published-alpha-3) | Establish stock equivalence for normal play. Test Auto, Potato, Low, Balanced, High and Cinematic. Verify overrides and smooth adaptation under load. Report the explicit Cinematic cost. Preserve the same gameplay and recognizable water on minimum hardware. |
+| [28 Distant water](Flow.md#28-from-a-rock-pool-to-the-horizon) | Open | Fly between the rock pool and mountaintop across Horizon LOD boundaries. Inspect connected rivers, waterfall mist, storm fronts, swells and reflections all the way to the horizon. Check both directions for seams, level jumps and popping. |
+
+### Isolate the cost
+
+The [empty native control](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/uncapped.md#empty-native-control) also measured over 20% below earlier stock means in a separate comparison. The stock nightly and native SDK have different build paths. Compiler settings, profile-guided optimization, allocation and linking remain possible factors. The empty control alone cannot identify the cause.
+
+1. Compare stock, an empty native mod, Flow installed with simulation and rendering off, and Flow enabled. Use equivalent engine settings to isolate costs and retain the actual distributed stock binary as the player's baseline. Identify any difference between prototype and published packages.
+2. Profile the largest reproducible cost. Separate loading, block access, solver, meshing, rendering, audio, server work and replication. Compare sparse and sleeping updates, adaptive resolution, shared results, CPU parallelism, optional GPU work and distant approximations under the same conditions.
+3. Remeasure the strongest candidate, independently review promising gains and rerun correctness and visual comparisons. Keep the strongest verified implementation. Document a remaining cost even if it originates in an engine build. Continue while a materially promising option remains. A technical limit leaves the target open.
+
+### Measurement rules
+
+| Control | What to record |
+| --- | --- |
+| Conditions | Pin Flow, Horizon, SDK, compiler profile, device, OS, driver and settings. Match seed, save copy, water state, inputs, camera path, day, weather, view distance, resolution, duration and warm-up. Separate cold and warm behavior. |
+| Coverage | Still tank, opening gate, idle land, dense moving water, the Cove, long rivers, large oceans, sustained flood, storms, TNT, travel and dispersed multiplayer. Cover minimum hardware, integrated graphics, typical and high-end devices, supported operating systems and a headless server. |
+| Sampling | Use uncapped, rotated conditions and at least five fresh runs of each scene and mode per tested device. Keep unrelated load and recording out of timed runs. Publish raw samples, normal variance, paired differences and confidence intervals. |
+| Predeclared thresholds | Use the existing equivalence bands of ±1% for average FPS and ±3% for 1% low FPS, p99 frame time and p95 server tick time. Require paired 95% confidence intervals inside the relevant bands for equivalence. Report improvements and regressions separately. |
+| Other measurements | Record worst frames and spikes, tick rate, CPU and GPU time, memory and peak use, network traffic, interaction delay, event counts, water balance and visual fidelity. State what each measurement includes. |
+| Decision | A frame cap, unresolved variance or missing measurements leaves parity inconclusive. Reject speedups from missed interactions, delayed floods, unstable surfaces or lost quality. Compare still water separately where stock and active water naturally diverge during play. |
+
+Publish results per scene, hardware tier and package. List untested combinations. A target FPS setting, a good screenshot or one fast computer cannot establish universal parity.
+
+## M5 Standalone release
+
+Start building these interfaces during M1. Use the release candidate to demonstrate that all four API levels, the connected world and the independent mod work together.
+
+| Requirement | State | Evidence needed to close it |
+| --- | --- | --- |
+| [34 Developer integrations](Flow.md#34-developer-customization) | Open | Load an external shader or environmental extension through documented hooks without modifying Flow. Remove it and repeat the full Cove scene with Flow alone. |
+| [35 Flow API](Flow.md#35-flow-api) | Open | Publish versioned documentation and runnable examples for querying, physical interaction, presentation and new fluid algorithms. Exercise a custom hull or ballast, density layering and denial of unauthorized writes. |
+| [36 Module boundaries](Flow.md#36-core-and-future-work) | Open | Run complete water physics with all optional modules absent. Prove a third-party extension can use the shared foundation. Track optional products separately. |
+| [38 Connected world](Flow.md#38-one-connected-world) | Open | Visit all eight named locations in one save. Restore each initial state and repeat its camera, weather, interaction and benchmark route. Recheck the same mechanics in ordinary worlds. |
+| [40 Public showcase](Flow.md#40-a-separate-public-download) | Open | Download the separate world. Run Explore, Cinematic, Experiment, Benchmark and Developer. Confirm the camera sequence is generated live. Start a normal world without the download. |
+
+### Release checks
+
+- [ ] **Freeze the candidate.** Record exact source, upstream, SDK and runtime revisions, dependencies, supported versions and platforms. Resolve every required item above with evidence. Keep incomplete builds explicitly labeled as prereleases.
+- [ ] **Install independently.** Use the normal supported mod path on clean stock clients and a dedicated server, including a cold native cache. Require no custom engine, private patches, source checkout, unpublished dependency, external shader, extra block module or showcase save.
+- [ ] **Repeat both defining scenes.** Play single-player and two-client multiplayer on the exact candidate. Open the village dam, watch the reservoir, boat, buildings and spring, reclose, leave, reconnect and restart. Compare the Cove at normal speed with stock and the reference. Verify unsupported-server cosmetics separately.
+- [ ] **Recover safely.** Upgrade copies of old saves, inspect protected supplies and pending water, disable, re-enable, remove, reopen in stock Horizon and restore from backup. Check the client and server removal paths. Document irreversible world effects and version compatibility.
+- [ ] **Publish reproducible evidence.** Include tests, source revisions, matched footage, hardware results, memory, tick timing, traffic, server agreement, water balance, reproduction steps and remaining limitations. Review artifacts for rights, private data and unintended files.
+- [ ] **Release publicly.** Tag the tested Flow commit. Publish a GitHub Release containing `Flow.hmod`, a source archive, SHA-256 checksums, supported Horizon versions, install, update, migration, removal and recovery instructions, evidence and known issues. Label companion packages clearly. Offer the optional showcase separately.
+- [ ] **Verify the handoff.** Download the public assets anonymously, verify checksums against the tested files and install the downloaded mod on another clean stock installation. Smoke-test gameplay and check public access. Return links to the repository, release, package, compatibility notes and proof with the exact revisions tested and any open criteria.
+
+## Future work
+
+These features remain outside the initial water release. Preserve the interfaces they need without delaying the core.
+
+| Item | Delivery check |
+| --- | --- |
+| **Flow: Magma** | Demonstrate viscosity changing with temperature, flow, cooling, crust, a glowing interior and water contact. |
+| **Flow: Engineering** | Demonstrate sluice gates, valves, pumps, pipes, a working wheel, reservoirs, drainage, irrigation, level and pressure sensors, flow detectors and automated redstone control. Repeat core hydraulics with the module removed. |
+| **Flow: Elements** | Demonstrate fluids of different density, viscosity, heat, buoyancy and surface tension, including floating oil and configurable material or chemical interactions. |
+| **Erosion and block damage** | Keep both off by default. Test opt-in dirt, sand and gravel erosion against configurable rates. Test weak blocks and resistance under strong currents independently. Verify builds remain intact with both options off. |
+
+## Engine dependencies
+
+Keep a working stock path and an isolated experiment for every missing capability. Publish a minimal reproducer, the affected Flow behavior, the verified substitute if any and the test required to remove each fork dependency. The alpha ran on stock Horizon with **zero required fork-only engine patches**. The following problems are still open for the expanded design.
+
+| Need | Evidence at the current baseline | Next experiment and exit condition |
+| --- | --- | --- |
+| Full water geometry and scene optics | The [alpha shader](https://github.com/TheApple05/Flow/blob/flow/flow/assets/flow/shaders/pipeline/surface.wgsl) estimates light over stock water. The [documented pipeline](https://github.com/horizon-rust/horizon/blob/33bb472d36d08b6a460b86ec57278cc46434f216/docs/modding/src/how-to/client/render-pipelines.md) fixes the vertex stage and bindings. | Test supported fluid model overrides and draw paths first. Isolate any missing geometry, scene color or depth access. Retire a fork prototype only when stock can show a single replacement surface, correct occlusion, reflected geometry, refraction and a partial waterline. |
+| Vessel orientation | The [rotation implementation](https://github.com/horizon-rust/horizon/blob/33bb472d36d08b6a460b86ec57278cc46434f216/crates/horizon-client/src/game/modding/native_entity_moves.rs) accepts yaw and pitch for selected targets. It lacks a boat branch and roll. Rider ejection cannot prove an inversion. | Test a supported pose and synchronization path. If insufficient, isolate a general entity capability. Repeat steering, roll, capsize, passenger and recovery checks on two stock clients. |
+| Native runtime performance | [Disabled and empty controls](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/uncapped.md) show a large gap. Updating the mod alone does not rebuild the distributed native runtime. | Match toolchain, allocation, optimization and linking where possible. Measure the public runtime too. Close only with equivalent quality, verified timings and documented hardware scope. |
+| Long-distance state and display | Existing catchments can sleep at a missing chunk. Busy queues can delay flow. The local surface has limited reach. | Test supported persistence, scheduling and LOD interfaces against a remote breach and a ridge-to-shore flight. Require bounded work, correct arrival and continuous appearance with no forced loads. |
+
+## Keeping the record current
+
+- At the start and resumption of work, every milestone, after relevant upstream merges and before releases, verify the live default branches, Flow integration head, upstream head, relevant PR commits and native SDK pin. Check for equivalent behavior already available in Horizon.
+- Review changes to rendering, fluids, networking, entities, persistence, the launcher and mod APIs. Integrate on an isolated branch, resolve conflicts deliberately, run focused regressions and test the packaged mod on stock before promoting. Recheck upstream before publication. Never change a running benchmark's baseline.
+- Preserve Flow work, published history and the last verified build. Retire overlapping code only after proving equivalence. Keep general engine fixes independently testable. Obtain explicit approval for any upstream submission.
+- For each numbered decision, update the row with status, implementation commit, tested versions, observed outcome, evidence link, remaining gap and next action. Publish coherent changes to the public Flow repository throughout development and before handoffs. Verify remote commits and links.
+- When blocked, record the smallest missing interface, access or evidence, a reproducible example and what still works. Continue other milestones where possible. Preserve failed and inconclusive results alongside successes.
+
+## Revision history
+
+### Source and runtime snapshot
+
+Checked **31 December 2026**. These are separate reference points. The tested runtime stays pinned. Newer source changes still need gameplay checks.
+
+| Reference | Exact revision | What it establishes |
+| --- | --- | --- |
+| [Flow integration before the rewrite](https://github.com/TheApple05/Flow/commit/cee345f7529326978790393586b3f8c2cbfe93bf) | `cee345f7529326978790393586b3f8c2cbfe93bf` | Public `flow` evidence baseline |
+| [Flow main and last integrated upstream](https://github.com/TheApple05/Flow/tree/b55a7229915369cf5f72fa45b8edf10171eeaf15) | `b55a7229915369cf5f72fa45b8edf10171eeaf15` | Horizon source ancestry of this Flow baseline |
+| [Upstream main inspected](https://github.com/horizon-rust/horizon/commit/33bb472d36d08b6a460b86ec57278cc46434f216) | `33bb472d36d08b6a460b86ec57278cc46434f216` | 120 subsequent commits at inspection. Integration and runtime qualification pending. |
+| [Alpha 3 tag](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3) | `c390d4f57993232934afe0ba56fac251f9b4dbcf` | Public package source |
+| [Signed Horizon SDK](https://github.com/horizon-rust/horizon/releases/tag/sdk-66610a21ef0f07dd79a9c333f58d96a10c3b4186) | `66610a21ef0f07dd79a9c333f58d96a10c3b4186` | Tested stock Windows 26.4.1 nightly `nightly-2026-12-30-66610a2` |
+
+### Upstream changes to test next
+
+| Merged change | Commit | Check during integration |
+| --- | --- | --- |
+| [Boat width and passengers #32336](https://github.com/horizon-rust/horizon/pull/32336) | `e4130454b624cbcd10d1c398f74b97b2bf711081` | Check boarding and exit on resized hulls. Full roll remains open. |
+| [Far terrain requests #32450](https://github.com/horizon-rust/horizon/pull/32450) | `5e0e6b2d22a733c5240eeb4515c28969cff4e014` | Repeat flights and boundary crossings. |
+| [Shader readiness #32522](https://github.com/horizon-rust/horizon/pull/32522) | `571753f76c783c6069f100131c04967597cc0189` | Check startup and reload with a slow shader. The documented draw path still has fixed bindings. |
+| [Rejoin and saves #32540](https://github.com/horizon-rust/horizon/pull/32540) | `2b6c91255aeafd8f8b4c391bb6b542c1a3fb27f3` | Reconnect during a flood and check saved state. |
+| [SDK source splits #32304](https://github.com/horizon-rust/horizon/pull/32304) | `b7fad5b4222906033b3a3621924169e9256b1eee` | Verify a new native build and server export. |
+| [Conditional declarations #32329](https://github.com/horizon-rust/horizon/pull/32329) | `38a47f0949af43bd857b8e5a1c7ce6a6fc96ef10` | Check the staged SDK against the mod's public interfaces. |
+| [Staged SDK check #32330](https://github.com/horizon-rust/horizon/pull/32330) | `480e361470ab66448efc3bdc88307715a607fbdd` | Repeat cold client and server installs with the selected public SDK. |
+
+### Earlier checkpoints
+
+| Checkpoint | Source and evidence |
+| --- | --- |
+| Setup | First upstream lookup `a9595eebd18cc9e775a53171b5ce681069810837`. Work began at `73759eb175c3b6fb91acdf0f664287be52e1b7d7` after upstream advanced. |
+| General capabilities | [Scheduled fluid ticks #31794](https://github.com/horizon-rust/horizon/pull/31794) at `b3cc7b17f3270723d7ed90ae2e3c53a913c58c36`, [registry indexing #32019](https://github.com/horizon-rust/horizon/pull/32019) at `50b99d440d77844658f4ce1c4294dda0b8fd6761` and [fluid model overrides #30715](https://github.com/horizon-rust/horizon/pull/30715) at `c911b0ee7e699d0cacafbd58f68b683f4551eb6f`. |
+| First stock implementation | [Basin](https://github.com/TheApple05/Flow/commit/0abe783e4aeb5fbfa566e20b6b8268ef75189814) and [forces, weather and ocean exchange](https://github.com/TheApple05/Flow/commit/227afa013d01874e00cb385fa5fd6478aa76cd19) used the stock SDK. |
+| [Alpha 1](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.1) | `cf556b9ff2ed42b481572b85679b86ca3380475a`. [Download and comparison](https://github.com/TheApple05/Flow/commit/59f49d00d2efd1d1a2d39591760ceaba18500904). |
+| [Alpha 2](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.2) | [Gameplay source](https://github.com/TheApple05/Flow/commit/e3a81583c1bd2398f765edf2eb75d9109b130bc6) added event-driven catchments, four-phase sleep, server-owned reserves, hull motion, pressure fronts and a damped surface field. 40 automated tests passed. Released at `bdc937fb9f1c56653301c9f7257956afba901e05`. [Download verification](https://github.com/TheApple05/Flow/commit/9b6d364d3ffb59fb305156d2503214d74df6b6f3). |
+| [Alpha 3](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3) | The [early renderer benchmark](https://github.com/TheApple05/Flow/commit/9ffbf73da5a8fd80e6f331f3a1ffd60838d2b879) used a selected region with automatic updates off. The [gameplay source](https://github.com/TheApple05/Flow/commit/403312a2796c0264bc304366f0e7691b93bff6d0) prioritized edited or moving tiles for four of five updates and added the separate visual distribution. [Public package measurements](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/uncapped.md#published-alpha-3) cover the released build. |
+
+### Integrated source history
+
+These upstream integrations preserved the Flow mod source and the runtime pin. They describe source history only.
+
+| Horizon revisions included | Flow integration commit |
+| --- | --- |
+| `a37f5f3d8a87acb4f854ce895e72d15967beb567` | `9e7b5626ea60919f96d509c73f3c27ed9d9f9972` |
+| `a7f300370f285a5aa0c2f00be90f52b9a212fb78` and `fbc79840a77ce5da368030e4471ab0f0b67fbfe0` | `85b259c60634bf10eee9f6094fb3c6c4bbcad175` |
+| `44dece07deaeb5ab3f42e49e5b14a8defc1c5c03` | `05913b942b768dec0333ae7a4cab0dbeb569aa53` |
+| `9110e00f5250bd0bbf66026dd92e354e7c4b0091` | `0c4b9c28ae90a3667a744079646d9fd4b28bd534` |
+| `3309515b326f3555935ee5ada38884486d02abf1` and `b55a7229915369cf5f72fa45b8edf10171eeaf15` | `e64c6fdb5a0be26882e7b403f5f2b5dd9163f902` |
