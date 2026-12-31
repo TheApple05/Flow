@@ -2,7 +2,7 @@
 
 Experimental water physics for Horizon, built as a native mod. Open a dam, send a boat downstream and watch the reservoir drain. Try it on a disposable world.
 
-[![The dam releases water and a boat into the village](flow-proof/dam/flood-8.png)](flow-proof/dam/README.md)
+[![The dam releases water and a boat into the village](flow-proof/dam/preview.png)](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.2/Flow-dam.mp4)
 
 [Dam results](flow-proof/dam/README.md) · [Compare stock water and Flow](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.1/comparison.mp4)
 

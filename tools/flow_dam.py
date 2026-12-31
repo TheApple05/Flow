@@ -1,6 +1,7 @@
 """Build and exercise the dam on a disposable seed-42 test-terrain Overworld."""
 import argparse
 import json
+import time
 from pathlib import Path
 
 from flow_basin import Client, require, volume
@@ -77,6 +78,49 @@ def snapshot(c):
                 solid={k: v for k, v in blocks.items() if k not in wet and k[0] != -3})
 
 
+def capture(c, out, before, solid):
+    """Sample rendered frames in real time. Keep actual sample timestamps."""
+    frames = out / "frames"
+    frames.mkdir()
+    times = []
+    measurements = {"closed": before}
+    start = time.monotonic()
+    gate = False
+    closed = False
+    spring = False
+    while True:
+        elapsed = time.monotonic() - start
+        if elapsed >= 15:
+            break
+        if not gate and elapsed >= 1.5:
+            c.command("fill " + GATE + " air")
+            gate = True
+        if not closed and elapsed >= 10.5:
+            for stage in ("open", "reclosed"):
+                scene = snapshot(c)
+                require(scene.pop("solid") == solid, "structure changed")
+                require(scene["total"] == before["total"], f"lost water {scene}")
+                require(scene["village"] > 0, "dam did not spill")
+                measurements[stage] = scene
+                if stage == "open":
+                    c.command("fill " + GATE + " spruce_planks")
+                    c.call("wait", 5)
+            closed = True
+        if not spring and elapsed >= 12:
+            c.command("flow spring -13 72 100")
+            spring = True
+        c.call("screenshot", frames / f"{len(times):04}.png")
+        times.append(round(time.monotonic() - start, 4))
+        time.sleep(max(0, start + len(times) / 12 - time.monotonic()))
+    status = c.status()
+    require(status["units"] == before["total"] + status["supplied"] and status["supplied"] > 0,
+            f"inflow mismatch {status}")
+    measurements["spring"] = status
+    (out / "times.json").write_text(json.dumps(times))
+    (out / "dam.json").write_text(json.dumps(measurements, indent=2) + "\n")
+    print(len(times), measurements)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--ctl", required=True)
@@ -84,6 +128,7 @@ def main():
     p.add_argument("--disposable", action="store_true", required=True,
                    help="overwrites terrain on and around (-20,61,87)..(19,81,113)")
     p.add_argument("--out", type=Path, required=True)
+    p.add_argument("--record", action="store_true", help="record 15 seconds after building")
     p.add_argument("--build-only", action="store_true")
     p.add_argument("--open-only", action="store_true")
     args = p.parse_args()
@@ -98,6 +143,9 @@ def main():
     require(before["reservoir"] == before["total"] == 4488, f"bad fill {before}")
     if args.build_only:
         print(before)
+        return
+    if args.record:
+        capture(c, out, before, solid)
         return
     report = {"closed": before}
     c.command("fill " + GATE + " air")
