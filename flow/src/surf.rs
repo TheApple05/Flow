@@ -1,0 +1,568 @@
+//! Server-owned near-shore water. Each column is one block wide. A face
+//! stores discharge in blocks^3/s, a column stores integer volume. Ejecting
+//! a parcel debits its parent, and landing credits the receiving column.
+//! This module has no Horizon or GPU dependencies.
+pub const W: usize = 32;
+pub const H: usize = 40;
+pub const N: usize = W * H;
+pub const UNIT: i32 = 4096;
+pub const DT: f32 = 0.05;
+const G: f32 = 9.81;
+pub const MAX_AIR: usize = 1024;
+const MAX_DEPTH: i32 = 32 * UNIT;
+pub const MAX_BED: i32 = 10;
+pub const MIN_BED: i32 = -8;
+
+#[derive(Clone, Copy, Default, Debug)]
+pub struct Column {
+    pub bed: i32,
+    pub mass: i32,
+    pub fresh: i32,
+    pub foam: f32,
+    pub mud: f32,
+    pub wet: f32,
+    pub q: [f32; 2],
+}
+impl Column {
+    pub fn altitude(self) -> f32 {
+        self.bed as f32 + self.mass as f32 / UNIT as f32
+    }
+    pub fn fresh_fraction(self) -> f32 {
+        self.fresh as f32 / self.mass.max(1) as f32
+    }
+    pub fn velocity(self) -> [f32; 2] {
+        self.q
+            .map(|q| (q * UNIT as f32 / self.mass.max(UNIT / 4) as f32).clamp(-5., 5.))
+    }
+    fn take(&mut self, n: i32) -> i32 {
+        debug_assert!(n >= 0 && n <= self.mass);
+        let fresh = ((i64::from(n) * i64::from(self.fresh) + i64::from(self.mass / 2))
+            / i64::from(self.mass.max(1))) as i32;
+        self.mass -= n;
+        self.fresh -= fresh;
+        fresh
+    }
+    fn add(&mut self, n: i32, fresh: i32, foam: f32, mud: f32) {
+        let share = n as f32 / (self.mass + n).max(1) as f32;
+        self.mass += n;
+        self.fresh += fresh;
+        self.foam += (foam - self.foam) * share;
+        self.mud += (mud - self.mud) * share;
+    }
+}
+
+#[derive(Clone, Copy, Debug)]
+pub struct Drop {
+    pub pos: [f32; 3],
+    pub v: [f32; 3],
+    pub mass: i32,
+    pub fresh: i32,
+    pub age: u16,
+    // The feed travels as an ordered set of adjacent threads. A thread
+    // detaches from the curtain on contact with an obstruction.
+    pub lane: u8,
+}
+pub const FREE: u8 = 255;
+pub const LANES: usize = 5;
+
+#[derive(Default, Debug, Clone)]
+pub struct Ledger {
+    pub start: i64,
+    pub supplied: i64,
+    pub received: i64,
+    pub returned: i64,
+    pub rain: i64,
+    pub evaporated: i64,
+    pub edits: i64,
+    pub launched: u64,
+    pub landed: u64,
+    pub impacts: u64,
+}
+#[derive(Clone)]
+pub struct Pool {
+    pub cell: Vec<Column>,
+    pub air: Vec<Drop>,
+    pub flow: Ledger,
+    pub step: u64,
+    pub ocean: bool,
+    pub swell: f32,
+    pub feed: Option<[i32; 3]>,
+    pub rain: f32,
+    pub evaporation: f32,
+    pub held: Vec<(usize, i32, i32)>,
+    pub impact: [f32; 3],
+}
+
+pub fn cell_at(x: f32, z: f32) -> Option<usize> {
+    if (0.0..W as f32).contains(&x) && (0.0..H as f32).contains(&z) {
+        Some(z as usize * W + x as usize)
+    } else {
+        None
+    }
+}
+
+impl Pool {
+    pub fn new(cell: Vec<Column>) -> Self {
+        assert_eq!(cell.len(), N);
+        Self {
+            flow: Ledger {
+                start: cell.iter().map(|c| i64::from(c.mass)).sum(),
+                ..Ledger::default()
+            },
+            cell,
+            air: Vec::with_capacity(MAX_AIR),
+            step: 0,
+            ocean: true,
+            swell: 0.84,
+            feed: None,
+            rain: 0.,
+            evaporation: 0.,
+            held: Vec::new(),
+            impact: [0.; 3],
+        }
+    }
+    pub fn stored(&self) -> i64 {
+        self.cell.iter().map(|c| i64::from(c.mass)).sum::<i64>()
+            + self.air.iter().map(|d| i64::from(d.mass)).sum::<i64>()
+            + self.held.iter().map(|r| i64::from(r.1)).sum::<i64>()
+    }
+    pub fn error(&self) -> i64 {
+        let f = &self.flow;
+        self.stored()
+            - (f.start + f.supplied + f.received + f.rain + f.edits - f.returned - f.evaporated)
+    }
+
+    /// A rock takes up space, water does not disappear into the rock.
+    /// Retain what does not fit until it can enter a lower adjacent column.
+    pub fn set_bed(&mut self, i: usize, height: i32) {
+        let c = &mut self.cell[i];
+        let moved = (height - c.bed).max(0) * UNIT;
+        let n = moved.min(c.mass);
+        if n > 0 {
+            let f = c.take(n);
+            if let Some(prev) = self.held.iter_mut().find(|p| p.0 == i) {
+                prev.1 += n;
+                prev.2 += f;
+            } else {
+                self.held.push((i, n, f));
+            }
+            c.foam = 1.;
+        }
+        c.bed = height;
+        c.q = [0.; 2];
+    }
+    fn release(&mut self) {
+        self.held.retain_mut(|(i, n, f)| {
+            let mut dst = *i;
+            for j in around(*i) {
+                if self.cell[j].altitude() < self.cell[dst].altitude() {
+                    dst = j;
+                }
+            }
+            let c = &mut self.cell[dst];
+            if c.bed >= MAX_BED || c.altitude() >= MAX_BED as f32 - 1.0 {
+                return true;
+            }
+            let added = (*n).min(UNIT / 3);
+            let a = (i64::from(*f) * i64::from(added) / i64::from(*n)) as i32;
+            c.add(added, a, 1., 0.45);
+            *n -= added;
+            *f -= a;
+            *n > 0
+        });
+    }
+
+    // Advect a single donor's composition in the same transaction as water.
+    // Never take a neighbor's whole column on the strength of a dry face.
+    fn exchange(&mut self, i: usize, j: usize, dir: usize) {
+        let a = self.cell[i];
+        let b = self.cell[j];
+        let dh = a.altitude() - b.altitude();
+        let sill = a.bed.max(b.bed) as f32;
+        let wet = (a.altitude().max(b.altitude()) - sill).clamp(0., 8.);
+        let drag = 0.998 - 0.034 / (1. + wet * 3.);
+        let q = (a.q[dir] * drag + DT * G * wet * dh).clamp(-wet * 5., wet * 5.);
+        let (src, dst) = if q >= 0. { (i, j) } else { (j, i) };
+        let from = self.cell[src];
+        let to = self.cell[dst];
+        let available = from.mass - (from.bed.max(to.bed) - from.bed) * UNIT;
+        let n = ((q.abs() * DT * UNIT as f32).round() as i32)
+            .min(available.max(0) / 3)
+            .min((MAX_DEPTH - to.mass).max(0));
+        if n > 0 {
+            let f = self.cell[src].take(n);
+            self.cell[dst].add(n, f, from.foam, from.mud);
+        }
+        let max_q = (available.max(0) as f32) / (3. * UNIT as f32 * DT);
+        self.cell[i].q[dir] = q.clamp(-max_q, max_q);
+    }
+    fn edges(&mut self) {
+        // Alternating sweep order avoids systematic left/right bias.
+        let reverse = self.step % 2 == 0;
+        for k in 0..N {
+            let i = if reverse { N - 1 - k } else { k };
+            if i % W != W - 1 {
+                self.exchange(i, i + 1, 0);
+            }
+            if i < N - W {
+                self.exchange(i, i + W, 1);
+            }
+        }
+        if !self.ocean {
+            return;
+        }
+        let t = self.step as f32 * DT;
+        for x in 0..W {
+            let c = &mut self.cell[N - W + x];
+            if c.bed >= 2 {
+                continue;
+            }
+            let px = x as f32;
+            let target = self.swell
+                * ((t * 1.61 + px * 0.074).sin() * 0.78
+                    + (t * 2.55 - px * 0.186).sin() * 0.31
+                    + (t * 0.83 + px * 0.16).sin() * 0.27);
+            let difference = ((target - c.altitude()) * UNIT as f32 * 0.55).round() as i32;
+            if difference > 0 {
+                let n = difference.min(UNIT);
+                c.add(n, 0, 0., 0.);
+                self.flow.received += i64::from(n);
+            } else {
+                let n = (-difference).min(c.mass).min(UNIT);
+                c.take(n);
+                self.flow.returned += i64::from(n);
+            }
+        }
+    }
+
+    fn hash(&self, i: usize) -> f32 {
+        let mut x = (self.step as u32)
+            .wrapping_mul(747796405)
+            .wrapping_add((i as u32).wrapping_mul(2891336453));
+        x = (x ^ (x >> 16)).wrapping_mul(0x7feb352d);
+        x = (x ^ (x >> 15)).wrapping_mul(0x846ca68b);
+        ((x ^ (x >> 16)) >> 8) as f32 / 16777216.
+    }
+    pub fn disturb(&mut self, index: usize, speed: f32, direction: [f32; 2]) {
+        let amp = speed.clamp(0., 4.);
+        let c = &mut self.cell[index];
+        if c.mass == 0 {
+            return;
+        }
+        let factor = (c.mass as f32 / UNIT as f32).min(2.);
+        c.foam = (c.foam + amp * 0.42).min(1.);
+        c.mud = (c.mud + amp * 0.21 / (1. + factor)).min(1.);
+        for (v, delta) in c.q.iter_mut().zip(direction) {
+            *v = (*v + delta.clamp(-1., 1.) * amp * factor).clamp(-18., 18.);
+        }
+        for neighbor in around(index) {
+            let dir = usize::from(index.abs_diff(neighbor) == W);
+            let q = &mut self.cell[index.min(neighbor)].q[dir];
+            *q = (*q
+                + if index < neighbor {
+                    amp * factor
+                } else {
+                    -amp * factor
+                })
+            .clamp(-18., 18.);
+        }
+    }
+    fn launch(&mut self, i: usize, v: [f32; 3], n: i32) {
+        if self.air.len() >= MAX_AIR || self.cell[i].mass < n * 2 {
+            return;
+        }
+        let pos = [
+            (i % W) as f32 + 0.5,
+            self.cell[i].altitude() + 0.04,
+            (i / W) as f32 + 0.5,
+        ];
+        let f = self.cell[i].take(n);
+        self.air.push(Drop {
+            pos,
+            v,
+            mass: n,
+            fresh: f,
+            age: 0,
+            lane: FREE,
+        });
+        self.flow.launched += 1;
+    }
+    fn fall(&mut self) {
+        if let Some([x, y, z]) = self.feed {
+            for lane in 0..LANES {
+                if self.air.len() >= MAX_AIR {
+                    break;
+                }
+                let u = lane as f32 - 2.;
+                let pos = [x as f32 + 0.5 + u * 1.13, y as f32, z as f32 + 0.5];
+                let v = [
+                    u * 0.162 + 0.07 * (self.step as f32 * 0.043 + u).sin(),
+                    -1.,
+                    1.48 + 0.18 * (self.step as f32 * 0.053 + u * 0.7).sin(),
+                ];
+                let n = if lane == 0 || lane == 4 { 90 } else { 235 };
+                self.flow.supplied += i64::from(n);
+                self.air.push(Drop {
+                    pos,
+                    v,
+                    mass: n,
+                    fresh: n,
+                    age: 0,
+                    lane: lane as u8,
+                });
+            }
+        }
+    }
+
+    // Substep long ballistic trajectories so a drop cannot tunnel through a shelf.
+    fn fly(&mut self) {
+        let mut count = self.air.len();
+        while count > 0 {
+            count -= 1;
+            let mut d = self.air[count];
+            d.age += 1;
+            let steps = (d.v[1].abs() * DT * 2.).ceil().clamp(1., 12.) as u32;
+            let dt = DT / steps as f32;
+            let mut landed = None;
+            for _ in 0..steps {
+                let before = d.pos;
+                d.v[1] -= G * dt;
+                for k in 0..3 {
+                    d.pos[k] += d.v[k] * dt;
+                }
+                for (dir, limit) in [(0, W), (2, H)] {
+                    if !(0.0..limit as f32).contains(&d.pos[dir]) {
+                        d.pos[dir] = d.pos[dir].clamp(0.001, limit as f32 - 0.001);
+                        d.v[dir] *= -0.42;
+                    }
+                }
+                let i = cell_at(d.pos[0], d.pos[2]).expect("bounded parcel");
+                if d.pos[1] > self.cell[i].altitude() && d.age < 255 {
+                    continue;
+                }
+                if self.cell[i].mass < UNIT / 16 && d.age < 212 {
+                    // Rebound from rock toward the next free edge. Preserve
+                    // horizontal momentum down a ledge, fan out on contact.
+                    let next = around(i)
+                        .min_by(|a, b| {
+                            self.cell[*a]
+                                .altitude()
+                                .total_cmp(&self.cell[*b].altitude())
+                        })
+                        .unwrap();
+                    let dx = (next % W) as f32 - (i % W) as f32;
+                    let dz = (next / W) as f32 - (i / W) as f32;
+                    let out = (d.v[1].abs() * 0.25).clamp(1., 6.);
+                    let side = (self.hash(count) * 2. - 1.) * out;
+                    d.pos = before;
+                    d.pos[1] = self.cell[i].altitude() + 0.04;
+                    d.v = [dx * out + dz * side, out * 0.66, dz * out - dx * side];
+                    d.lane = FREE;
+                    break;
+                }
+                landed = Some(i);
+                break;
+            }
+            let Some(i) = landed else {
+                self.air[count] = d;
+                continue;
+            };
+            self.air.swap_remove(count);
+            let energy = (-d.v[1] * d.mass as f32 / UNIT as f32).clamp(0.015, 2.5);
+            self.cell[i].add(d.mass, d.fresh, 1., 0.);
+            self.flow.landed += 1;
+            self.disturb(i, energy, [d.v[0] * 0.3, d.v[2] * 0.3]);
+            if d.lane != FREE {
+                self.impact = d.pos;
+                self.flow.impacts += 1;
+            }
+            if d.v[1] < -5. && d.mass >= 12 && d.age < 190 {
+                for b in 0..2 {
+                    let theta = self.hash(i + count + b) * std::f32::consts::TAU;
+                    let u = (0.22 * -d.v[1]).min(6.) * (0.42 + 0.55 * self.hash(i + 43 + b));
+                    self.launch(
+                        i,
+                        [theta.cos() * u, u, theta.sin() * u],
+                        (d.mass / 8).max(1),
+                    );
+                }
+            }
+        }
+    }
+
+    fn whitewater(&mut self) {
+        for i in 0..N {
+            let cell = self.cell[i];
+            let depth = cell.mass as f32 / UNIT as f32;
+            self.cell[i].wet = if depth > 0.02 {
+                1.
+            } else {
+                (cell.wet - 0.0014).max(0.)
+            };
+            self.cell[i].foam *= 0.973;
+            self.cell[i].mud *= 0.997;
+            if depth < 0.10 || depth > 4.8 {
+                continue;
+            }
+            let v = cell.velocity();
+            let speed = v[0].hypot(v[1]);
+            if speed < 0.42 {
+                continue;
+            }
+            let (dx, dz) = (v[0] / speed, v[1] / speed);
+            let ahead = cell_at((i % W) as f32 + 0.5 + dx, (i / W) as f32 + 0.5 + dz);
+            let Some(j) = ahead else {
+                continue;
+            };
+            let slope = cell.altitude() - self.cell[j].altitude();
+            let collision = self.cell[j].bed as f32 >= cell.altitude();
+            let shallow = speed / (G * depth).sqrt();
+            if (shallow > 0.52 && slope > 0.115) || collision {
+                self.cell[i].foam = (cell.foam + 0.065 * speed).min(1.);
+                if self.hash(i) < (0.06 * speed).min(0.3) {
+                    let up = if collision {
+                        speed * 1.52
+                    } else {
+                        speed * 0.78
+                    };
+                    self.launch(
+                        i,
+                        [dx * speed * 1.25, up.clamp(0.87, 4.5), dz * speed * 1.25],
+                        18,
+                    );
+                }
+            }
+        }
+    }
+    pub fn tick(&mut self) {
+        self.step = self.step.wrapping_add(1);
+        self.release();
+        self.edges();
+        if self.feed.is_some() && (self.ocean || self.stored() < (N as i64 * UNIT as i64 * 8)) {
+            self.fall();
+        }
+        self.fly();
+        self.whitewater();
+        if self.rain > 0. || self.evaporation > 0. {
+            for i in 0..N {
+                if self.cell[i].bed >= MAX_BED {
+                    continue;
+                }
+                let p = self.hash(i + 3705);
+                if p < self.rain * 0.14 && self.cell[i].mass < MAX_DEPTH {
+                    self.cell[i].add(1, 1, 0., 0.);
+                    self.flow.rain += 1;
+                } else if p > 1. - self.evaporation * 0.05 && self.cell[i].mass > 0 {
+                    self.cell[i].take(1);
+                    self.flow.evaporated += 1;
+                }
+            }
+        }
+    }
+}
+pub fn around(i: usize) -> impl Iterator<Item = usize> {
+    [
+        i.checked_sub(W),
+        if i % W > 0 { Some(i - 1) } else { None },
+        (i % W + 1 < W).then_some(i + 1),
+        (i + W < N).then_some(i + W),
+    ]
+    .into_iter()
+    .flatten()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn tank(depth: i32) -> Pool {
+        let mut p = Pool::new(vec![
+            Column {
+                bed: -depth,
+                mass: depth * UNIT,
+                ..Column::default()
+            };
+            N
+        ]);
+        p.ocean = false;
+        p
+    }
+    #[test]
+    fn resting_water_stays_flat_over_different_depths() {
+        let mut p = tank(4);
+        for i in 0..N / 2 {
+            p.cell[i].bed = -1;
+            p.cell[i].mass = UNIT;
+        }
+        for _ in 0..60 {
+            p.tick();
+        }
+        assert!(p.cell.iter().all(|c| c.altitude() == 0. && c.q == [0., 0.]));
+        assert!(p.air.is_empty());
+    }
+    #[test]
+    fn a_sub_eighth_drop_joins_the_right_pool() {
+        let mut p = tank(1);
+        p.launch(43, [4., 2., 0.], 11);
+        assert_eq!(
+            p.flow.start - p.cell.iter().map(|c| i64::from(c.mass)).sum::<i64>(),
+            11
+        );
+        assert_eq!(p.error(), 0);
+        for _ in 0..12 {
+            p.tick();
+        }
+        assert_eq!(p.flow.landed, 1);
+        assert!(p.cell[44..46].iter().any(|c| c.mass > UNIT));
+        assert_eq!(p.error(), 0);
+    }
+    #[test]
+    fn redirected_rainfall_and_surf_balance_while_water_is_airborne() {
+        let mut p = tank(3);
+        p.ocean = true;
+        p.feed = Some([16, 112, 2]);
+        p.rain = 1.;
+        p.evaporation = 0.7;
+        for i in 0..200 {
+            if i == 100 {
+                for x in 13..19 {
+                    p.set_bed(8 * W + x, 4);
+                }
+            }
+            p.tick();
+            assert_eq!(p.error(), 0);
+            assert!(p.cell.iter().all(|c| (0..=c.mass).contains(&c.fresh)));
+        }
+        assert!(p.flow.impacts > 0 && p.flow.received > 0 && p.flow.returned > 0);
+        assert!(p.flow.launched > 0 && p.flow.rain > 0 && p.flow.evaporated > 0);
+        let after = p.flow.supplied;
+        p.feed = None;
+        p.ocean = false;
+        p.rain = 0.;
+        p.evaporation = 0.;
+        let closed = p.stored();
+        for _ in 0..140 {
+            p.tick();
+        }
+        assert_eq!(p.flow.supplied, after);
+        assert_eq!(p.stored(), closed);
+    }
+    #[test]
+    fn rock_intercepts_and_splits_the_jet() {
+        let mut clear = tank(2);
+        clear.feed = Some([16, 14, 2]);
+        let mut blocked = clear.clone();
+        for z in 3..=5 {
+            for x in 12..21 {
+                blocked.set_bed(z * W + x, 5);
+            }
+        }
+        for _ in 0..75 {
+            clear.tick();
+            blocked.tick();
+        }
+        assert!(clear.flow.impacts > 0);
+        assert!(blocked.flow.impacts < clear.flow.impacts / 2);
+        assert!(blocked.cell.iter().any(|c| c.fresh > 0));
+        assert_eq!(blocked.error(), 0);
+    }
+}
