@@ -1,6 +1,7 @@
 //! Bounded server impulses for entities touching Flow water. Velocities are
 //! blocks per game tick. Each call covers four game ticks of water changes.
-use mod_api::{EntityRef, LevelRef, ServerHost};
+use crate::world::Simulation;
+use mod_api::{EntityRef, ExplosionKnockbackEvent, LevelRef, LivingBreatheEvent, ServerHost};
 use std::collections::BTreeMap;
 
 pub const CURRENTS: u16 = 1;
@@ -8,13 +9,208 @@ pub const BOATS: u16 = 2;
 pub const FLOAT: u16 = 4;
 pub const SINK: u16 = 8;
 pub const UNDERTOW: u16 = 16;
+pub const ROCKING: u16 = 128;
+pub const CAPSIZE: u16 = 256;
+pub const DROWNING: u16 = 512;
+pub const PRESSURE: u16 = 1024;
 
 type Pos = [i32; 3];
 type Water = BTreeMap<Pos, u8>;
 const MAX_VISITS: usize = 128;
 
+// Only the most recent four-tick interval, owned by this simulation.
+#[derive(Default)]
+pub struct Hazards(Vec<u128>);
+
 fn units(water: &Water, p: Pos) -> u8 {
     water.get(&p).copied().unwrap_or_default()
+}
+
+// Sample the water touching a hull, never a separate pool above a dry gap.
+// Heights are relative to the block containing the bottom of the boat.
+fn surface(water: &Water, [x, y, z]: Pos) -> Option<f64> {
+    let n = units(water, [x, y, z]);
+    if n == 0 {
+        let lower = units(water, [x, y - 1, z]);
+        return (lower > 0).then_some(f64::from(lower) / 9.0 - 1.0);
+    }
+    let top = units(water, [x, y + 1, z]);
+    Some(if n == 8 && top > 0 {
+        1.0 + f64::from(top) / 9.0
+    } else {
+        f64::from(n) / 9.0
+    })
+}
+
+#[derive(Default)]
+struct Hull {
+    sway: [f64; 3],
+    steepness: f64,
+}
+
+// The stock boat's server handle accepts impulses but rejects set_rotation.
+// Sample the moving pressure gradient at opposite edges and resolve it into
+// side slip and heave. No rotation packets, rider teleports or cosmetic rolls.
+fn hull(water: &Water, previous: &Water, [min, max]: [[f64; 3]; 2]) -> Hull {
+    let mut motion = Hull::default();
+    let mid = [
+        ((min[0] + max[0]) * 0.5).floor() as i32,
+        min[1].floor() as i32,
+        ((min[2] + max[2]) * 0.5).floor() as i32,
+    ];
+    for axis in [0, 2] {
+        let mut a = mid;
+        let mut b = mid;
+        a[axis] = (min[axis] + 0.04).floor() as i32;
+        b[axis] = (max[axis] - 0.04).floor() as i32;
+        if a == b {
+            continue;
+        }
+        let (Some(left), Some(right), Some(old_left), Some(old_right)) = (
+            surface(water, a),
+            surface(water, b),
+            surface(previous, a),
+            surface(previous, b),
+        ) else {
+            continue;
+        };
+        let slope = left - right;
+        let change = slope - (old_left - old_right);
+        motion.sway[axis] = 0.045 * change.clamp(-1.0, 1.0);
+        motion.sway[1] += 0.022 * ((left - old_left) + (right - old_right)).clamp(-1.0, 1.0);
+        // The wave must be steep AND changing. A steady bank, a tiny ripple
+        // or a boat in a stationary waterfall cannot eject its occupants.
+        motion.steepness = motion.steepness.max(slope.abs().min(change.abs()));
+    }
+    motion
+}
+
+fn enabled(sim: &Simulation, effect: u16) -> bool {
+    !sim.waiting
+        && !sim.fault
+        && sim
+            .region
+            .as_ref()
+            .is_some_and(|r| r.enabled && r.effects & effect != 0)
+}
+
+fn immersed(water: &Water, at: [f64; 3]) -> bool {
+    if at.iter().any(|x| !x.is_finite() || x.abs() > 30_000_000.0) {
+        return false;
+    }
+    let p = at.map(|x| x.floor() as i32);
+    surface(water, p).is_some_and(|top| at[1] - f64::from(p[1]) < top)
+}
+
+/// Increase air consumption only on vanilla consumption ticks for swimmers
+/// caught in a strong current. Keep breathing, enchantments and damage under
+/// control of the engine. Never write the player's air counter directly.
+pub fn breathe(h: &dyn ServerHost, event: &mut LivingBreatheEvent, sim: &Simulation) {
+    if !event.can_breathe
+        && event.consume == 1
+        && !sim.hazards.0.is_empty()
+        && enabled(sim, DROWNING)
+        && h.dimension() == "minecraft:overworld"
+        && let Some(player) = event.entity.player(h)
+        && sim.hazards.0.contains(&player.uuid())
+        && player
+            .abilities(h)
+            .is_some_and(|a| !a.flying && !a.invulnerable)
+        && player
+            .entity()
+            .eye_position(h)
+            .is_some_and(|p| immersed(&sim.last, p))
+    {
+        event.consume = 2;
+    }
+}
+
+// Follow the segment from explosion to target through contiguous wet cells,
+// visiting one face at a time. Eight blocks is at most 24 axis crossings.
+// The vanilla impulse already incorporates entity exposure and resistance.
+fn transmission(water: &Water, from: [f64; 3], to: [f64; 3]) -> f64 {
+    if !immersed(water, from) || !immersed(water, to) {
+        return 0.0;
+    }
+    let d = [0, 1, 2].map(|i| to[i] - from[i]);
+    let distance = d.iter().map(|v| v * v).sum::<f64>().sqrt();
+    if distance >= 8.0 {
+        return 0.0;
+    }
+    let mut p = from.map(|v| v.floor() as i32);
+    let end = to.map(|v| v.floor() as i32);
+    let mut entered = 0.0;
+    for _ in 0..24 {
+        let mut t = 1.0;
+        let mut axis = 0;
+        for i in 0..3 {
+            if p[i] != end[i] {
+                let boundary = p[i] + i32::from(d[i] > 0.0);
+                let crossing = (f64::from(boundary) - from[i]) / d[i];
+                if crossing <= t {
+                    t = crossing;
+                    axis = i;
+                }
+            }
+        }
+        // Both ends of this piece of the ray must be submerged. A shallow
+        // puddle connecting two pools cannot transmit a blast above its top.
+        let high = from[1] + d[1] * if d[1] > 0.0 { t } else { entered };
+        if surface(water, p).is_none_or(|top| high > f64::from(p[1]) + top + 1e-8) {
+            return 0.0;
+        }
+        if p == end {
+            return 1.0 - distance / 8.0;
+        }
+        entered = t;
+        p[axis] += if d[axis] > 0.0 { 1 } else { -1 };
+    }
+    0.0
+}
+
+fn amplify(v: &mut [f64; 3], gain: f64) {
+    let speed = v.iter().map(|n| n * n).sum::<f64>().sqrt();
+    if speed.is_finite() && speed > 0.0 {
+        let factor = 1.0 + (0.4 * gain).min(0.08 / speed);
+        for axis in v {
+            *axis *= factor;
+        }
+    }
+}
+
+/// Modify only a knockback the host is already applying. Do not add damage
+/// or restore zero knockback suppressed by the game or another mod.
+pub fn pressure(h: &dyn ServerHost, e: &mut ExplosionKnockbackEvent<'_>, sim: &Simulation) {
+    if e.dimension != "minecraft:overworld"
+        || !enabled(sim, PRESSURE)
+        || !immersed(&sim.last, e.center)
+    {
+        return;
+    }
+    let target = match e.entity {
+        Some(id) => h.entity(id),
+        None => h.players().acting_player().map(|p| p.entity()),
+    };
+    let Some(target) = target else {
+        return;
+    };
+    if target.spectator(h) == Some(true)
+        || target.no_physics(h) == Some(true)
+        || h.living(target)
+            .and_then(|l| l.player(h))
+            .and_then(|player| player.abilities(h))
+            .is_some_and(|a| a.flying || a.invulnerable)
+    {
+        return;
+    }
+    let Some([lo, hi]) = target.bounding_box(h) else {
+        return;
+    };
+    let center = [0, 1, 2].map(|i| (lo[i] + hi[i]) * 0.5);
+    amplify(
+        e.knockback_velocity,
+        transmission(&sim.last, e.center, center),
+    );
 }
 
 // Two volume snapshots cannot recover exact face fluxes. Only infer motion
@@ -69,11 +265,22 @@ struct Contact {
     velocity: [f64; 3],
 }
 
+impl Contact {
+    // The inferred motion is weighted by the immersed share of the body.
+    // Require at least two blocks per second while mostly under water.
+    fn hazardous(&self) -> bool {
+        self.fraction > 0.75
+            && self.velocity.iter().map(|speed| speed * speed).sum::<f64>() >= 0.10 * 0.10
+    }
+}
+
 // Sample at the body's centre line. An adjacent water cell outside the dry
 // bank must never accelerate someone walking next to the channel.
 fn contact(water: &Water, previous: &Water, bounds: [[f64; 3]; 2]) -> Option<Contact> {
     let [min, max] = bounds;
-    if !(0..3).all(|i| min[i].is_finite() && max[i].is_finite() && min[i] < max[i]) {
+    if !(0..3)
+        .all(|i| min[i].abs() <= 30_000_000.0 && max[i].abs() <= 30_000_000.0 && min[i] < max[i])
+    {
         return None;
     }
     let x = ((min[0] + max[0]) * 0.5).floor() as i32;
@@ -206,11 +413,15 @@ pub fn apply(
     water: &Water,
     previous: &Water,
     options: u16,
+    hazards: &mut Hazards,
 ) {
+    hazards.0.clear();
     if options == 0 || water.is_empty() {
         return;
     }
-    let moving = !previous.is_empty() && options & (CURRENTS | UNDERTOW) != 0 && water != previous;
+    let moving = !previous.is_empty()
+        && options & (CURRENTS | UNDERTOW | ROCKING | CAPSIZE | DROWNING) != 0
+        && water != previous;
     if options & (BOATS | FLOAT | SINK) == 0 && !moving {
         return;
     }
@@ -259,7 +470,32 @@ pub fn apply(
         let Some(v) = e.velocity(host).filter(|v| v.iter().all(|n| n.is_finite())) else {
             continue;
         };
-        let delta = impulse(wet, body, v, options);
+        if options & DROWNING != 0
+            && matches!(body, Body::Swimmer)
+            && wet.hazardous()
+            && let Some(player) = host.living(e).and_then(|living| living.player(host))
+        {
+            hazards.0.push(player.uuid());
+        }
+        let boat = moving && matches!(body, Body::Boat) && options & (ROCKING | CAPSIZE) != 0;
+        let mut delta = impulse(wet, body, v, options);
+        if boat {
+            let motion = hull(water, previous, bounds);
+            if options & ROCKING != 0 {
+                for i in 0..3 {
+                    if v[i].abs() < 0.35 || motion.sway[i] * v[i] <= 0.0 {
+                        delta[i] = (delta[i] + motion.sway[i]).clamp(-0.10, 0.10);
+                    }
+                }
+            }
+            // The stock API permits rider ejection, not hull inversion.
+            if options & CAPSIZE != 0
+                && motion.steepness >= 0.75
+                && e.is_vehicle(host) == Some(true)
+            {
+                let _ = e.eject_passengers(host);
+            }
+        }
         if delta.iter().any(|d| d.abs() > 0.0001) {
             // The host may decline a stale handle or a locally controlled player.
             let _ = e.push(host, delta);
@@ -270,6 +506,59 @@ pub fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_crossing_crest_rocks_the_hull_but_still_water_and_dry_banks_do_not() {
+        let hull_bounds = [[-0.3, 0.3, 0.1], [1.3, 0.9, 0.9]];
+        let flat = Water::from([([-1, 0, 0], 4), ([0, 0, 0], 4), ([1, 0, 0], 4)]);
+        let wave = Water::from([([-1, 0, 0], 8), ([0, 0, 0], 4), ([1, 0, 0], 1)]);
+        let rise = hull(&wave, &flat, hull_bounds);
+        assert!(rise.sway[0] > 0.0 && rise.steepness >= 0.75);
+        assert!(hull(&flat, &wave, hull_bounds).sway[0] < 0.0);
+        let steady = hull(&wave, &wave, hull_bounds);
+        assert_eq!(steady.sway, [0.0; 3]);
+        assert_eq!(steady.steepness, 0.0);
+        let mut bank = wave.clone();
+        bank.remove(&[1, 0, 0]);
+        assert_eq!(hull(&bank, &flat, hull_bounds).sway, [0.0; 3]);
+    }
+
+    #[test]
+    fn pressure_is_attenuated_in_water_and_blocked_by_a_dry_voxel() {
+        let mut water = (-2..=7).map(|x| ([x, 0, 0], 8)).collect::<Water>();
+        let start = [-1.8, 0.3, 0.5];
+        let near = transmission(&water, start, [-0.8, 0.3, 0.5]);
+        let far = transmission(&water, start, [3.2, 0.3, 0.5]);
+        assert!(near > far && far > 0.0);
+        assert_eq!(transmission(&water, start, [7.0, 0.3, 0.5]), 0.0);
+        water.insert([0, 0, 0], 1);
+        assert_eq!(transmission(&water, start, [3.2, 0.3, 0.5]), 0.0);
+        assert!(transmission(&water, [-1.8, 0.05, 0.5], [3.2, 0.05, 0.5]) > 0.0);
+        water.remove(&[0, 0, 0]);
+        assert_eq!(transmission(&water, start, [3.2, 0.3, 0.5]), 0.0);
+        assert_eq!(transmission(&water, [f64::NAN, 0.0, 0.0], start), 0.0);
+    }
+
+    #[test]
+    fn wading_and_still_pools_do_not_trigger_the_breath_penalty() {
+        let from = Water::from([([-1, 0, 0], 8), ([-1, 1, 0], 8)]);
+        let to = Water::from([([0, 0, 0], 8), ([0, 1, 0], 8)]);
+        let submerged = [[0.2, 0.0, 0.2], [0.8, 1.8, 0.8]];
+        assert!(contact(&to, &from, submerged).unwrap().hazardous());
+        assert!(!contact(&to, &to, submerged).unwrap().hazardous());
+        let wading = [[0.2, 1.0, 0.2], [0.8, 2.8, 0.8]];
+        assert!(!contact(&to, &from, wading).unwrap().hazardous());
+    }
+
+    #[test]
+    fn blast_increment_is_capped_and_respects_zero_knockback() {
+        let mut v = [0.0; 3];
+        amplify(&mut v, 1.0);
+        assert_eq!(v, [0.0; 3]);
+        let mut v = [0.6, -0.8, 0.0];
+        amplify(&mut v, 1.0);
+        assert!((v[0] - 0.648).abs() < 1e-9 && (v[1] + 0.864).abs() < 1e-9);
+    }
 
     #[test]
     fn draining_basin_pushes_toward_the_new_water_only_while_it_moves() {

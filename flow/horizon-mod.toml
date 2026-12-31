@@ -1,6 +1,6 @@
 id = "flow"
 name = "Flow"
-version = "0.1.0-alpha.1"
+version = "0.1.0-alpha.2"
 description = "Finite water, pressure-driven flow and protected springs for Horizon"
 authors = ["TheApple05"]
 # A native mod: Rust in src/, compiled by the launcher against the game build [native] pins, beside data/ and assets/.

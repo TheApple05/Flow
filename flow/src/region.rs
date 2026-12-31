@@ -84,7 +84,8 @@ impl Region {
         }
         for d in data[header..].chunks_exact(13) {
             let p = pos(d);
-            if !r.contains(p) || d[12] > 8 || r.sources.insert(p, d[12]).is_some() {
+            if !r.contains(p) || d[12] > crate::cycle::SEEP || r.sources.insert(p, d[12]).is_some()
+            {
                 return None;
             }
         }

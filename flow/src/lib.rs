@@ -1,23 +1,22 @@
-//! Flow owns only explicitly selected Overworld water. The server's normal
+//! Flow owns operator-enabled Overworld water. The server's normal
 //! block updates replicate the finite levels to players and store them in saves.
+mod catchment;
+mod cycle;
 mod forces;
 mod hydraulics;
 mod region;
 mod surface;
+mod surge;
 mod world;
 use hydraulics::Pos;
 use mod_api::*;
 use region::Region;
-use std::sync::{
-    Mutex,
-    atomic::{AtomicU8, Ordering},
-};
+use std::sync::Mutex;
 use world::Simulation;
 
 #[derive(Default)]
 struct FlowMod {
     simulation: Mutex<Simulation>,
-    style: AtomicU8,
 }
 
 fn settings() -> ConfigPath {
@@ -59,8 +58,20 @@ fn configure(
                 "float" => forces::FLOAT,
                 "sink" => forces::SINK,
                 "undertow" => forces::UNDERTOW,
-                "rain" => world::RAIN,
-                _ => return Err("Choose currents, boats, float, sink, undertow or rain"),
+                "rain" => cycle::RAIN,
+                "snowmelt" => cycle::SNOWMELT,
+                "groundwater" => cycle::GROUNDWATER,
+                "evaporation" => cycle::EVAPORATION,
+                "surge" => surge::SURGE,
+                "rocking" => forces::ROCKING,
+                "capsize" => forces::CAPSIZE,
+                "drowning" => forces::DROWNING,
+                "pressure" => forces::PRESSURE,
+                _ => {
+                    return Err(
+                        "Choose currents, boats, float, sink, undertow, rain, snowmelt, groundwater, evaporation, surge, rocking, capsize, drowning or pressure",
+                    );
+                }
             };
             let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
                 return Err("Use true or false");
@@ -71,7 +82,7 @@ fn configure(
                 r.effects &= !bit;
             }
         }
-        "spring" | "ocean" | "remove" => {
+        "spring" | "ocean" | "seep" | "remove" => {
             let p = point(cmd, "pos")
                 .filter(|&p| r.contains(p))
                 .ok_or("Position outside region")?;
@@ -81,7 +92,14 @@ fn configure(
                 if r.sources.len() >= 128 && !r.sources.contains_key(&p) {
                     return Err("Source limit reached");
                 }
-                r.sources.insert(p, if action == "spring" { 4 } else { 0 });
+                r.sources.insert(
+                    p,
+                    match action {
+                        "spring" => 4,
+                        "seep" => cycle::SEEP,
+                        _ => 0,
+                    },
+                );
             }
         }
         _ => return Err("Unknown Flow command"),
@@ -103,11 +121,56 @@ impl FlowMod {
         if action == "status" {
             return Ok(s.report());
         }
-        let next = configure(cmd, action, s.region.clone())?;
+        if action == "wake" {
+            let p = point(cmd, "pos").ok_or("Missing position")?;
+            if !s.automatic {
+                return Err("First use /flow auto true on a disposable world");
+            }
+            if !s.catchment.wake(p) {
+                return Err("Queue full. Retry shortly");
+            }
+            return Ok(s.report());
+        }
+        let mut automatic = s.automatic;
+        let mut paused = s.paused;
+        let next = match action {
+            "auto" => {
+                let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
+                    return Err("Use true or false");
+                };
+                automatic = *enabled;
+                paused = false;
+                s.region.clone()
+            }
+            "disable" | "enable" => {
+                if action == "disable" {
+                    paused |= automatic;
+                    automatic = false;
+                } else {
+                    automatic |= paused;
+                    paused = false;
+                }
+                if s.region.is_none() && !automatic && !paused {
+                    return Err("Select a region or enable automatic mode first");
+                }
+                s.region
+                    .as_ref()
+                    .map(|r| configure(cmd, action, Some(r.clone())))
+                    .transpose()?
+            }
+            _ => Some(configure(cmd, action, s.region.clone())?),
+        };
+        let mut data = vec![3, u8::from(automatic) | (u8::from(paused) << 1)];
+        if let Some(region) = &next {
+            data.extend(region.encode());
+        }
         host.world_data_files()
-            .write(&settings(), &next.encode())
+            .write(&settings(), &data)
             .map_err(|_| "Cannot save Flow settings. No changes applied")?;
-        s.replace(host, next);
+        if let Some(next) = next {
+            s.replace(host, next);
+        }
+        s.mode(host, automatic, paused);
         Ok(s.report())
     }
 }
@@ -124,6 +187,9 @@ impl Hooks for FlowMod {
     ) {
         surface::pipelines(e);
     }
+    fn client_block_changed(&self, _: &dyn ClientHost, e: &mut ClientBlockChangedEvent<'_>) {
+        surface::invalidate(e.pos.x, e.pos.z);
+    }
     fn client_setup(&self, h: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
         surface::resolve(h);
     }
@@ -135,7 +201,7 @@ impl Hooks for FlowMod {
         surface::resolve(h);
     }
     fn client_tick_post(&self, h: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
-        surface::tick(h, self.style.load(Ordering::Relaxed).saturating_add(1) % 4);
+        surface::tick(h);
     }
     fn submit_custom_geometry(&self, _: &dyn ClientHost, e: &mut SubmitCustomGeometryEvent<'_>) {
         surface::draw(e);
@@ -145,40 +211,24 @@ impl Hooks for FlowMod {
         _: &mut dyn ClientHost,
         e: &mut RegisterClientCommandsEvent<'_>,
     ) {
-        for usage in [
-            "flowstyle smooth",
-            "flowstyle realistic",
-            "flowstyle voxel",
-            "flowstyle off",
-        ] {
-            e.commands.push(Command::new(usage));
-        }
+        surface::commands(e);
     }
     fn command(&self, h: &mut dyn ClientHost, e: &mut CommandEvent<'_>) -> Flow {
-        let Some(cmd) = h.client_session().client_command_invocation(e.command) else {
-            return Flow::Continue;
-        };
-        let [root, style] = cmd.literals.as_slice() else {
-            return Flow::Continue;
-        };
-        if root != "flowstyle" {
-            return Flow::Continue;
-        }
-        self.style.store(
-            match style.as_str() {
-                "smooth" => 0,
-                "realistic" => 1,
-                "voxel" => 2,
-                _ => 3,
-            },
-            Ordering::Relaxed,
-        );
-        Flow::Cancel
+        surface::command(h, e)
+    }
+    fn render_fog(&self, _: &dyn ClientHost, e: &mut RenderFogEvent<'_>) {
+        surface::fog(e);
+    }
+    fn render_level_stage(&self, _: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
+        surface::bed(e);
     }
     fn register_commands(&self, _: &mut dyn ServerHost, e: &mut RegisterCommandsEvent<'_>) {
         for usage in [
             "flow region <min:block_pos> <max:block_pos>",
             "flow status",
+            "flow auto <enabled:boolean>",
+            "flow wake <pos:block_pos>",
+            "flow seep <pos:block_pos>",
             "flow effect <name:word> <enabled:boolean>",
             "flow enable",
             "flow disable",
@@ -203,27 +253,46 @@ impl Hooks for FlowMod {
         Flow::Cancel
     }
     fn server_started(&self, h: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
-        let region = h
-            .world_data_files()
-            .read(&settings())
-            .ok()
-            .and_then(|b| Region::decode(&b));
-        *self.simulation.lock().unwrap() = Simulation {
-            region,
-            ..Default::default()
-        };
+        let data = h.world_data_files().read(&settings()).ok();
+        *self.simulation.lock().unwrap() = data
+            .as_deref()
+            .and_then(Simulation::decode)
+            .unwrap_or_default();
     }
     fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut ServerStoppedEvent) {
         *self.simulation.lock().unwrap() = Simulation::default();
     }
+    fn explosion_prime(&self, h: &mut dyn ServerHost, e: &mut ExplosionPrimeEvent) {
+        if let Ok(mut s) = self.simulation.try_lock() {
+            surge::prime(&mut s, h.dimension(), e);
+        }
+    }
+    fn explosion_knockback(&self, h: &mut dyn ServerHost, e: &mut ExplosionKnockbackEvent<'_>) {
+        if let Ok(s) = self.simulation.try_lock() {
+            forces::pressure(h, e, &s);
+        }
+    }
+    fn living_breathe(&self, h: &mut dyn ServerHost, e: &mut LivingBreatheEvent) {
+        if !e.can_breathe
+            && e.consume == 1
+            && let Ok(s) = self.simulation.try_lock()
+        {
+            forces::breathe(h, e, &s);
+        }
+    }
+    // The server hook observes bucket, gate and command edits. Writes made
+    // during our own commit already have follow-ups and hold the mutex.
+    fn block_changed(&self, _: &dyn LevelHost, e: &mut BlockChangedEvent) {
+        if e.dimension == LevelDimension::Overworld
+            && let Ok(mut s) = self.simulation.try_lock()
+        {
+            s.touch([e.pos.x, e.pos.y, e.pos.z]);
+        }
+    }
     fn fluid_tick(&self, _: &dyn LevelHost, e: &mut FluidTickEvent<'_>) -> Flow {
         if e.fluid == "water" && e.dimension == LevelDimension::Overworld {
             let pos = [e.pos.x, e.pos.y, e.pos.z];
-            if self.simulation.try_lock().is_ok_and(|s| {
-                s.region
-                    .as_ref()
-                    .is_some_and(|r| r.enabled && r.contains(pos))
-            }) {
+            if self.simulation.try_lock().is_ok_and(|mut s| s.touch(pos)) {
                 return Flow::Cancel;
             }
         }

@@ -2,20 +2,308 @@
 use mod_api::*;
 use std::sync::{LazyLock, Mutex};
 
-const RADIUS: i32 = 8;
-const SIDE: usize = (2 * RADIUS + 1) as usize;
+const MAX_RADIUS: i32 = 16;
+const NEIGHBORS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 const ID: &str = "flow:surface";
+
+const STYLES: [&str; 4] = ["off", "smooth", "realistic", "voxel"];
+const QUALITIES: [&str; 4] = ["auto", "low", "medium", "high"];
+const EFFECTS: [&str; 13] = [
+    "biome",
+    "depth",
+    "transparency",
+    "refraction",
+    "underwater",
+    "caustics",
+    "sediment",
+    "mud",
+    "algae",
+    "storms",
+    "foam",
+    "ripples",
+    "spray",
+];
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+struct Settings {
+    style: u8,
+    quality: u8,
+    effects: [bool; EFFECTS.len()],
+}
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            style: 1,
+            quality: 0,
+            effects: [true; EFFECTS.len()],
+        }
+    }
+}
+
+impl Settings {
+    fn enabled(self, name: &str) -> bool {
+        EFFECTS
+            .iter()
+            .position(|&n| n == name)
+            .is_some_and(|i| self.effects[i])
+    }
+    fn set(&mut self, key: &str, value: &str) -> Option<()> {
+        match key {
+            "style" => self.style = STYLES.iter().position(|&s| s == value)? as u8,
+            "quality" => self.quality = QUALITIES.iter().position(|&s| s == value)? as u8,
+            _ => self.effects[EFFECTS.iter().position(|&s| s == key)?] = value.parse().ok()?,
+        }
+        Some(())
+    }
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() > 2048 {
+            return None;
+        }
+        let mut settings = Self::default();
+        for line in std::str::from_utf8(bytes).ok()?.lines().map(str::trim) {
+            if line.is_empty() || line.starts_with('#') {
+                continue;
+            }
+            let (name, value) = line.split_once('=')?;
+            settings.set(name.trim(), value.trim())?;
+        }
+        Some(settings)
+    }
+    fn text(self) -> String {
+        use std::fmt::Write as _;
+        let mut out = format!(
+            "style={}\nquality={}\n",
+            STYLES[self.style as usize], QUALITIES[self.quality as usize]
+        );
+        for (name, on) in EFFECTS.into_iter().zip(self.effects) {
+            let _ = writeln!(out, "{name}={on}");
+        }
+        out
+    }
+    fn radius(self, render_distance: i32, smooth: bool, particles: u8) -> i32 {
+        match self.quality {
+            1 => 8,
+            2 => 12,
+            3 => MAX_RADIUS,
+            _ if self.style == 3 || render_distance <= 5 || particles == 2 => 8,
+            _ if render_distance >= 12 && smooth && self.style == 2 => MAX_RADIUS,
+            _ => 12,
+        }
+    }
+}
+
+fn config_path() -> ConfigPath {
+    ConfigPath::new("flow/surface.cfg").expect("valid Flow settings path")
+}
+fn settings(client: &mut Client, h: &dyn ClientHost) -> Settings {
+    *client.settings.get_or_insert_with(|| {
+        h.config_files()
+            .read(&config_path())
+            .ok()
+            .and_then(|bytes| Settings::parse(&bytes))
+            .unwrap_or_default()
+    })
+}
+
+pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
+    for usage in [
+        "flowstyle smooth",
+        "flowstyle realistic",
+        "flowstyle voxel",
+        "flowstyle off",
+        "flowstyle quality auto",
+        "flowstyle quality low",
+        "flowstyle quality medium",
+        "flowstyle quality high",
+        "flowstyle effect",
+        "flowstyle effect <name:word> <enabled:boolean>",
+        "flowstyle status",
+        "flowstyle reset",
+    ] {
+        e.commands.push(Command::new(usage));
+    }
+}
+
+fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> String {
+    let mut options = settings(client, host);
+    let message = match cmd.literals.as_slice() {
+        [_, s] if s == "status" => {
+            let disabled = EFFECTS
+                .into_iter()
+                .filter(|n| !options.enabled(n))
+                .collect::<Vec<_>>();
+            let off = if disabled.is_empty() {
+                "none".to_string()
+            } else {
+                disabled.join(", ")
+            };
+            let pipeline = if client.pipeline.is_some() {
+                "available"
+            } else {
+                "unavailable"
+            };
+            return format!(
+                "Flow · {} · quality {} ({} block radius) · shader {} · disabled effects {}",
+                STYLES[options.style as usize],
+                QUALITIES[options.quality as usize],
+                client.scene.side / 2,
+                pipeline,
+                off
+            );
+        }
+        [_, s] if s == "reset" => {
+            options = Settings::default();
+            "Restored Flow's default appearance".to_owned()
+        }
+        [_, s] if s == "effect" => {
+            let (Some(CommandArgumentValue::String(name)), Some(CommandArgumentValue::Boolean(on))) =
+                (cmd.argument("name"), cmd.argument("enabled"))
+            else {
+                return format!(
+                    "/flowstyle effect <name> true|false · {}",
+                    EFFECTS.join(", ")
+                );
+            };
+            if !EFFECTS.contains(&name.as_str()) {
+                return format!("Choose {}", EFFECTS.join(", "));
+            }
+            options.set(name, if *on { "true" } else { "false" });
+            format!("Flow · {name} {}", if *on { "on" } else { "off" })
+        }
+        [_, s] if options.set("style", s).is_some() => format!("Flow · style {s}"),
+        [_, q, v] if q == "quality" && options.set("quality", v).is_some() => {
+            format!("Flow · quality {v}")
+        }
+        _ => {
+            return "Choose smooth, realistic, voxel, off, quality, effect, status or reset".into();
+        }
+    };
+    client.settings = Some(options);
+    client.scene = Scene::default();
+    match host
+        .config_files()
+        .write(&config_path(), options.text().as_bytes())
+    {
+        Ok(()) => message,
+        Err(_) => format!("{message} (session only, settings write failed)"),
+    }
+}
+
+pub fn command(h: &mut dyn ClientHost, e: &mut CommandEvent<'_>) -> Flow {
+    let Some(cmd) = h.client_session().client_command_invocation(e.command) else {
+        return Flow::Continue;
+    };
+    if cmd.literals.first().map(String::as_str) != Some("flowstyle") {
+        return Flow::Continue;
+    }
+    let message = match CLIENT.lock() {
+        Ok(mut client) => edit(&mut client, h, &cmd),
+        Err(_) => "Flow visual settings unavailable".into(),
+    };
+    let _ = h.chat_line_tagged("surface", Text::literal(message));
+    Flow::Cancel
+}
 
 #[derive(Clone, Copy)]
 struct Water {
     y: f64,
     light: u8,
+    optics: Optics,
+}
+
+// Colours in this cache are sRGB bytes. Horizon converts the pipeline's
+// vertex colour to linear light before shading.
+#[derive(Clone, Copy, Default)]
+struct Optics {
+    depth: f32,
+    bed: Option<[u8; 3]>,
+    tint: [u8; 3],
+    turbidity: f32,
+}
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Substrate {
+    Mud,
+    Loose,
+    Other,
+}
+fn blend(a: [u8; 3], b: [u8; 3], amount: f32) -> [u8; 3] {
+    std::array::from_fn(|i| {
+        (f32::from(a[i]) * (1.0 - amount) + f32::from(b[i]) * amount).round() as u8
+    })
+}
+impl Optics {
+    fn new(
+        options: Settings,
+        biome: u32,
+        swamp: bool,
+        bed_type: Substrate,
+        depth: f32,
+        bed: Option<[u8; 3]>,
+        storm: f32,
+    ) -> Self {
+        let [_, r, g, b] = biome.to_be_bytes();
+        let mut tint = [32, 121, 155];
+        if options.enabled("biome") {
+            tint = blend(tint, [r, g, b], 0.57);
+        }
+        if options.enabled("depth") && depth > 0.0 {
+            tint = blend(tint, [63, 181, 175], 0.45 / (1.0 + depth));
+            tint = blend(tint, [9, 38, 81], depth / (depth + 7.0));
+        }
+        let mut turbidity = 0.0;
+        if swamp && options.enabled("algae") {
+            tint = blend(tint, [67, 114, 45], 0.36);
+            turbidity += 0.18;
+        }
+        if bed_type == Substrate::Mud && options.enabled("mud") {
+            tint = blend(tint, [104, 74, 51], 0.48);
+            turbidity += 0.4;
+        }
+        if bed_type != Substrate::Other && options.enabled("sediment") {
+            let s = (0.16 + storm * 0.6) / (1.0 + depth * 0.15);
+            tint = blend(tint, [176, 140, 94], s);
+            turbidity += s;
+        }
+        Self {
+            depth,
+            bed,
+            tint,
+            turbidity: turbidity.min(1.0),
+        }
+    }
+}
+
+// Local free-surface displacement, in blocks. These values never enter the
+// authoritative volume balance. A dry cell has no associated motion.
+#[derive(Default, Clone, Copy)]
+struct Wave {
+    height: f32,
+    previous: f32,
+    velocity: f32,
+    foam: f32,
+}
+
+fn slot(origin: [i32; 2], side: usize, x: i32, z: i32) -> Option<usize> {
+    let dx = usize::try_from(x.checked_sub(origin[0])?).ok()?;
+    let dz = usize::try_from(z.checked_sub(origin[1])?).ok()?;
+    if dx >= side || dz >= side {
+        return None;
+    }
+    Some(dz * side + dx)
+}
+
+// Each face link exists only between compatible wet cells. Missing links
+// represent solid banks or a free edge facing a different pool.
+struct Link {
+    cell: usize,
+    neighbors: [usize; 4],
+    absorption: f32,
 }
 
 struct Patch {
     corners: [[f64; 3]; 4],
-    // Source columns sharing a corner use the same height and phase.
-    movable: [bool; 4],
+    indices: [Option<usize>; 4],
+    cell: usize,
     uv: [[f32; 2]; 4],
     tint: u32,
 }
@@ -29,23 +317,34 @@ struct Ripple {
 
 #[derive(Default)]
 struct Scene {
+    eye: [f64; 3],
     level: Option<LevelRef>,
     origin: [i32; 2],
+    side: usize,
     previous: Option<[f64; 3]>,
     clock: i64,
     style: u8,
+    options: Settings,
     storm: f32,
+    dirty: bool,
+    stale: Vec<bool>,
     columns: Vec<(i32, i32)>,
     water: Vec<Option<Water>>,
+    waves: Vec<Wave>,
+    scratch: Vec<Wave>,
+    links: Vec<Link>,
+    lift: Vec<f64>,
     patches: Vec<Patch>,
     foam: Vec<[f64; 3]>,
     ripples: Vec<Ripple>,
     highlights: Vec<PipelineQuad>,
+    caustics: Vec<PipelineQuad>,
     crests: Vec<WorldQuad>,
 }
 
 #[derive(Default)]
 struct Client {
+    settings: Option<Settings>,
     splash: Option<ParticleKey>,
     pipeline: Option<RenderPipelineRef>,
     scene: Scene,
@@ -56,10 +355,21 @@ static CLIENT: LazyLock<Mutex<Client>> = LazyLock::new(|| Mutex::new(Client::def
 pub fn register(r: &mut dyn Registrar) {
     let splash = r.particle_key("minecraft:splash");
     if let Ok(mut client) = CLIENT.lock() {
-        *client = Client {
-            splash: Some(splash),
-            ..Client::default()
-        };
+        client.splash = Some(splash);
+    }
+}
+
+/// Collapse a batch of edits into one resample on the next tick. A predicted
+/// block placement must not leave animated water over a now-solid column.
+pub fn invalidate(x: i32, z: i32) {
+    if let Ok(mut c) = CLIENT.try_lock() {
+        let scene = &mut c.scene;
+        if let Some(i) = slot(scene.origin, scene.side, x, z) {
+            scene.dirty = true;
+            if let Some(changed) = scene.stale.get_mut(i) {
+                *changed = true;
+            }
+        }
     }
 }
 
@@ -86,51 +396,127 @@ pub fn resolve(host: &dyn ClientHost) {
 
 impl Scene {
     fn sample(&self, x: i32, z: i32) -> Option<Water> {
-        let dx = (x - self.origin[0]) as usize;
-        let dz = (z - self.origin[1]) as usize;
-        if dx >= SIDE || dz >= SIDE {
+        let i = slot(self.origin, self.side, x, z)?;
+        if self.dirty && self.stale.get(i) == Some(&true) {
             return None;
         }
-        self.water.get(dz * SIDE + dx).copied().flatten()
+        self.water.get(i).copied().flatten()
     }
 
     // Extract once per few client ticks. Frame submission only reads this cache.
-    fn scan(&mut self, host: &dyn ClientHost, level: LevelRef, origin: [i32; 2]) {
-        self.origin = origin;
+    fn scan(&mut self, host: &dyn ClientHost, level: LevelRef, origin: [i32; 2], radius: i32) {
+        self.dirty = false;
         self.columns.clear();
-        self.water.clear();
         self.patches.clear();
+        self.caustics.clear();
         self.foam.clear();
+        self.links.clear();
         let Some(water) = host.block_key("minecraft:water") else {
+            self.water.clear();
             return;
         };
-        for z in origin[1]..=origin[1] + 2 * RADIUS {
-            for x in origin[0]..=origin[0] + 2 * RADIUS {
+        for z in origin[1]..=origin[1] + 2 * radius {
+            for x in origin[0]..=origin[0] + 2 * radius {
                 self.columns.push((x, z));
             }
         }
         let Ok(columns) = host.client_surface_columns(&self.columns, Heightmap::MotionBlocking)
         else {
+            self.water.clear();
             return;
         };
+        let side = (2 * radius + 1) as usize;
+        let sun = level.day_time(host).map_or(1.0, |ticks| {
+            let angle = (ticks.rem_euclid(24000) as f32 / 24000.0) * std::f32::consts::TAU;
+            (0.6 + angle.sin() * 1.5).clamp(0.22, 1.0)
+        });
         let states = host.block_states();
-        for column in columns {
-            self.water
-                .push(column.filter(|c| c.block.block() == water).and_then(|c| {
-                    let n = c
-                        .block
-                        .property(&states, "level")
-                        .ok()??
-                        .parse::<u8>()
-                        .ok()?;
+        // Flat pools often contain a single shared state. Each distinct
+        // water and bed state needs decoding only once per sampling pass.
+        let mut levels = std::collections::HashMap::new();
+        let mut palette = std::collections::HashMap::new();
+        let mut biomes = std::collections::BTreeMap::new();
+        let wet_columns: Vec<_> = self
+            .columns
+            .iter()
+            .copied()
+            .zip(&columns)
+            .filter_map(|(pos, c)| (c.as_ref()?.block.block() == water).then_some(pos))
+            .collect();
+        let mut beds = if !wet_columns.is_empty() {
+            host.client_surface_columns(&wet_columns, Heightmap::OceanFloor)
+                .ok()
+        } else {
+            None
+        }
+        .unwrap_or_default()
+        .into_iter();
+        let sediment = [
+            "minecraft:mud",
+            "minecraft:dirt",
+            "minecraft:clay",
+            "minecraft:sand",
+            "minecraft:red_sand",
+            "minecraft:gravel",
+        ]
+        .map(|s| host.block_key(s));
+        let next: Vec<_> = columns
+            .into_iter()
+            .map(|column| {
+                column.filter(|c| c.block.block() == water).and_then(|c| {
+                    let bed = beds.next().flatten();
+                    let n = (*levels.entry(c.block).or_insert_with(|| {
+                        c.block.property(&states, "level").ok()??.parse::<u8>().ok()
+                    }))?;
                     // Falling water has a full-height column. Normal water has eight levels.
                     let height = if n >= 8 { 8 } else { 8 - n };
+                    let y = f64::from(c.height) - 1.0 + f64::from(height) / 9.0;
+                    let bed = bed.as_ref();
+                    let depth = bed.map_or(0.0, |b| (y - f64::from(b.height)).max(0.0) as f32);
+                    let rgb = bed.filter(|_| depth < 7.0).and_then(|b| {
+                        *palette.entry(b.block).or_insert_with(|| {
+                            if states.is_solid_render(b.block) != Some(true) {
+                                return None;
+                            }
+                            states
+                                .map_color(b.block)
+                                .and_then(|id| states.map_color_rgba((id << 2) | 2))
+                                .filter(|rgba| rgba[3] > 0)
+                                .map(|[r, g, b, _]| [r, g, b])
+                        })
+                    });
+                    let basin = match bed.map(|b| b.block.block()) {
+                        Some(k) if Some(k) == sediment[0] => Substrate::Mud,
+                        Some(k) if sediment.contains(&Some(k)) => Substrate::Loose,
+                        _ => Substrate::Other,
+                    };
+                    let swamp = c.biome.ends_with("swamp");
+                    let biome = *biomes.entry(c.biome).or_insert_with_key(|name| {
+                        level
+                            .biome_effects(host, name)
+                            .map_or(0x3f76e4, |effects| effects.water)
+                    });
                     Some(Water {
-                        y: f64::from(c.height - 1) + f64::from(height) / 9.0,
-                        light: c.sky_light.max(c.block_light),
+                        y,
+                        optics: Optics::new(
+                            self.options,
+                            biome,
+                            swamp,
+                            basin,
+                            depth,
+                            rgb,
+                            self.storm,
+                        ),
+                        light: ((f32::from(c.sky_light) * sun).round() as u8).max(c.block_light),
                     })
-                }));
+                })
+            })
+            .collect();
+        if next.len() != side * side {
+            self.water.clear();
+            return;
         }
+        self.recenter(origin, side, next);
         self.cache_patches();
         // A higher neighbouring surface is a waterfall only when the water
         // actually reaches this elevation. Reject pools separated by a wall.
@@ -138,7 +524,7 @@ impl Scene {
             let Some(cell) = self.sample(x, z) else {
                 continue;
             };
-            for (dx, dz) in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+            for (dx, dz) in NEIGHBORS {
                 if self
                     .sample(x + dx, z + dz)
                     .is_some_and(|p| p.y > cell.y + 1.1)
@@ -158,8 +544,100 @@ impl Scene {
         }
     }
 
+    fn recenter(&mut self, origin: [i32; 2], side: usize, next: Vec<Option<Water>>) {
+        // The window follows the player, the waves stay at their world positions.
+        self.scratch.clear();
+        for (i, &(x, z)) in self.columns.iter().enumerate() {
+            let saved = slot(self.origin, self.side, x, z).and_then(|old| {
+                let delta = next[i]?.y - self.water.get(old).copied().flatten()?.y;
+                if delta.abs() > 0.8 {
+                    return None;
+                }
+                let mut wave = *self.waves.get(old)?;
+                // A changing real fluid level also imparts an impulse.
+                wave.velocity += delta as f32 * 0.12;
+                wave.foam = wave.foam.max(delta.abs() as f32 * 0.8);
+                Some(wave)
+            });
+            self.scratch.push(saved.unwrap_or_default());
+        }
+        self.origin = origin;
+        self.side = side;
+        self.water = next;
+        std::mem::swap(&mut self.waves, &mut self.scratch);
+        self.scratch.clear();
+        self.scratch.resize(self.waves.len(), Wave::default());
+        self.lift.resize(self.waves.len(), 0.0);
+        self.stale.resize(self.waves.len(), false);
+        self.stale.fill(false);
+    }
+
+    fn advance(&mut self) {
+        // Damped 2-D wave equation. One block per cell, one game tick per
+        // step. Courant number 0.34 is below the five-point grid limit 1/sqrt(2).
+        for link in &self.links {
+            let w = self.waves[link.cell];
+            let mut laplacian = 0.0;
+            let mut foam = 0.0;
+            for n in link.neighbors {
+                let near = self.waves[n];
+                laplacian += near.height - w.height;
+                foam += near.foam;
+            }
+            let v = (w.velocity + 0.1156 * laplacian - 0.018 * w.height) * (0.95 - link.absorption);
+            let height = (w.height + v).clamp(-0.21, 0.32);
+            // Concentrate foam along steep, collapsing crests. Eddy foam
+            // spreads to immediate wet neighbors and decays independently.
+            let breaking = ((-laplacian - 0.072) * 2.5 + v.abs() * 0.45).clamp(0.0, 1.0);
+            self.scratch[link.cell] = Wave {
+                height,
+                previous: w.height,
+                velocity: height - w.height,
+                foam: (w.foam * 0.79 + foam * 0.036).max(breaking).min(1.0),
+            };
+        }
+        std::mem::swap(&mut self.waves, &mut self.scratch);
+    }
+
     fn pulse(&mut self, center: [f64; 3], strength: f64) {
-        if self.ripples.len() < 32 {
+        let [x, y, z] = center;
+        let Some(i) = slot(self.origin, self.side, x.floor() as i32, z.floor() as i32) else {
+            return;
+        };
+        let Some(water) = self.water.get(i).copied().flatten() else {
+            return;
+        };
+        if (water.y - y).abs() > 0.26 {
+            return;
+        }
+        // Excite the center and its counter-moving wake together. Repeated
+        // impacts should not pump an entire level of water upward.
+        let kick = (0.14 * strength as f32).min(0.20);
+        let mut neighbors = [0usize; 4];
+        let mut count = 0;
+        for (dx, dz) in NEIGHBORS {
+            let (qx, qz) = (x.floor() as i32 + dx, z.floor() as i32 + dz);
+            if let Some(j) = slot(self.origin, self.side, qx, qz)
+                && self.water[j].is_some_and(|other| (other.y - water.y).abs() < 0.42)
+            {
+                neighbors[count] = j;
+                count += 1;
+            }
+        }
+        for &j in &neighbors[..count] {
+            self.waves[j].velocity -= kick / (count as f32);
+        }
+        let w = &mut self.waves[i];
+        w.velocity = (w.velocity + kick).min(0.20);
+        w.foam = w
+            .foam
+            .max(((strength as f32 - 0.17) * 1.15).clamp(0.0, 1.0));
+        let limit = if strength < 0.2 {
+            self.side / 2
+        } else {
+            self.side - 1
+        };
+        if self.options.enabled("ripples") && self.ripples.len() < limit {
             self.ripples.push(Ripple {
                 center,
                 born: self.clock,
@@ -207,17 +685,22 @@ impl Scene {
     }
 }
 
-pub fn tick(host: &mut dyn ClientHost, style: u8) {
+pub fn tick(host: &mut dyn ClientHost) {
     let Ok(mut client) = CLIENT.lock() else {
         return;
     };
-    let Client { splash, scene, .. } = &mut *client;
-    let Some(player) = host.local_player().filter(|_| (1..=3).contains(&style)) else {
-        if scene.level.is_some() {
-            *scene = Scene::default();
+    let Some(player) = host.local_player() else {
+        if client.scene.level.is_some() {
+            client.scene = Scene::default();
         }
         return;
     };
+    let options = settings(&mut client, host);
+    let style = options.style;
+    if style == 0 {
+        return;
+    }
+    let Client { splash, scene, .. } = &mut *client;
     if host.is_paused() {
         return;
     }
@@ -243,22 +726,45 @@ pub fn tick(host: &mut dyn ClientHost, style: u8) {
     }
     scene.clock = now;
     scene.style = style;
+    scene.options = options;
     scene
         .ripples
         .retain(|wave| now.saturating_sub(wave.born) < if wave.strength < 0.2 { 9 } else { 20 });
+    let graphics = host.graphics_options();
+    let radius = options.radius(
+        graphics.render_distance,
+        graphics.smooth_lighting,
+        graphics.particles,
+    );
     let [x, _, z] = pos;
-    let origin = [x.floor() as i32 - RADIUS, z.floor() as i32 - RADIUS];
+    if !pos.iter().all(|v| v.is_finite()) || x.abs() > 30_000_000.0 || z.abs() > 30_000_000.0 {
+        *scene = Scene::default();
+        return;
+    }
+    let origin = [x.floor() as i32 - radius, z.floor() as i32 - radius];
+    let (rain, thunder) = if options.enabled("storms") {
+        level.weather(host).unwrap_or_default()
+    } else {
+        (0.0, 0.0)
+    };
+    scene.storm = (0.55 * rain + 0.45 * thunder).clamp(0.0, 1.0);
     if scene.columns.is_empty()
-        || now % 4 == 0
+        || scene.dirty
+        || scene.side != (2 * radius + 1) as usize
+        || now
+            % match radius {
+                8 => 8,
+                12 => 6,
+                _ => 4,
+            }
+            == 0
         || origin[0].abs_diff(scene.origin[0]) > 1
         || origin[1].abs_diff(scene.origin[1]) > 1
     {
-        scene.scan(host, level, origin);
+        scene.scan(host, level, origin, radius);
     }
-    let (rain, thunder) = level.weather(host).unwrap_or_default();
-    scene.storm = (0.55 * rain + 0.45 * thunder).clamp(0.0, 1.0);
     let spray = scene.movement(pos, vehicle.is_some());
-    let particles = host.graphics_options().particles != 2;
+    let particles = options.enabled("spray") && graphics.particles != 2;
     let emit = |host: &mut dyn ClientHost, [x, y, z]: [f64; 3], seed: f64| {
         if let Some(key) = *splash
             && particles
@@ -274,20 +780,33 @@ pub fn tick(host: &mut dyn ClientHost, style: u8) {
     if spray > 0
         && let Some(p) = scene.sample(x.floor() as i32, z.floor() as i32)
     {
-        for i in 0..spray {
+        for i in 0..spray.min(radius as usize / 2) {
             emit(host, [x, p.y, z], now as f64 + i as f64);
         }
     }
     if !scene.foam.is_empty() {
-        let point = scene.foam[now as usize % scene.foam.len()];
+        let point = scene.foam[now.rem_euclid(scene.foam.len() as i64) as usize];
+        // A continuous fall aerates the pool even in between splash impulses.
+        for &[fx, _, fz] in &scene.foam {
+            if let Some(i) = slot(
+                scene.origin,
+                scene.side,
+                fx.floor() as i32,
+                fz.floor() as i32,
+            ) {
+                scene.waves[i].foam = 1.0;
+            }
+        }
         if now % 2 == 0 {
-            scene.pulse(point, 0.45);
+            let i = now.div_euclid(2).rem_euclid(scene.foam.len() as i64) as usize;
+            let center = scene.foam[i];
+            scene.pulse(center, 0.68);
         }
         emit(host, point, now as f64);
     }
     if rain > 0.2 && !scene.water.is_empty() {
         let seed = (now as usize).wrapping_mul(127);
-        for i in 0..(rain * 3.0).ceil() as usize {
+        for i in 0..(rain * (radius as f32 * 0.25)).ceil() as usize {
             let index = seed.wrapping_add(i * 79) % scene.water.len();
             let Some(w) = scene.water[index] else {
                 continue;
@@ -299,6 +818,9 @@ pub fn tick(host: &mut dyn ClientHost, style: u8) {
                 scene.pulse([f64::from(x) + 0.5, w.y, f64::from(z) + 0.5], 0.15);
             }
         }
+    }
+    if !scene.links.is_empty() && (options.enabled("ripples") || options.enabled("foam")) {
+        scene.advance();
     }
 }
 
@@ -314,7 +836,7 @@ impl Scene {
                 .sample(x + dx, z + dz)
                 .filter(|w| w.y.floor() == base.floor())
             {
-                let weight = if w.y.fract() >= 0.8 { 10.0 } else { 1.0 };
+                let weight = if w.y - w.y.floor() >= 0.8 { 10.0 } else { 1.0 };
                 weights += weight;
                 total += w.y * weight;
                 count += 1;
@@ -325,56 +847,162 @@ impl Scene {
     }
 
     fn cache_patches(&mut self) {
-        for &(x, z) in &self.columns {
+        let radius = (self.side / 2) as i32;
+        for (cell, &(x, z)) in self.columns.iter().enumerate() {
             let Some(w) = self.sample(x, z) else { continue };
-            let edge = (x - self.origin[0] - RADIUS)
+            let edge = (x - self.origin[0] - radius)
                 .abs()
-                .max((z - self.origin[1] - RADIUS).abs());
-            let fade = ((RADIUS - edge) as f32 / 3.0).min(1.0);
+                .max((z - self.origin[1] - radius).abs());
+            let fade = ((radius - edge) as f32 / 3.0).min(1.0);
+            let neighbors = NEIGHBORS.map(|(dx, dz)| {
+                slot(self.origin, self.side, x + dx, z + dz)
+                    .filter(|&n| self.water[n].is_some_and(|other| (other.y - w.y).abs() < 0.42))
+                    .unwrap_or(cell)
+            });
+            self.links.push(Link {
+                cell,
+                neighbors,
+                absorption: 0.32 * (1.0 - fade),
+            });
             if fade <= 0.0 {
                 continue;
             }
-            let points =
-                [(0, 0), (0, 1), (1, 1), (1, 0)].map(|(dx, dz)| self.corner(x + dx, z + dz, w.y));
+            let points = [(0, 0), (0, 1), (1, 1), (1, 0)].map(|(dx, dz)| {
+                let (point, inside) = self.corner(x + dx, z + dz, w.y);
+                let index = slot(self.origin, self.side, x + dx, z + dz)
+                    .filter(|&idx| inside && idx > self.side && idx % self.side != 0);
+                (point, index)
+            });
             // World anchored, periodic over 256 blocks to retain precision far from spawn.
             let u = x.rem_euclid(256) as f32;
             let v = z.rem_euclid(256) as f32;
             let uv = [[u, v], [u, v + 1.0], [u + 1.0, v + 1.0], [u + 1.0, v]];
-            let alpha = (fade * 255.0) as u32;
+            let o = w.optics;
+            // Integer offsets in 512-unit UV bands carry per-face material
+            // data in the stock position/UV/colour layout.
+            let flags = f32::from(
+                w.light.min(15) * 4 + u8::from(self.style == 2) + 64 * u8::from(self.style == 3),
+            );
+            if self.options.enabled("caustics")
+                && w.light >= 8
+                && o.bed.is_some()
+                && (0.15..7.0).contains(&o.depth)
+            {
+                let floor = (w.y - f64::from(o.depth)).round() + 0.005;
+                let l =
+                    fade * (1.0 - o.turbidity) * (1.0 - o.depth / 7.0) * (1.0 - self.storm * 0.65);
+                self.caustics.push(PipelineQuad::new(
+                    points.map(|([x, _, z], _)| [x, floor, z]),
+                    uv.map(|[u, v]| [u, v + 512.0 * (flags + 2.0)]),
+                    ((l * 165.0) as u32) << 24 | 0x00daffff,
+                ));
+            }
+            let alpha = (fade
+                * if self.options.enabled("transparency") {
+                    153.0 + 60.0 * o.turbidity + 42.0 * (o.depth * 0.12).min(1.0)
+                } else {
+                    255.0
+                }) as u32;
             self.patches.push(Patch {
                 corners: points.map(|p| p.0),
-                movable: points.map(|p| p.1),
-                uv,
-                tint: (alpha << 24) | (u32::from(w.light) * 17),
+                indices: points.map(|p| p.1),
+                cell,
+                uv: uv.map(|[u, v]| [u, v + 512.0 * flags]),
+                tint: alpha << 24,
             });
         }
     }
 
-    fn sheets(&mut self, time: f64) {
+    // The public pipeline has no scene texture. Trace a refracted ray from
+    // the tile centre to the measured floor and sample its map colour.
+    fn refract(&self, origin: [f64; 3], w: Water) -> [u8; 3] {
+        let o = w.optics;
+        let dy = self.eye[1] - w.y;
+        if dy <= 0.0 || !(0.1..6.0).contains(&o.depth) {
+            return o.tint;
+        }
+        let x = origin[0] + 0.5;
+        let z = origin[2] + 0.5;
+        let dx = x - self.eye[0];
+        let dz = z - self.eye[2];
+        let eta = 0.75;
+        let scale = f64::from(o.depth) * eta
+            / (dy * dy + (1.0 - eta * eta) * (dx * dx + dz * dz))
+                .max(1e-9)
+                .sqrt();
+        let p = self.sample(
+            (x + dx * scale).floor() as i32,
+            (z + dz * scale).floor() as i32,
+        );
+        if let Some(rgb) = p
+            .filter(|p| (p.y - w.y).abs() < 0.32)
+            .and_then(|p| p.optics.bed)
+        {
+            blend(
+                o.tint,
+                rgb,
+                0.41 * (1.0 - o.turbidity) * (1.0 - o.depth / 6.0),
+            )
+        } else {
+            o.tint
+        }
+    }
+
+    fn sheets(&mut self, time: f64, partial: f32) {
         self.highlights.clear();
-        let realistic = if self.style == 2 { 255 } else { 0 };
-        let wind = (self.storm * 255.0) as u32;
-        let amplitude = if self.style == 2 { 0.033 } else { 0.014 };
-        let height = amplitude + 0.05 * f64::from(self.storm);
-        let mut crests = [0.0; SIDE * SIDE];
+        let refraction = self.options.enabled("refraction");
+        let foam_on = self.options.enabled("foam");
+        let waves = self.options.enabled("ripples");
+        let amplitude = if self.style == 2 { 0.089 } else { 0.032 };
+        let height = amplitude * (1.0 + 1.55 * f64::from(self.storm));
+        self.lift.fill(f64::NAN);
         for patch in &self.patches {
+            if self.dirty && self.stale[patch.cell] {
+                continue;
+            }
             let mut corners = patch.corners;
-            for ([x, y, z], movable) in corners.iter_mut().zip(patch.movable) {
-                if movable {
-                    let dx = *x as i32 - self.origin[0];
-                    let dz = *z as i32 - self.origin[1];
-                    let lift = &mut crests[dz as usize * SIDE + dx as usize];
-                    if *lift == 0.0 {
-                        let a = 0.5 + 0.5 * (1.1 * *x + 0.44 * *z - time * 2.1).sin();
-                        let b = 0.5 + 0.5 * (1.55 * *z - 0.62 * *x - time * 2.7).sin();
-                        *lift = height * (a + 0.45 * b);
+            for ([x, y, z], index) in corners.iter_mut().zip(patch.indices) {
+                if let Some(i) = index {
+                    let lift = &mut self.lift[i];
+                    if lift.is_nan() {
+                        let mut h = 0.0;
+                        for k in [i, i - 1, i - self.side, i - self.side - 1] {
+                            let w = self.waves[k];
+                            h += w.previous + (w.height - w.previous) * partial;
+                        }
+                        let a = 0.5 + 0.5 * (0.86 * *x + 0.31 * *z - time * 2.63).sin();
+                        let b = 0.5 + 0.5 * (1.44 * *z - 0.53 * *x - time * 3.35).sin();
+                        *lift = (height * (a * a + 0.42 * b * b)
+                            + if waves { 0.25 * f64::from(h) } else { 0.0 })
+                        .clamp(0.0, 0.38);
+                        // Quantise shared vertices, keeping both sides of
+                        // every voxel crest joined on the same pixel grid.
+                        if self.style == 3 {
+                            *lift = (*lift * 16.0).round() / 16.0;
+                        }
                     }
                     *y += *lift;
                 }
             }
-            let color = patch.tint | (realistic << 16) | (wind << 8);
-            self.highlights
-                .push(PipelineQuad::new(corners, patch.uv, color));
+            let Some(w) = self.water[patch.cell] else {
+                continue;
+            };
+            let [r, g, b] = if refraction {
+                self.refract(corners[0], w)
+            } else {
+                w.optics.tint
+            };
+            let foam = if foam_on {
+                (self.waves[patch.cell].foam.sqrt() * 15.0).round()
+            } else {
+                16.0
+            };
+            let color = patch.tint | u32::from_be_bytes([0, r, g, b]);
+            self.highlights.push(PipelineQuad::new(
+                corners,
+                patch.uv.map(|[u, v]| [u + 512.0 * foam, v]),
+                color,
+            ));
         }
     }
 
@@ -389,14 +1017,20 @@ impl Scene {
         let (sin, cos) = step.sin_cos();
         for ring in &self.ripples {
             let [x, y, z] = ring.center;
+            if self
+                .sample(x.floor() as i32, z.floor() as i32)
+                .is_none_or(|w| (w.y - y).abs() >= 0.26)
+            {
+                continue;
+            }
             let age = self.clock.saturating_sub(ring.born) as f64 + f64::from(partial);
             let life = if ring.strength < 0.2 { 9.0 } else { 20.0 };
             if age >= life {
                 continue;
             }
             let decay = 1.0 - age / life;
-            let radius = (0.07 + age * 0.095) * ring.strength.sqrt();
-            let width = (0.012 + 0.065 * ring.strength) * decay.sqrt();
+            let radius = (0.07 + age * 0.105) * ring.strength.sqrt();
+            let width = (0.016 + 0.082 * ring.strength) * decay.sqrt();
             let mut a = (if self.style == 3 {
                 std::f64::consts::FRAC_PI_4
             } else {
@@ -411,24 +1045,96 @@ impl Scene {
                     && (w.y - y).abs() < 0.18
                 {
                     let alpha =
-                        (decay * ring.strength.sqrt() * (42.0 + f64::from(w.light) * 6.0)) as u32;
+                        (decay * ring.strength.sqrt() * (24.0 + f64::from(w.light) * 9.5)) as u32;
                     let level = w.y + 0.012 + width * 0.45;
                     let point = |(dx, dz): (f64, f64), r: f64| [x + r * dx, level, z + r * dz];
-                    self.crests.push(WorldQuad::new(
-                        [
-                            point(a, radius),
-                            point(a, radius + width),
-                            point(b, radius + width),
-                            point(b, radius),
-                        ],
-                        (alpha << 24) | 0x00d4f7ff,
-                        WorldDepth::Tested,
-                    ));
+                    let corners = [
+                        point(a, radius),
+                        point(a, radius + width),
+                        point(b, radius + width),
+                        point(b, radius),
+                    ];
+                    // Check from the impact through the whole segment. A pool
+                    // on the other side of a thin wall cannot inherit a ring.
+                    let mut lo = [x.floor() as i32, z.floor() as i32];
+                    let mut hi = lo;
+                    for [cx, _, cz] in corners {
+                        let (cx, cz) = (cx.floor() as i32, cz.floor() as i32);
+                        lo = [lo[0].min(cx), lo[1].min(cz)];
+                        hi = [hi[0].max(cx), hi[1].max(cz)];
+                    }
+                    let clear = (lo[0]..=hi[0]).all(|cx| {
+                        (lo[1]..=hi[1])
+                            .all(|cz| self.sample(cx, cz).is_some_and(|p| (p.y - y).abs() < 0.18))
+                    });
+                    if clear {
+                        self.crests.push(WorldQuad::new(
+                            corners,
+                            (alpha << 24) | 0x00d4f7ff,
+                            WorldDepth::Tested,
+                        ));
+                    }
                 }
                 a = b;
             }
         }
     }
+}
+
+pub fn bed(e: &mut RenderLevelStageEvent<'_>) {
+    if e.stage != RenderLevelStage::AfterOpaqueBlocks {
+        return;
+    }
+    let Ok(client) = CLIENT.try_lock() else {
+        return;
+    };
+    let Some(handle) = client.pipeline else {
+        return;
+    };
+    let s = &client.scene;
+    if s.dirty || s.caustics.is_empty() {
+        return;
+    }
+    let usage = e.draw.usage();
+    let free = usage.quad_capacity.saturating_sub(usage.quads) as usize;
+    let n = free.min(s.caustics.len());
+    if n > 0 {
+        let _ = e.draw.pipeline_quads(handle, &s.caustics[..n]);
+    }
+}
+
+pub fn fog(e: &mut RenderFogEvent<'_>) {
+    if e.fog_type != FogType::Water {
+        return;
+    }
+    let Ok(client) = CLIENT.try_lock() else {
+        return;
+    };
+    let s = &client.scene;
+    if s.style == 0 || !s.options.enabled("underwater") {
+        return;
+    }
+    let [x, y, z] = e.camera;
+    let Some(w) = s.sample(x.floor() as i32, z.floor() as i32) else {
+        return;
+    };
+    let d = (w.y - y) as f32;
+    if d < 0.0 || d > w.optics.depth {
+        return;
+    }
+    let strength = 0.14 + 0.25 * w.optics.turbidity;
+    let attenuation = if s.options.enabled("depth") {
+        1.0 / (1.0 + d * 0.05)
+    } else {
+        1.0
+    };
+    for (channel, b) in e.fog.color.iter_mut().zip(w.optics.tint) {
+        *channel =
+            attenuation * (*channel * (1.0 - strength) + strength * (f32::from(b) / 255.0).powi(2));
+    }
+    let range = attenuation * (1.0 - 0.65 * w.optics.turbidity);
+    e.fog.environmental_end *= range;
+    e.fog.environmental_start *= range;
 }
 
 pub fn draw(e: &mut SubmitCustomGeometryEvent<'_>) {
@@ -446,20 +1152,21 @@ pub fn draw(e: &mut SubmitCustomGeometryEvent<'_>) {
     if free == 0 {
         return;
     }
-    let partial = e.view.partial_tick;
+    let partial = e.view.partial_tick.clamp(0.0, 1.0);
     scene.rings(partial);
     let len = scene.crests.len().min(free);
     if len > 0 {
         let _ = e.draw.quads(&scene.crests[..len]);
         free -= len;
     }
-    if scene.style != 3
-        && let Some(handle) = *pipeline
+    if let Some(handle) = *pipeline
         && free > 0
     {
-        scene.sheets((scene.clock as f64 + f64::from(partial)) * 0.05);
-        if !scene.highlights.is_empty() && scene.highlights.len() <= free {
-            let _ = e.draw.pipeline_quads(handle, &scene.highlights);
+        scene.eye = e.view.camera;
+        scene.sheets((scene.clock as f64 + f64::from(partial)) * 0.05, partial);
+        if !scene.highlights.is_empty() {
+            let count = free.min(scene.highlights.len());
+            let _ = e.draw.pipeline_quads(handle, &scene.highlights[..count]);
         }
     }
 }
@@ -468,7 +1175,72 @@ pub fn draw(e: &mut SubmitCustomGeometryEvent<'_>) {
 mod tests {
     use super::*;
 
+    #[test]
+    fn visual_settings_round_trip_and_reject_invalid_tiers() {
+        let mut prefs = Settings::parse(b"style=realistic\nquality=auto\nfoam=false\n").unwrap();
+        assert_eq!(prefs.radius(16, true, 0), 16);
+        assert_eq!(prefs.radius(4, true, 0), 8);
+        assert_eq!(prefs.radius(16, true, 2), 8);
+        assert!(!prefs.enabled("foam"));
+        assert!(prefs.enabled("ripples"));
+        prefs.set("quality", "medium").unwrap();
+        assert_eq!(prefs.radius(3, false, 2), 12);
+        assert_eq!(Settings::parse(prefs.text().as_bytes()), Some(prefs));
+        for bad in ["quality=0", "style=unknown", "foam=123", "other=true"] {
+            assert!(Settings::parse(bad.as_bytes()).is_none());
+        }
+    }
+
+    #[test]
+    fn water_clarity_and_tint_follow_bed_and_weather_options() {
+        let mut prefs = Settings::default();
+        let sample =
+            |s, depth, storm| Optics::new(s, 0x488f70, true, Substrate::Mud, depth, None, storm);
+        assert!(sample(prefs, 1.0, 1.0).turbidity > sample(prefs, 1.0, 0.0).turbidity);
+        for name in ["algae", "mud", "sediment"] {
+            let old = sample(prefs, 1.0, 0.0);
+            prefs.set(name, "false").unwrap();
+            assert!(old.turbidity > sample(prefs, 1.0, 0.0).turbidity);
+        }
+        assert_eq!(sample(prefs, 1.0, 1.0).turbidity, 0.0);
+        assert_ne!(sample(prefs, 1.0, 0.0).tint, sample(prefs, 14.0, 0.0).tint);
+        prefs.set("depth", "false").unwrap();
+        assert_eq!(sample(prefs, 1.0, 0.0).tint, sample(prefs, 14.0, 0.0).tint);
+    }
+
+    #[test]
+    fn oblique_view_samples_different_bed_and_caustics_stay_submerged() {
+        let mut s = pond();
+        let i = slot(s.origin, s.side, 0, 0).unwrap();
+        let j = slot(s.origin, s.side, 1, 0).unwrap();
+        let mut w = s.water[i].unwrap();
+        w.optics = Optics {
+            depth: 1.89,
+            bed: Some([120, 80, 40]),
+            tint: [40, 140, 160],
+            turbidity: 0.0,
+        };
+        s.water[i] = Some(w);
+        s.water[j].as_mut().unwrap().optics = Optics {
+            bed: Some([180, 180, 200]),
+            ..w.optics
+        };
+        s.eye = [0.5, 4.0, 0.5];
+        let top_down = s.refract([0.0, w.y, 0.0], w);
+        s.eye = [-2.5, 4.0, 0.5];
+        assert_ne!(top_down, s.refract([0.0, w.y, 0.0], w));
+        s.cache_patches();
+        assert_eq!(s.caustics.len(), 2);
+        assert!(
+            s.caustics
+                .iter()
+                .flat_map(|q| q.corners)
+                .all(|[_, y, _]| (y + 0.995).abs() < 1e-8)
+        );
+    }
+
     fn pond() -> Scene {
+        const RADIUS: i32 = 8;
         let mut scene = Scene {
             origin: [-RADIUS, -RADIUS],
             style: 1,
@@ -477,9 +1249,21 @@ mod tests {
         for z in -RADIUS..=RADIUS {
             for x in -RADIUS..=RADIUS {
                 scene.columns.push((x, z));
-                scene.water.push(Some(Water { y: 0.89, light: 15 }));
             }
         }
+        let side = (2 * RADIUS + 1) as usize;
+        scene.recenter(
+            scene.origin,
+            side,
+            vec![
+                Some(Water {
+                    y: 0.89,
+                    light: 15,
+                    optics: Optics::default()
+                });
+                side * side
+            ],
+        );
         scene
     }
 
@@ -488,7 +1272,7 @@ mod tests {
         let mut s = pond();
         s.cache_patches();
         for time in [0.0, 0.33, 10.5] {
-            s.sheets(time);
+            s.sheets(time, 0.5);
             let tile = |x: f64| {
                 s.highlights
                     .iter()
@@ -512,5 +1296,122 @@ mod tests {
         s.water.fill(None);
         s.rings(0.5);
         assert!(s.crests.is_empty());
+    }
+
+    #[test]
+    fn impulse_reaches_connected_water_and_cannot_cross_a_dry_wall() {
+        let mut s = pond();
+        for z in -8..=8 {
+            let wall = slot(s.origin, s.side, 0, z).unwrap();
+            s.water[wall] = None;
+        }
+        s.cache_patches();
+        s.pulse([-1.5, 0.89, 0.5], 1.1);
+        let nearby = slot(s.origin, s.side, -4, 0).unwrap();
+        let isolated = slot(s.origin, s.side, 1, 0).unwrap();
+        let mut peak = 0.0f32;
+        for _ in 0..28 {
+            s.advance();
+            peak = peak.max(s.waves[nearby].height.abs());
+            assert_eq!(s.waves[isolated].height, 0.0);
+            assert_eq!(s.waves[isolated].foam, 0.0);
+        }
+        assert!(peak > 0.001);
+        s.ripples.clear();
+        s.pulse([-0.5, 0.89, 0.5], 1.5);
+        s.clock = 16;
+        s.rings(0.5);
+        assert!(!s.crests.is_empty());
+        assert!(
+            s.crests
+                .iter()
+                .flat_map(|q| q.corners)
+                .all(|[x, _, _]| x < 0.0)
+        );
+        for _ in 0..260 {
+            s.advance();
+        }
+        assert!(
+            s.waves
+                .iter()
+                .all(|w| w.height.abs() < 0.001 && w.foam < 0.001)
+        );
+    }
+
+    #[test]
+    fn field_stays_in_world_coordinates_during_a_window_resize() {
+        let mut s = pond();
+        s.cache_patches();
+        s.pulse([-0.5, 0.89, -0.5], 0.9);
+        s.advance();
+        let old = slot(s.origin, s.side, -1, -1).unwrap();
+        let h = s.waves[old].height;
+        assert!(h > 0.0);
+        s.columns.clear();
+        for z in -16..=16 {
+            for x in -14..=18 {
+                s.columns.push((x, z));
+            }
+        }
+        s.recenter(
+            [-14, -16],
+            33,
+            vec![
+                Some(Water {
+                    y: 0.89,
+                    light: 15,
+                    optics: Optics::default()
+                });
+                33 * 33
+            ],
+        );
+        assert_eq!(s.waves[slot(s.origin, s.side, -1, -1).unwrap()].height, h);
+        assert_eq!(s.waves[slot(s.origin, s.side, 18, 16).unwrap()].height, 0.0);
+        assert!(s.sample(-15, -16).is_none());
+        assert!(s.sample(19, 16).is_none());
+    }
+
+    #[test]
+    fn negative_elevation_corners_give_sources_the_same_weight_as_positive_ones() {
+        let mut s = pond();
+        let index = slot(s.origin, s.side, 0, 0).unwrap();
+        s.water[index].as_mut().unwrap().y = 0.2;
+        let ([_, y, _], _) = s.corner(0, 0, 0.2);
+        assert!(y > 0.85);
+        for w in s.water.iter_mut().flatten() {
+            w.y -= 36.0;
+        }
+        let ([_, below, _], _) = s.corner(0, 0, -35.8);
+        assert!((below + 36.0 - y).abs() < 1e-9);
+    }
+
+    #[test]
+    fn repeated_falls_remain_bounded_and_geometry_drops_edited_water_immediately() {
+        let mut s = pond();
+        s.style = 2;
+        s.storm = 1.0;
+        s.cache_patches();
+        for i in 0..180 {
+            s.clock = i;
+            s.pulse([0.5, 0.89, 0.5], 1.5);
+            s.advance();
+        }
+        assert!(
+            s.waves
+                .iter()
+                .all(|w| w.height.is_finite() && w.height.abs() < 0.4)
+        );
+        let index = slot(s.origin, s.side, 0, 0).unwrap();
+        assert!(s.waves[index].foam > 0.3);
+        s.stale[index] = true;
+        s.dirty = true;
+        s.sheets(9.0, 0.8);
+        assert_eq!(s.highlights.len() + 1, s.patches.len());
+        assert!(
+            s.highlights
+                .iter()
+                .flat_map(|p| p.corners)
+                .all(|[_, y, _]| (0.89..1.28).contains(&y))
+        );
     }
 }

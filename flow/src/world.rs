@@ -2,13 +2,29 @@ use super::{
     hydraulics::{self, Pos},
     region::Region,
 };
+use crate::{
+    catchment::{Catchment, Cell},
+    cycle,
+};
 use mod_api::*;
-pub const RAIN: u16 = 32;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct Simulation {
     pub region: Option<Region>,
+    pub automatic: bool,
+    pub paused: bool,
+    pub catchment: Catchment,
+    pub surges: crate::surge::Surges,
+    pub hazards: crate::forces::Hazards,
+    pub palette: Option<Palette>,
+    pub clock: u64,
+    pub snow: u16,
+    pub groundwater: u16,
+    pub precipitation: u64,
+    pub skipped: u64,
+    pub still: u8,
+    pub slept: u64,
     pub ticks: u64,
     pub supplied: u64,
     pub returned: u64,
@@ -17,7 +33,7 @@ pub struct Simulation {
     pub fault: bool,
 }
 
-struct Palette {
+pub struct Palette {
     levels: Vec<BlockState>,
     falling: Vec<BlockState>,
 }
@@ -42,10 +58,107 @@ impl Palette {
     }
 }
 
+// Roll back both a failed block update and a failed reservoir save. No
+// server-provided block other than a previously observed water or air state
+// can be selected by either caller.
+fn commit(
+    h: &mut dyn ServerHost,
+    level: LevelRef,
+    palette: &Palette,
+    states: impl IntoIterator<Item = (Pos, BlockState)>,
+    water: &BTreeMap<Pos, u8>,
+    mut exchange: Option<&mut cycle::Exchange>,
+) -> bool {
+    let flags = BlockUpdateFlags::CLIENTS | BlockUpdateFlags::KNOWN_SHAPE;
+    let mut written = Vec::new();
+    for (p, old) in states {
+        let new = palette.levels[water.get(&p).copied().unwrap_or(0) as usize];
+        if old == new {
+            continue;
+        }
+        if level.block_state(h, p) != Some(old)
+            || !matches!(level.set_block(h, p, new, flags), Ok(true))
+        {
+            for (q, state) in written.into_iter().rev() {
+                let _ = level.set_block(h, q, state, flags);
+            }
+            return false;
+        }
+        written.push((p, old));
+    }
+    if let Some(e) = exchange.as_mut()
+        && e.commit(h).is_err()
+    {
+        for (q, state) in written.into_iter().rev() {
+            let _ = level.set_block(h, q, state, flags);
+        }
+        return false;
+    }
+    true
+}
+
 impl Simulation {
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        let (flags, bytes) = match data {
+            [3, f @ 0..=2, body @ ..] => (*f, body),
+            [1 | 2, ..] => (0, data),
+            _ => return None,
+        };
+        let region = if bytes.is_empty() {
+            None
+        } else {
+            Some(Region::decode(bytes)?)
+        };
+        Some(Self {
+            region,
+            automatic: flags == 1,
+            paused: flags == 2,
+            ..Default::default()
+        })
+    }
+
+    pub fn mode(&mut self, h: &mut dyn ServerHost, automatic: bool, paused: bool) {
+        if self.automatic && !automatic {
+            if let Some(level) = h.level("minecraft:overworld")
+                && let Some(fluid) = h.fluid_key("minecraft:water")
+            {
+                for p in self.catchment.positions() {
+                    level.schedule_fluid_tick(h, p, fluid, 1);
+                }
+            }
+            self.catchment = Catchment::default();
+        }
+        self.automatic = automatic;
+        self.paused = paused;
+    }
+
+    pub fn touch(&mut self, pos: Pos) -> bool {
+        if self
+            .region
+            .as_ref()
+            .is_some_and(|r| r.enabled && r.contains(pos))
+        {
+            self.still = 0;
+            return true;
+        }
+        if !self.automatic {
+            return false;
+        }
+        if !self.catchment.wake(pos) {
+            self.skipped += 1;
+        }
+        true
+    }
+
     pub fn report(&self) -> String {
         let Some(r) = &self.region else {
-            return "Flow inactive. Select a region first.".into();
+            return format!(
+                "Flow region inactive. auto={} pending={} skipped={} fault={}",
+                self.automatic,
+                self.catchment.pending(),
+                self.skipped,
+                self.fault
+            );
         };
         let state = if self.fault {
             "write error"
@@ -57,13 +170,20 @@ impl Simulation {
             "active"
         };
         format!(
-            "Flow {state} units={} supplied={} springs={} steps={} returned={} effects={}",
+            "Flow {state} units={} supplied={} springs={} steps={} returned={} effects={} auto={} pending={} skipped={} snow={} groundwater={} precipitation={} slept={}",
             self.last.values().map(|&x| u64::from(x)).sum::<u64>(),
             self.supplied,
             r.sources.len(),
             self.ticks / 4,
             self.returned,
-            r.effects
+            r.effects,
+            self.automatic,
+            self.catchment.pending(),
+            self.skipped,
+            self.snow,
+            self.groundwater,
+            self.precipitation,
+            self.slept
         )
     }
     pub fn replace(&mut self, h: &mut dyn ServerHost, next: Region) {
@@ -84,25 +204,110 @@ impl Simulation {
             .as_ref()
             .is_some_and(|r| r.enabled && next.enabled && r.min == next.min && r.max == next.max)
         {
-            *self = Self::default();
+            *self = Self {
+                automatic: self.automatic,
+                paused: self.paused,
+                catchment: std::mem::take(&mut self.catchment),
+                palette: self.palette.take(),
+                clock: self.clock,
+                skipped: self.skipped,
+                ..Default::default()
+            };
         }
+        self.still = 0;
         self.region = Some(next);
     }
     pub fn update(&mut self, h: &mut dyn ServerHost, level: LevelRef) {
-        let Some(r) = self.region.as_ref().filter(|r| r.enabled) else {
-            return;
-        };
         if self.fault {
             return;
         }
-        self.ticks += 1;
-        if !self.ticks.is_multiple_of(4) {
+        let region = self.region.as_ref().filter(|r| r.enabled);
+        if region.is_some() {
+            self.ticks += 1;
+        }
+        self.clock = self.clock.wrapping_add(1);
+        let advance =
+            self.automatic && self.catchment.pending() > 0 && self.clock.is_multiple_of(4);
+        let region = region.filter(|_| self.ticks.is_multiple_of(4));
+        if !advance && region.is_none() {
             return;
         }
-        let Some(palette) = Palette::new(h) else {
+        if self.palette.is_none() {
+            self.palette = Palette::new(h);
+        }
+        let Some(palette) = self.palette.as_ref() else {
             self.fault = true;
             return;
         };
+        if advance {
+            let sea = level.sea_level(h).unwrap_or(63);
+            let batch = self.catchment.advance(self.clock / 4, |p| {
+                if !(-64..320).contains(&p[1]) {
+                    return Cell::Solid;
+                }
+                if self
+                    .region
+                    .as_ref()
+                    .is_some_and(|r| r.enabled && r.contains(p))
+                {
+                    return Cell::Protected;
+                }
+                let Some(b) = level.block_state(h, p) else {
+                    return Cell::Missing;
+                };
+                if palette.falling.contains(&b) {
+                    return Cell::Protected;
+                }
+                match palette.units(b) {
+                    Some(0) => Cell::Air,
+                    Some(n) => {
+                        if p[1] < sea
+                            && level.biome_at(h, p).is_some_and(|id| id.ends_with("ocean"))
+                        {
+                            Cell::Protected
+                        } else {
+                            Cell::Water(n)
+                        }
+                    }
+                    None => Cell::Solid,
+                }
+            });
+            if !batch.waiting && batch.before != batch.after {
+                let changed = batch
+                    .before
+                    .keys()
+                    .chain(batch.after.keys())
+                    .copied()
+                    .collect::<BTreeSet<_>>();
+                let states = changed.into_iter().map(|p| {
+                    (
+                        p,
+                        palette.levels[batch.before.get(&p).copied().unwrap_or(0) as usize],
+                    )
+                });
+                if !commit(h, level, palette, states, &batch.after, None) {
+                    self.fault = true;
+                    return;
+                }
+            }
+        }
+        let Some(r) = region else {
+            return;
+        };
+        // Four unchanged phases cover every horizontal sweep order. Keep
+        // entity checks running and rescan each second for chunk transitions.
+        if self.still >= 4 && !self.ticks.is_multiple_of(20) && !self.waiting {
+            self.slept += 1;
+            crate::forces::apply(
+                h,
+                level,
+                &self.last,
+                &self.last,
+                r.effects,
+                &mut self.hazards,
+            );
+            return;
+        }
         let mut open = BTreeSet::new();
         let mut water = BTreeMap::new();
         let mut states = BTreeMap::new();
@@ -127,6 +332,9 @@ impl Simulation {
             if !open.contains(&p) {
                 displaced.push((p, n));
             }
+        }
+        if r.effects & crate::surge::SURGE != 0 {
+            self.surges.displacement(&displaced);
         }
         for (p, mut left) in displaced {
             let [x, y, z] = p;
@@ -165,36 +373,16 @@ impl Simulation {
                 return;
             }
         }
-        // Rain must hit an exposed, wet column. Sample one column at a time.
-        let mut supply = 0;
-        let mut outflow = 0;
-        if r.effects & RAIN != 0
-            && self.ticks.is_multiple_of(20)
-            && let Some((rain, storm)) = level.weather(h)
-            && rain > 0.1
-        {
-            let span = (r.max[0] - r.min[0] + 1) as u64;
-            let depth = (r.max[2] - r.min[2] + 1) as u64;
-            let i = (self.ticks / 20) % (span * depth);
-            let x = r.min[0] + (i % span) as i32;
-            let z = r.min[2] + (i / span) as i32;
-            if let Some(y) = (r.min[1]..=r.max[1])
-                .rev()
-                .find(|y| water.contains_key(&[x, *y, z]))
-            {
-                let p = [x, y + i32::from(water[&[x, y, z]] == 8), z];
-                if open.contains(&p)
-                    && level.can_see_sky(h, p) == Some(true)
-                    && level.precipitation_at(h, p) == Some(BiomePrecipitation::Rain)
-                {
-                    let n = water.entry(p).or_default();
-                    let added = (8 - *n).min(if storm > 0.5 { 2 } else { 1 });
-                    *n += added;
-                    supply += u64::from(added);
-                }
-            }
-        }
+        let Ok(mut exchange) = cycle::plan(h, level, r, self.ticks, &open, &mut water) else {
+            self.fault = true;
+            return;
+        };
+        let mut supply = exchange.supplied;
+        let mut outflow = exchange.returned;
         for (&p, &rate) in &r.sources {
+            if rate == cycle::SEEP {
+                continue;
+            }
             if !open.contains(&p) {
                 continue;
             }
@@ -213,25 +401,54 @@ impl Simulation {
             supply += u64::from(added);
         }
         hydraulics::step(&mut water, &open, self.ticks / 4);
-        let flags = BlockUpdateFlags::CLIENTS | BlockUpdateFlags::KNOWN_SHAPE;
-        let mut written = Vec::new();
-        for (p, old) in states {
-            let new = palette.levels[water.get(&p).copied().unwrap_or(0) as usize];
-            if old == new {
-                continue;
-            }
-            if !matches!(level.set_block(h, p, new, flags), Ok(true)) {
-                for (q, state) in written.into_iter().rev() {
-                    let _ = level.set_block(h, q, state, flags);
-                }
-                self.fault = true;
-                return;
-            }
-            written.push((p, old));
+        self.surges.advance(&mut water, &open, r.effects);
+        if !commit(h, level, palette, states, &water, Some(&mut exchange)) {
+            self.fault = true;
+            return;
         }
-        crate::forces::apply(h, level, &water, &self.last, r.effects & 31);
+        if self.ticks.is_multiple_of(20)
+            && r.effects & (cycle::RAIN | cycle::SNOWMELT | cycle::GROUNDWATER | cycle::EVAPORATION)
+                != 0
+        {
+            self.snow = exchange.snow;
+            self.groundwater = exchange.groundwater;
+            self.precipitation += exchange.precipitation;
+        }
+        crate::forces::apply(h, level, &water, &self.last, r.effects, &mut self.hazards);
         self.supplied += supply;
         self.returned += outflow;
+        self.still =
+            if self.last == water && r.sources.is_empty() && r.effects & crate::surge::SURGE == 0 {
+                self.still.saturating_add(1)
+            } else {
+                0
+            };
         self.last = water;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn opt_in_and_pre_upgrade_world_load() {
+        let mut region = Region::new([0, 10, 0], [1, 15, 1]).unwrap();
+        region.sources.insert([0, 11, 1], cycle::SEEP);
+        let old = region.encode();
+        let mut s = Simulation::decode(&old).unwrap();
+        assert!(!s.automatic);
+        assert!(s.touch([1, 12, 1]));
+        assert!(!s.touch([2, 12, 1]));
+        assert_eq!(s.catchment.pending(), 0);
+        let mut bytes = vec![3, 1];
+        bytes.extend(old);
+        let mut on = Simulation::decode(&bytes).unwrap();
+        assert_eq!(on.region, Some(region));
+        assert!(on.touch([2, 12, 1]));
+        assert_eq!(on.catchment.pending(), 1);
+        let mut off = Simulation::decode(&[3, 2]).unwrap();
+        assert!(off.paused && !off.touch([3, 12, 1]));
+        assert!(Simulation::decode(&[3, 3]).is_none());
+        assert!(Simulation::decode(&bytes[..8]).is_none());
     }
 }
