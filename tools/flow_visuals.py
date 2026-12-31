@@ -7,6 +7,8 @@ def client_files(files):
     """Map gameplay package paths and bytes to a render-only mod project."""
     text = files["src/lib.rs"].decode()
     hooks = text[text.index("    fn register("):text.index("    fn register_commands(")]
+    # Visuals never registers the gameplay mod's network protocol.
+    hooks = "".join(line for line in hooks.splitlines(keepends=True) if "shore::" not in line)
     if "ServerHost" in hooks or "LevelHost" in hooks or "HostSide" in hooks:
         raise ValueError("server hooks in client module")
     code = """//! Flow Visuals has no gameplay hooks. Install separately from Flow.
@@ -32,7 +34,8 @@ impl Hooks for Visuals {
         "horizon-mod.toml": manifest.encode(),
         "Cargo.toml": files["Cargo.toml"],
         "src/lib.rs": code.encode(),
-        "src/surface.rs": files["src/surface.rs"],
+        "src/surface.rs": files["src/surface.rs"].replace(
+            b"pub fn shoreline(", b"#[allow(dead_code)]\npub fn shoreline("),
         **{k: v for k, v in files.items() if k.startswith("assets/")},
     }
 

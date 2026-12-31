@@ -1,0 +1,457 @@
+//! The durable state and the render message intentionally have separate formats.
+//! The latter never accepts a command, a filename or a replacement server state.
+use super::{Pos, Shore, valid};
+use crate::surf::{
+    Column, Drop, FREE, H, LANES, Ledger, MAX_AIR, MAX_BED, MIN_BED, N, Pool, UNIT, W,
+};
+use std::collections::BTreeSet;
+
+const SAVE: &[u8] = b"FCS\x01";
+const WIRE: &[u8] = b"FCV\x01";
+
+struct Read<'a>(&'a [u8]);
+macro_rules! read_num {
+    ($t:ident) => {
+        fn $t(&mut self) -> Option<$t> {
+            let (x, rest) = self.0.split_at_checked(size_of::<$t>())?;
+            self.0 = rest;
+            Some($t::from_le_bytes(x.try_into().ok()?))
+        }
+    };
+}
+impl Read<'_> {
+    read_num!(u8);
+    read_num!(u16);
+    read_num!(u64);
+    read_num!(i16);
+    read_num!(i32);
+    read_num!(i64);
+    read_num!(f32);
+
+    fn bit(&mut self) -> Option<bool> {
+        match self.u8()? {
+            0 => Some(false),
+            1 => Some(true),
+            _ => None,
+        }
+    }
+    fn real(&mut self, min: f32, max: f32) -> Option<f32> {
+        self.f32().filter(|x| (min..=max).contains(x))
+    }
+    fn count(&mut self, max: usize) -> Option<usize> {
+        let n = self.u16()? as usize;
+        (n <= max).then_some(n)
+    }
+    fn position(&mut self) -> Option<Pos> {
+        let p = [self.i32()?, self.i32()?, self.i32()?];
+        valid(p).then_some(p)
+    }
+    fn counter(&mut self) -> Option<i64> {
+        self.i64().filter(|x| x.unsigned_abs() < 1 << 56)
+    }
+    fn amount(&mut self, max: i32) -> Option<(i32, i32)> {
+        let m = self.i32()?;
+        let f = self.i32()?;
+        ((0..=max).contains(&m) && (0..=m).contains(&f)).then_some((m, f))
+    }
+    fn lane(&mut self) -> Option<u8> {
+        self.u8().filter(|&k| k == FREE || (k as usize) < LANES)
+    }
+}
+macro_rules! put {
+    ($buf:ident, $($x:expr),+ $(,)?) => {{
+        $($buf.extend_from_slice(&($x).to_le_bytes());)+
+    }}
+}
+
+pub(super) fn save(s: &Shore) -> Vec<u8> {
+    let p = &s.pool;
+    let mut out = Vec::with_capacity(65536);
+    out.extend_from_slice(SAVE);
+    for x in s.origin {
+        put!(out, x);
+    }
+    put!(
+        out,
+        s.enabled as u8,
+        s.effects,
+        p.step,
+        p.ocean as u8,
+        p.swell,
+        p.rain,
+        p.evaporation,
+        p.feed.is_some() as u8
+    );
+    if let Some(feed) = p.feed {
+        for x in feed {
+            put!(out, x);
+        }
+    }
+    for x in p.impact {
+        put!(out, x);
+    }
+    let f = &p.flow;
+    put!(
+        out,
+        f.start,
+        f.supplied,
+        f.received,
+        f.returned,
+        f.rain,
+        f.evaporated,
+        f.edits,
+        f.launched,
+        f.landed,
+        f.impacts
+    );
+    for (c, last) in p.cell.iter().zip(&s.last_water) {
+        put!(
+            out, c.bed, c.mass, c.fresh, c.foam, c.mud, c.wet, c.q[0], c.q[1], *last
+        );
+    }
+    put!(out, p.air.len() as u16);
+    for d in &p.air {
+        for x in d.pos.into_iter().chain(d.v) {
+            put!(out, x);
+        }
+        put!(out, d.mass, d.fresh, d.age, d.lane);
+    }
+    put!(out, p.held.len() as u16);
+    for &(i, n, f) in &p.held {
+        put!(out, i as u16, n, f);
+    }
+    put!(out, s.offset as u16, s.dirty.len() as u16);
+    for &i in &s.dirty {
+        put!(out, i as u16);
+    }
+    out
+}
+
+pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
+    let mut r = Read(bytes.strip_prefix(SAVE)?);
+    let origin = r.position()?;
+    let enabled = r.bit()?;
+    let effects = r.u16()?;
+    let step = r.u64().filter(|&x| x < (1 << 56))?;
+    let ocean = r.bit()?;
+    let swell = r.real(0., 2.5)?;
+    let rain = r.real(0., 1.)?;
+    let evaporation = r.real(0., 1.)?;
+    let feed = if r.bit()? {
+        let [x, y, z] = [r.i32()?, r.i32()?, r.i32()?];
+        if !(4..W as i32 - 4).contains(&x)
+            || !(1..H as i32 - 5).contains(&z)
+            || !(3..=176).contains(&y)
+            || y + origin[1] > 319
+        {
+            return None;
+        }
+        Some([x, y, z])
+    } else {
+        None
+    };
+    let impact = [
+        r.real(0., W as f32)?,
+        r.real(-16., 200.)?,
+        r.real(0., H as f32)?,
+    ];
+    let flow = Ledger {
+        start: r.counter()?,
+        supplied: r.counter()?,
+        received: r.counter()?,
+        returned: r.counter()?,
+        rain: r.counter()?,
+        evaporated: r.counter()?,
+        edits: r.counter()?,
+        launched: r.u64()?,
+        landed: r.u64()?,
+        impacts: r.u64()?,
+    };
+    if [
+        flow.start,
+        flow.supplied,
+        flow.received,
+        flow.returned,
+        flow.rain,
+        flow.evaporated,
+    ]
+    .iter()
+    .any(|&n| n < 0)
+        || [flow.launched, flow.landed, flow.impacts]
+            .iter()
+            .any(|&n| n > 1 << 60)
+    {
+        return None;
+    }
+    let mut cell = Vec::with_capacity(N);
+    let mut last_water = Vec::with_capacity(N);
+    for _ in 0..N {
+        let bed = r.i32().filter(|v| (MIN_BED..=MAX_BED).contains(v))?;
+        let (mass, fresh) = r.amount(64 * UNIT)?;
+        cell.push(Column {
+            bed,
+            mass,
+            fresh,
+            foam: r.real(0., 1.001)?,
+            mud: r.real(0., 1.001)?,
+            wet: r.real(0., 1.001)?,
+            q: [r.real(-64., 64.)?, r.real(-64., 64.)?],
+        });
+        last_water.push(
+            r.i32()
+                .filter(|v| (MIN_BED * 8..=MAX_BED * 8).contains(v))?,
+        );
+    }
+    let mut air = Vec::with_capacity(MAX_AIR);
+    for _ in 0..r.count(MAX_AIR)? {
+        let pos = [
+            r.real(0., W as f32)?,
+            r.real(-16., 200.)?,
+            r.real(0., H as f32)?,
+        ];
+        let v = [
+            r.real(-100., 100.)?,
+            r.real(-175., 100.)?,
+            r.real(-100., 100.)?,
+        ];
+        let (mass, fresh) = r.amount(UNIT)?;
+        if mass == 0 {
+            return None;
+        }
+        air.push(Drop {
+            pos,
+            v,
+            mass,
+            fresh,
+            age: r.u16().filter(|&a| a <= 255)?,
+            lane: r.lane()?,
+        });
+    }
+    let mut held = Vec::new();
+    let mut used = BTreeSet::new();
+    for _ in 0..r.count(N)? {
+        let i = r.count(N - 1)?;
+        let (n, f) = r.amount(1 << 27)?;
+        if n == 0 || !used.insert(i) {
+            return None;
+        }
+        held.push((i, n, f));
+    }
+    let pool = Pool {
+        cell,
+        air,
+        flow,
+        step,
+        ocean,
+        swell,
+        feed,
+        rain,
+        evaporation,
+        held,
+        impact,
+    };
+    if pool.error() != 0 {
+        return None;
+    }
+    let mut s = Shore::new(origin, pool);
+    s.enabled = enabled;
+    s.effects = effects;
+    s.last_water = last_water;
+    s.offset = r.count(N - 1)?;
+    for _ in 0..r.count(N)? {
+        if !s.dirty.insert(r.count(N - 1)?) {
+            return None;
+        }
+    }
+    r.0.is_empty().then_some(s)
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) struct Sample {
+    pub height: f32,
+    pub depth: f32,
+    pub foam: f32,
+    pub wet: f32,
+    pub fresh: f32,
+    pub mud: f32,
+    pub velocity: [f32; 2],
+}
+#[derive(Clone, Copy)]
+pub(super) struct Bead {
+    pub pos: [f32; 3],
+    pub age: u16,
+    pub lane: u8,
+}
+pub(super) struct Picture {
+    pub origin: Pos,
+    pub step: u64,
+    pub cells: Vec<Sample>,
+    pub air: Vec<Bead>,
+    pub mouth: Option<[f32; 3]>,
+}
+
+pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
+    let p = &s.pool;
+    let mut out = Vec::with_capacity(32 + N * 7 + 8 * p.air.len());
+    out.extend_from_slice(WIRE);
+    for x in s.origin {
+        put!(out, x);
+    }
+    put!(out, p.step, p.feed.is_some() as u8);
+    if let Some(feed) = p.feed {
+        for x in feed {
+            put!(out, x as u8);
+        }
+    }
+    for c in &p.cell {
+        let y = (c.altitude() * 512.).round() as i16;
+        let d = if c.mass > 0 {
+            (c.mass * 16 / UNIT).clamp(1, 255) as u8
+        } else {
+            0
+        };
+        let foam = if d > 0 { c.foam } else { c.wet };
+        let mix = ((c.fresh_fraction() * 15.).round() as u8) << 4
+            | ((c.mud.clamp(0., 1.) * 15.).round() as u8);
+        let [a, b] = c.velocity().map(|v| (v * 25.).round() as i8);
+        put!(out, y, d, (foam * 255.).round() as u8, mix, a, b);
+    }
+    put!(out, p.air.len() as u16);
+    for d in &p.air {
+        for x in d.pos {
+            put!(out, (x * 128.).round() as i16);
+        }
+        put!(out, d.age as u8, d.lane);
+    }
+    out
+}
+
+pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
+    let mut r = Read(bytes.strip_prefix(WIRE)?);
+    let origin = r.position()?;
+    let step = r.u64()?;
+    let mouth = if r.bit()? {
+        let x = r.count8(W - 1)?;
+        let y = r.count8(176)?;
+        let z = r.count8(H - 1)?;
+        Some([x + 0.5, y, z + 0.5])
+    } else {
+        None
+    };
+    let mut cells = Vec::with_capacity(N);
+    for _ in 0..N {
+        let height = r.i16()? as f32 / 512.;
+        let depth = r.u8()? as f32 / 16.;
+        let foam = r.u8()? as f32 / 255.;
+        let mix = r.u8()?;
+        let velocity = [r.u8()? as i8, r.u8()? as i8].map(|n| n as f32 / 25.);
+        if !(-8.0..=63.0).contains(&height) {
+            return None;
+        }
+        cells.push(Sample {
+            height,
+            depth,
+            foam: if depth > 0. { foam } else { 0. },
+            wet: if depth > 0. { 1. } else { foam },
+            fresh: (mix >> 4) as f32 / 15.,
+            mud: (mix & 15) as f32 / 15.,
+            velocity,
+        });
+    }
+    let n = r.count(MAX_AIR)?;
+    if r.0.len() != 8 * n {
+        return None;
+    }
+    let mut air = Vec::with_capacity(n);
+    for _ in 0..n {
+        let pos = [r.i16()?, r.i16()?, r.i16()?].map(|v| v as f32 / 128.);
+        if !(0.0..=W as f32).contains(&pos[0])
+            || !(-16.0..=200.).contains(&pos[1])
+            || !(0.0..=H as f32).contains(&pos[2])
+        {
+            return None;
+        }
+        air.push(Bead {
+            pos,
+            age: r.u8()? as u16,
+            lane: r.lane()?,
+        });
+    }
+    Some(Picture {
+        origin,
+        step,
+        cells,
+        air,
+        mouth,
+    })
+}
+impl Read<'_> {
+    fn count8(&mut self, max: usize) -> Option<f32> {
+        let v = self.u8()? as usize;
+        (v <= max).then_some(v as f32)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn running() -> Shore {
+        let mut pool = Pool::new(vec![
+            Column {
+                bed: -3,
+                mass: 3 * UNIT,
+                ..Default::default()
+            };
+            N
+        ]);
+        pool.feed = Some([16, 112, 1]);
+        for _ in 0..142 {
+            pool.tick();
+        }
+        pool.set_bed(175, 2);
+        let mut s = Shore::new([-16, 63, -12], pool);
+        s.offset = 333;
+        s.dirty.insert(1);
+        s
+    }
+    #[test]
+    fn save_keeps_the_next_step_identical_mid_flight() {
+        let mut a = running();
+        let data = save(&a);
+        let mut b = restore(&data).unwrap();
+        assert_eq!(data, save(&b));
+        for _ in 0..20 {
+            a.pool.tick();
+            b.pool.tick();
+        }
+        assert_eq!(save(&a), save(&b));
+        assert_eq!(a.pool.error(), 0);
+        assert!(a.pool.flow.impacts > 0);
+    }
+    #[test]
+    fn messages_are_bounded_and_reject_extra_truncated_or_inconsistent_data() {
+        let a = running();
+        let data = save(&a);
+        let snap = snapshot(&a);
+        assert!(snap.len() < 18000);
+        let pic = picture(&snap).unwrap();
+        assert_eq!(a.pool.air.len(), pic.air.len());
+        for (c, p) in a.pool.cell.iter().zip(pic.cells) {
+            assert!((p.height - c.altitude()).abs() <= 1. / 1024.);
+        }
+        for b in [&data, &snap] {
+            for len in [0, 1, 4, 13, 20, b.len() / 2, b.len() - 1] {
+                assert!(restore(&b[..len]).is_none());
+                assert!(picture(&b[..len]).is_none());
+            }
+            let mut bad = b.to_vec();
+            bad.push(0);
+            assert!(restore(&bad).is_none());
+            assert!(picture(&bad).is_none());
+        }
+        let mut bad = data;
+        bad[28..32].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(restore(&bad).is_none());
+    }
+}

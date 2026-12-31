@@ -330,6 +330,8 @@ struct Ripple {
 
 #[derive(Default)]
 struct Scene {
+    shore: Option<[i32; 4]>,
+    sun: f32,
     eye: [f64; 3],
     level: Option<LevelRef>,
     origin: [i32; 2],
@@ -369,6 +371,38 @@ static CLIENT: LazyLock<Mutex<Client>> = LazyLock::new(|| Mutex::new(Client::def
 // Fast negative check for the disabled preset. The mutex still guards all
 // scene data. The first tick reads the preference from the config file.
 static ENABLED: AtomicBool = AtomicBool::new(true);
+
+pub fn unload() {
+    if let Ok(mut c) = CLIENT.lock() {
+        c.scene = Scene::default();
+    }
+}
+
+/// Reserve only server-owned columns. The regular renderer still handles
+/// surrounding ponds, the river above a cliff and servers without Flow.
+pub fn shoreline(area: Option<[i32; 4]>) -> Option<(u8, u8, u8, f32, f32)> {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let mut c = CLIENT.try_lock().ok()?;
+    let s = &mut c.scene;
+    if s.shore != area {
+        s.shore = area;
+        s.dirty = true;
+    }
+    let flags = [
+        "foam",
+        "spray",
+        "mud",
+        "transparency",
+        "caustics",
+        "ripples",
+    ]
+    .into_iter()
+    .enumerate()
+    .fold(0u8, |r, (i, k)| r | (u8::from(s.options.enabled(k)) << i));
+    (s.style > 0).then_some((s.style, s.options.quality, flags, s.sun, s.storm))
+}
 
 pub fn register(r: &mut dyn Registrar) {
     let splash = r.particle_key("minecraft:splash");
@@ -773,6 +807,7 @@ pub fn tick(host: &mut dyn ClientHost) {
         return;
     }
     scene.clock = now;
+    scene.sun = (level.day_time(host).unwrap_or(now).rem_euclid(24000) as f32) / 24000.;
     scene.style = style;
     scene.options = options;
     scene
@@ -905,6 +940,12 @@ impl Scene {
         let transparency = self.options.enabled("transparency");
         for (cell, &(x, z)) in self.columns.iter().enumerate() {
             let Some(w) = self.sample(x, z) else { continue };
+            if self
+                .shore
+                .is_some_and(|[a, b, c, d]| (a..c).contains(&x) && (b..d).contains(&z))
+            {
+                continue;
+            }
             let edge = (x - self.origin[0] - radius)
                 .abs()
                 .max((z - self.origin[1] - radius).abs());

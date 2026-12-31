@@ -11,6 +11,7 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct Simulation {
+    pub shore: Option<crate::shore::Shore>,
     pub region: Option<Region>,
     pub automatic: bool,
     pub paused: bool,
@@ -39,7 +40,7 @@ pub struct Simulation {
 }
 
 pub struct Palette {
-    levels: Vec<BlockState>,
+    pub(crate) levels: Vec<BlockState>,
     falling: Vec<BlockState>,
 }
 impl Palette {
@@ -54,7 +55,7 @@ impl Palette {
         }
         Some(Self { levels, falling })
     }
-    fn units(&self, b: BlockState) -> Option<u8> {
+    pub(crate) fn units(&self, b: BlockState) -> Option<u8> {
         self.levels
             .iter()
             .position(|&s| s == b)
@@ -221,6 +222,7 @@ impl Simulation {
                 paused: self.paused,
                 catchment: std::mem::take(&mut self.catchment),
                 palette: self.palette.take(),
+                shore: self.shore.take(),
                 clock: self.clock,
                 reserve: std::mem::take(&mut self.reserve),
                 reserve_dirty: self.reserve_dirty,
@@ -235,6 +237,17 @@ impl Simulation {
     }
     pub fn update(&mut self, h: &mut dyn ServerHost, level: LevelRef) {
         if self.fault {
+            return;
+        }
+        if let Some(shore) = &mut self.shore {
+            if self.palette.is_none() {
+                self.palette = Palette::new(h);
+            }
+            if let Some(palette) = &self.palette {
+                shore.update(h, level, palette);
+            } else {
+                self.fault = true;
+            }
             return;
         }
         let region = self.region.as_ref().filter(|r| r.enabled);

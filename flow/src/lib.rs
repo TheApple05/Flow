@@ -8,6 +8,8 @@ mod frost;
 mod hydraulics;
 mod region;
 mod reserve;
+mod shore;
+mod surf;
 mod surface;
 mod surge;
 mod world;
@@ -117,6 +119,11 @@ fn configure(
 impl FlowMod {
     fn save_reserve(&self, h: &mut dyn ServerHost) {
         if let Ok(mut sim) = self.simulation.try_lock()
+            && let Some(shore) = &mut sim.shore
+        {
+            shore.save(h);
+        }
+        if let Ok(mut sim) = self.simulation.try_lock()
             && sim.reserve_dirty
         {
             if h.world_data_files()
@@ -139,6 +146,22 @@ impl FlowMod {
             return Err("Flow simulation currently supports the Overworld");
         }
         let mut s = self.simulation.lock().unwrap();
+        if s.fault && action != "status" {
+            return Err(
+                "Flow stopped due to a data error. Check the world backup before continuing",
+            );
+        }
+        if s.shore.is_some()
+            || matches!(
+                action,
+                "shore" | "unshore" | "surf" | "fall" | "dryfall" | "tide" | "waves" | "splash"
+            )
+        {
+            if s.automatic || s.region.as_ref().is_some_and(|r| r.enabled) {
+                return Err("Disable the current water simulation first");
+            }
+            return shore::Shore::command(&mut s.shore, host, cmd, action);
+        }
         if action == "status" {
             return Ok(s.report());
         }
@@ -222,6 +245,7 @@ impl FlowMod {
 impl Hooks for FlowMod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         surface::register(r);
+        shore::register(r);
     }
     fn register_render_pipelines(
         &self,
@@ -229,12 +253,22 @@ impl Hooks for FlowMod {
         e: &mut RegisterRenderPipelinesEvent<'_>,
     ) {
         surface::pipelines(e);
+        shore::view::pipelines(e);
     }
     fn client_block_changed(&self, _: &dyn ClientHost, e: &mut ClientBlockChangedEvent<'_>) {
         surface::invalidate(e.pos.x, e.pos.z);
     }
     fn client_setup(&self, h: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
         surface::resolve(h);
+        shore::view::resolve(h);
+    }
+    fn client_level_unload(
+        &self,
+        _: &mut dyn ClientHost,
+        _: &mut mod_api::ClientLevelUnloadEvent<'_>,
+    ) {
+        shore::view::clear();
+        surface::unload();
     }
     fn client_resources_reloaded(
         &self,
@@ -242,6 +276,7 @@ impl Hooks for FlowMod {
         _: &mut ClientResourcesReloadedEvent,
     ) {
         surface::resolve(h);
+        shore::view::resolve(h);
     }
     fn client_tick_post(&self, h: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         surface::tick(h);
@@ -260,12 +295,21 @@ impl Hooks for FlowMod {
         surface::fog(e);
     }
     fn render_level_stage(&self, _: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
+        shore::view::stage(e);
         surface::stage(e);
     }
     fn register_commands(&self, _: &mut dyn ServerHost, e: &mut RegisterCommandsEvent<'_>) {
         for usage in [
             "flow region <min:block_pos> <max:block_pos>",
             "flow status",
+            "flow shore <origin:block_pos>",
+            "flow surf",
+            "flow unshore",
+            "flow fall <pos:block_pos>",
+            "flow dryfall",
+            "flow tide <enabled:boolean>",
+            "flow waves <percent:integer>",
+            "flow splash <pos:block_pos>",
             "flow auto <enabled:boolean>",
             "flow coast <pos:block_pos> <enabled:boolean>",
             "flow wake <pos:block_pos>",
@@ -305,6 +349,15 @@ impl Hooks for FlowMod {
                 None => sim.fault = true,
             }
         }
+        match shore::Shore::load(h) {
+            Ok(None) => {}
+            Ok(Some(shore))
+                if !sim.automatic && !sim.region.as_ref().is_some_and(|r| r.enabled) =>
+            {
+                sim.shore = Some(shore)
+            }
+            _ => sim.fault = true,
+        }
         *self.simulation.lock().unwrap() = sim;
     }
     fn level_save(&self, h: &mut dyn ServerHost, e: &mut LevelSaveEvent<'_>) {
@@ -343,6 +396,12 @@ impl Hooks for FlowMod {
             && let Ok(mut s) = self.simulation.try_lock()
         {
             let p = [e.pos.x, e.pos.y, e.pos.z];
+            if let Some(shore) = &mut s.shore
+                && shore.contains(p)
+            {
+                shore.touch(p);
+                return;
+            }
             if s.touch(p)
                 && matches!(
                     e.cause,
@@ -394,7 +453,9 @@ impl Hooks for FlowMod {
     fn fluid_tick(&self, _: &dyn LevelHost, e: &mut FluidTickEvent<'_>) -> Flow {
         if e.fluid == "water" && e.dimension == LevelDimension::Overworld {
             let pos = [e.pos.x, e.pos.y, e.pos.z];
-            if self.simulation.try_lock().is_ok_and(|mut s| s.touch(pos)) {
+            if self.simulation.try_lock().is_ok_and(|mut s| {
+                !s.fault && (s.shore.as_ref().is_some_and(|v| v.contains(pos)) || s.touch(pos))
+            }) {
                 return Flow::Cancel;
             }
         }

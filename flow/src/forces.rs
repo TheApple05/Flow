@@ -325,7 +325,7 @@ enum Body {
 
 // Relative game-material density classes. Unknown and modded drops retain
 // their normal vertical motion. Count scales displaced volume and mass alike.
-fn density(id: &str) -> f64 {
+pub(crate) fn density(id: &str) -> f64 {
     let Some(path) = id.strip_prefix("minecraft:") else {
         return 1.0;
     };

@@ -1,0 +1,614 @@
+//! A managed near-shore patch. The server sends read-only samples to nearby
+//! players. Stock water blocks are the coarse collision and swimming proxy.
+//! The authoritative fractional state (including airborne water) is saved
+//! separately. No preset or graphics state is read by this code.
+mod codec;
+pub mod view;
+
+use crate::surf::{Column, H, MAX_BED, MIN_BED, N, Pool, UNIT, W, cell_at};
+use mod_api::*;
+use std::collections::BTreeSet;
+use std::sync::Arc;
+
+type Pos = [i32; 3];
+fn channel() -> PayloadId {
+    PayloadId("flow:shore".into())
+}
+fn path() -> ConfigPath {
+    ConfigPath::new("shore.bin").expect("constant shore data path")
+}
+pub fn register(r: &mut dyn Registrar) {
+    r.payload_handlers()
+        .registrar("1")
+        .play_to_client(channel(), Some(Arc::new(view::Receive)));
+}
+
+#[derive(Clone)]
+pub struct Shore {
+    pub origin: Pos,
+    pub pool: Pool,
+    enabled: bool,
+    dirty: BTreeSet<usize>,
+    offset: usize,
+    waiting: bool,
+    fault: bool,
+    writes: u64,
+    bytes: u64,
+    last_water: Vec<i32>,
+    pub effects: u16,
+    wake: u64,
+    last_sent: u64,
+}
+
+fn valid([x, y, z]: Pos) -> bool {
+    x.unsigned_abs() <= 29_999_900 && z.unsigned_abs() <= 29_999_900 && (-54..=301).contains(&y)
+}
+
+impl Shore {
+    fn new(origin: Pos, pool: Pool) -> Self {
+        let last_water = pool
+            .cell
+            .iter()
+            .map(|c| (c.bed * 8 + (c.mass + UNIT / 16) / (UNIT / 8)).min(MAX_BED * 8))
+            .collect();
+        Self {
+            origin,
+            pool,
+            enabled: true,
+            dirty: BTreeSet::new(),
+            waiting: false,
+            fault: false,
+            writes: 0,
+            bytes: 0,
+            last_water,
+            offset: 0,
+            effects: 15 | crate::cycle::RAIN,
+            wake: 0,
+            last_sent: 0,
+        }
+    }
+    pub fn active(&self) -> bool {
+        self.enabled && !self.fault
+    }
+    fn local(&self, [x, y, z]: Pos) -> Option<usize> {
+        let [a, b, c] = self.origin;
+        if !(b + MIN_BED..=b + MAX_BED).contains(&y) {
+            return None;
+        }
+        cell_at(
+            (i64::from(x) - i64::from(a)) as f32,
+            (i64::from(z) - i64::from(c)) as f32,
+        )
+    }
+    pub fn contains(&self, p: Pos) -> bool {
+        self.active() && self.local(p).is_some()
+    }
+    pub fn touch(&mut self, p: Pos) {
+        if let Some(i) = self.local(p) {
+            self.dirty.insert(i);
+        }
+    }
+    fn column(h: &dyn ServerHost, level: LevelRef, origin: Pos, i: usize) -> Option<Column> {
+        let [a, y, c] = origin;
+        let mut result = Column {
+            bed: MIN_BED,
+            ..Column::default()
+        };
+        let x = a + (i % W) as i32;
+        let z = c + (i / W) as i32;
+        let mut has_floor = false;
+        // Stop at the air above the first continuous floor or liquid.
+        // This leaves a bridge, cave roof or tree canopy alone.
+        for j in MIN_BED..MAX_BED {
+            let b = level.block_state(h, [x, y + j, z])?;
+            let name = h.block_state_string(b)?;
+            match name.split('[').next()? {
+                "minecraft:air" | "minecraft:void_air" | "minecraft:cave_air" => {
+                    if has_floor || j >= 0 {
+                        break;
+                    }
+                    result.bed = j + 1;
+                }
+                "minecraft:water" => {
+                    let fluid = h.state_fluid_state(b)?;
+                    result.mass += if fluid.falling {
+                        UNIT
+                    } else {
+                        i32::from(fluid.amount) * UNIT / 8
+                    };
+                    has_floor = true;
+                }
+                "minecraft:seagrass"
+                | "minecraft:tall_seagrass"
+                | "minecraft:kelp"
+                | "minecraft:kelp_plant" => {
+                    result.mass += UNIT;
+                    has_floor = true;
+                }
+                _ => {
+                    result.mass = 0;
+                    result.bed = j + 1;
+                    has_floor = true;
+                }
+            }
+        }
+        Some(result)
+    }
+    fn sample(h: &dyn ServerHost, origin: Pos) -> Result<Self, &'static str> {
+        if !valid(origin) {
+            return Err("Choose an Overworld shore between Y -54 and 301");
+        }
+        let level = h
+            .level("minecraft:overworld")
+            .ok_or("Overworld unavailable")?;
+        let cells = (0..N)
+            .map(|i| Self::column(h, level, origin, i))
+            .collect::<Option<Vec<_>>>()
+            .ok_or("Move closer until the entire 32 by 40 shore is loaded")?;
+        if cells.iter().filter(|c| c.mass > 0).count() < 12 {
+            return Err("Shore needs a body of water at this elevation");
+        }
+        let mut s = Self::new(origin, Pool::new(cells));
+        // A new patch is closed until an operator designates the seaward edge.
+        s.pool.ocean = false;
+        Ok(s)
+    }
+    fn report(&self) -> String {
+        let p = &self.pool;
+        let f = &p.flow;
+        let occupied = p.cell.iter().filter(|c| c.mass > 0).count();
+        let top = p
+            .cell
+            .iter()
+            .filter(|c| c.mass > 0)
+            .map(|c| c.altitude())
+            .fold(-8f32, f32::max);
+        let phase = if self.fault {
+            "error"
+        } else if !self.enabled {
+            "paused"
+        } else if self.waiting {
+            "waiting"
+        } else {
+            "active"
+        };
+        format!(
+            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?}",
+            p.step,
+            p.stored(),
+            f.start,
+            f.supplied,
+            f.received,
+            f.returned,
+            f.rain,
+            f.evaporated,
+            f.edits,
+            p.error(),
+            p.air.len(),
+            f.launched,
+            f.landed,
+            f.impacts,
+            occupied,
+            (top * 1000.) as i32,
+            self.writes,
+            self.bytes,
+            self.wake,
+            u8::from(p.ocean),
+            p.swell,
+            p.feed
+        )
+    }
+    fn write(&self, h: &dyn ServerHost) -> bool {
+        h.world_data_files()
+            .write(&path(), &codec::save(self))
+            .is_ok()
+    }
+    pub fn load(h: &dyn ServerHost) -> Result<Option<Self>, ()> {
+        let data = match h.world_data_files().read(&path()) {
+            Ok(data) => data,
+            Err(ConfigFileError::NotFound) => return Ok(None),
+            Err(_) => return Err(()),
+        };
+        if data == [0] {
+            return Ok(None);
+        }
+        codec::restore(&data).map(Some).ok_or(())
+    }
+    pub fn save(&mut self, h: &dyn ServerHost) {
+        if !self.write(h) {
+            self.fault = true;
+        }
+    }
+    pub fn pause(&mut self, h: &mut dyn ServerHost, paused: bool) -> Result<(), &'static str> {
+        let before = self.enabled;
+        self.enabled = !paused;
+        if !self.write(h) {
+            self.enabled = before;
+            return Err("Cannot persist shore mode");
+        }
+        if paused {
+            self.clear_view(h);
+        } else {
+            self.dirty.extend(0..N);
+        }
+        Ok(())
+    }
+    fn clear_view(&self, h: &mut dyn ServerHost) {
+        let players = h.players().server_players();
+        if !players.is_empty() {
+            let _ = h.send_payload_to_players(&players, &channel(), PayloadBytes(vec![0]));
+        }
+    }
+    pub fn command(
+        slot: &mut Option<Shore>,
+        h: &mut dyn ServerHost,
+        cmd: &CommandInvocation,
+        action: &str,
+    ) -> Result<String, &'static str> {
+        if action == "shore" {
+            if slot.is_some() {
+                return Err("Release the current patch first with /flow unshore");
+            }
+            let s = Self::sample(h, crate::point(cmd, "origin").ok_or("Missing origin")?)?;
+            if !s.write(h) {
+                return Err("Cannot save shore");
+            }
+            let report = s.report();
+            *slot = Some(s);
+            return Ok(report);
+        }
+        let old = slot
+            .as_ref()
+            .ok_or("Select the north-west corner with /flow shore <x> <sea level> <z>")?;
+        if matches!(action, "surf" | "status") {
+            return Ok(old.report());
+        }
+        if action == "unshore" {
+            if !old.pool.held.is_empty() {
+                return Err("Release retained water before ending simulation");
+            }
+            if !old.pool.air.is_empty() || old.pool.feed.is_some() {
+                return Err("Use /flow dryfall and /flow waves 0 and let all droplets land first");
+            }
+            h.world_data_files()
+                .write(&path(), &[0])
+                .map_err(|_| "Cannot release shore")?;
+            old.relinquish(h);
+            old.clear_view(h);
+            *slot = None;
+            return Ok("Shore released to Horizon at block precision".to_string());
+        }
+        let mut s = old.clone();
+        match action {
+            "disable" | "enable" => {
+                s.pause(h, action == "disable")?;
+                if !s.enabled {
+                    s.relinquish(h);
+                }
+                let result = s.report();
+                *slot = Some(s);
+                return Ok(result);
+            }
+            "effect" => {
+                let Some(CommandArgumentValue::String(name)) = cmd.argument("name") else {
+                    return Err("Missing effect name");
+                };
+                let bit = match name.as_str() {
+                    "rain" => crate::cycle::RAIN,
+                    "evaporation" => crate::cycle::EVAPORATION,
+                    "currents" => crate::forces::CURRENTS,
+                    "boats" => crate::forces::BOATS,
+                    "float" => crate::forces::FLOAT,
+                    "sink" => crate::forces::SINK,
+                    _ => {
+                        return Err(
+                            "Shore supports currents, boats, float, sink, rain and evaporation",
+                        );
+                    }
+                };
+                let Some(CommandArgumentValue::Boolean(on)) = cmd.argument("enabled") else {
+                    return Err("Expected true or false");
+                };
+                if *on {
+                    s.effects |= bit;
+                } else {
+                    s.effects &= !bit;
+                }
+            }
+            "fall" => {
+                let p = crate::point(cmd, "pos").ok_or("Missing fall position")?;
+                if !valid(p) {
+                    return Err("Invalid fall");
+                }
+                let [x, y, z] = std::array::from_fn(|i| p[i] - s.origin[i]);
+                if !(4..W as i32 - 4).contains(&x)
+                    || !(1..H as i32 - 5).contains(&z)
+                    || !(3..=176).contains(&y)
+                {
+                    return Err("Choose a source 3 to 176 blocks up inside the shore");
+                }
+                s.pool.feed = Some([x, y, z]);
+            }
+            "dryfall" => s.pool.feed = None,
+            "tide" => {
+                let Some(CommandArgumentValue::Boolean(on)) = cmd.argument("enabled") else {
+                    return Err("Expected true or false");
+                };
+                s.pool.ocean = *on;
+            }
+            "waves" => {
+                let Some(CommandArgumentValue::Integer(n)) = cmd.argument("percent") else {
+                    return Err("Use a percentage");
+                };
+                if !(0..=250).contains(n) {
+                    return Err("Use 0 to 250 percent");
+                }
+                s.pool.swell = *n as f32 / 100.;
+            }
+            "splash" => {
+                let pos = crate::point(cmd, "pos").ok_or("Missing splash position")?;
+                let i = s.local(pos).ok_or("Choose a location in this shore")?;
+                s.pool.disturb(i, 3., [0., 0.]);
+            }
+            _ => return Err("Unknown shore command"),
+        }
+        if !s.write(h) {
+            return Err("Cannot save shore settings");
+        }
+        let result = s.report();
+        *slot = Some(s);
+        Ok(result)
+    }
+
+    fn rescan(&mut self, h: &dyn ServerHost, level: LevelRef) -> bool {
+        for i in std::mem::take(&mut self.dirty) {
+            let Some(column) = Self::column(h, level, self.origin, i) else {
+                self.dirty.extend(0..N);
+                return false;
+            };
+            // Only edits against an unchanged floor are explicit water
+            // transfers. A newly placed rock displaces its former contents.
+            let proxy = column.bed * 8 + column.mass / (UNIT / 8);
+            if column.bed != self.pool.cell[i].bed {
+                self.pool.set_bed(i, column.bed);
+            } else if self.last_water[i] != proxy {
+                let old = self.pool.cell[i];
+                let new = (old.mass + (proxy - self.last_water[i]) * UNIT / 8)
+                    .clamp(0, (MAX_BED - old.bed) * UNIT);
+                let c = &mut self.pool.cell[i];
+                self.pool.flow.edits += i64::from(new - old.mass);
+                c.mass = new;
+                c.fresh = if new >= old.mass {
+                    old.fresh + new - old.mass
+                } else {
+                    (old.fresh as i64 * new as i64 / old.mass.max(1) as i64) as i32
+                };
+            }
+            self.last_water[i] = proxy;
+        }
+        true
+    }
+    // Project the lowest full eighths back into actual water cells. A
+    // still patch writes nothing. Never replace solids or aquatic plants.
+    fn project(
+        &mut self,
+        h: &mut dyn ServerHost,
+        level: LevelRef,
+        palette: &crate::world::Palette,
+    ) {
+        let mut budget = 36;
+        while budget > 0 {
+            let i = self.offset;
+            self.offset = (self.offset + 1) % N;
+            let c = self.pool.cell[i];
+            let next = (c.bed * 8 + c.mass / (UNIT / 8)).min(MAX_BED * 8);
+            let old = self.last_water[i];
+            if next != old && ((next - old).abs() >= 2 || c.mass == 0 || old == c.bed * 8) {
+                let row = if next > old {
+                    old.div_euclid(8)
+                } else {
+                    (old - 1).div_euclid(8)
+                };
+                let [x, y, z] = self.origin;
+                let p = [x + (i % W) as i32, y + row, z + (i / W) as i32];
+                let Some(state) = level.block_state(h, p) else {
+                    self.waiting = true;
+                    return;
+                };
+                let target = (next - row * 8).clamp(0, 8) as usize;
+                if palette.units(state).is_some() {
+                    if state != palette.levels[target] {
+                        let flags = BlockUpdateFlags::CLIENTS | BlockUpdateFlags::KNOWN_SHAPE;
+                        if !matches!(
+                            level.set_block(h, p, palette.levels[target], flags),
+                            Ok(true)
+                        ) {
+                            self.dirty.insert(i);
+                            return;
+                        }
+                        self.writes += 1;
+                        budget -= 1;
+                    }
+                    self.last_water[i] = row * 8 + target as i32;
+                }
+            }
+            if self.offset == 0 {
+                break;
+            }
+        }
+    }
+    fn entities(&mut self, h: &mut dyn ServerHost, level: LevelRef) {
+        let [x, y, z] = self.origin.map(f64::from);
+        let Some(list) = level.entities_in(h, [x, y - 8., z], [x + W as f64, y + 7., z + H as f64])
+        else {
+            return;
+        };
+        for e in list.into_iter().take(128) {
+            if e.is_passenger(h) == Some(true)
+                || e.no_physics(h) == Some(true)
+                || e.spectator(h) == Some(true)
+            {
+                continue;
+            }
+            let (Some([lo, hi]), Some(v), Some(kind)) =
+                (e.bounding_box(h), e.velocity(h), e.kind(h))
+            else {
+                continue;
+            };
+            if !lo.into_iter().chain(hi).chain(v).all(f64::is_finite) {
+                continue;
+            }
+            let id = kind.id(h);
+            let boat = id.ends_with("_boat") || id.ends_with("_raft");
+            let drop = h.item_entity(e).is_some();
+            if !boat && !drop && h.living(e).is_none() {
+                continue;
+            }
+            let x0 = (lo[0] + hi[0]) * 0.5 - x;
+            let z0 = (lo[2] + hi[2]) * 0.5 - z;
+            let Some(i) = cell_at(x0 as f32, z0 as f32) else {
+                continue;
+            };
+            let c = self.pool.cell[i];
+            let depth = y + f64::from(c.altitude()) - lo[1];
+            if c.mass < UNIT / 32 || depth < -0.1 || hi[1] < y + f64::from(c.bed) {
+                continue;
+            }
+            let velocity = c.velocity();
+            let area = ((hi[0] - lo[0]) * (hi[2] - lo[2])).clamp(0.05, 6.);
+            let speed = (v[0].hypot(v[2]) + 0.7 * v[1].abs()).min(1.);
+            if speed > 0.035 && self.pool.step.is_multiple_of(2) {
+                self.pool.disturb(
+                    i,
+                    (speed * area * 1.65) as f32,
+                    [v[0] as f32 * 3., v[2] as f32 * 3.],
+                );
+            }
+            let mut push = [0.; 3];
+            if self.effects & crate::forces::CURRENTS != 0 {
+                push[0] = (f64::from(velocity[0]) * 0.009).clamp(-0.035, 0.035);
+                push[2] = (f64::from(velocity[1]) * 0.009).clamp(-0.035, 0.035);
+            }
+            if boat && self.effects & crate::forces::BOATS != 0 {
+                // Support at four places on a hull. Stock boats already
+                // float on block water. Only add the sub-block heave.
+                let mut sum = 0.;
+                for sx in [lo[0] + 0.04, hi[0] - 0.04] {
+                    for sz in [lo[2] + 0.04, hi[2] - 0.04] {
+                        if let Some(j) = cell_at((sx - x) as f32, (sz - z) as f32) {
+                            sum += f64::from(
+                                self.pool.cell[j].altitude() - self.last_water[j] as f32 / 8.,
+                            );
+                        }
+                    }
+                }
+                push[1] = (sum * 0.01 - v[1] * 0.14).clamp(-0.028, 0.036);
+            } else if drop {
+                if let Some(item) = h.item_entity(e).and_then(|o| o.stack(h)) {
+                    let density = crate::forces::density(&item.item().id(h));
+                    if density > 1. && self.effects & crate::forces::SINK != 0 {
+                        push[1] = -0.024;
+                    }
+                    if density < 1. && self.effects & crate::forces::FLOAT != 0 {
+                        push[1] = 0.012;
+                    }
+                }
+            } else if self.effects & crate::forces::CURRENTS != 0 && depth < 1.1 {
+                push[1] = (f64::from(c.altitude() - self.last_water[i] as f32 / 8.) * 0.035)
+                    .clamp(-0.028, 0.03);
+            }
+            if push.iter().any(|d| d.abs() > 0.0005) {
+                if e.push(h, push) {
+                    self.wake += 1;
+                }
+            }
+        }
+    }
+    fn relinquish(&self, h: &mut dyn ServerHost) {
+        if let Some(level) = h.level("minecraft:overworld")
+            && let Some(water) = h.fluid_key("minecraft:water")
+        {
+            let [a, b, c] = self.origin;
+            for (i, top) in self.last_water.iter().enumerate() {
+                if *top <= self.pool.cell[i].bed * 8 {
+                    continue;
+                }
+                let pos = [
+                    a + (i % W) as i32,
+                    b + (top - 1).div_euclid(8),
+                    c + (i / W) as i32,
+                ];
+                if level.block_state(h, pos).is_some() {
+                    level.schedule_fluid_tick(h, pos, water, 1);
+                }
+            }
+        }
+    }
+    pub fn update(
+        &mut self,
+        h: &mut dyn ServerHost,
+        level: LevelRef,
+        palette: &crate::world::Palette,
+    ) {
+        if !self.active() {
+            return;
+        }
+        let [a, b, c] = self.origin;
+        // Stopping at an unloaded patch edge avoids generating chunks or
+        // treating a temporarily missing coastal inlet as an infinite ocean.
+        let now = level.game_time(h).unwrap_or(0).max(0) as u64;
+        for dx in [0, 15, 31] {
+            for dz in [0, 15, 31, 39] {
+                if level.block_state(h, [a + dx, b, c + dz]).is_none() {
+                    self.waiting = true;
+                    return;
+                }
+            }
+        }
+        if !self.rescan(h, level) {
+            self.waiting = true;
+            return;
+        }
+        self.waiting = false;
+        if self.effects & crate::cycle::RAIN != 0 {
+            self.pool.rain = level.weather(h).map_or(0., |v| v.0);
+        } else {
+            self.pool.rain = 0.;
+        }
+        self.pool.evaporation = if self.effects & crate::cycle::EVAPORATION != 0 {
+            1. - self.pool.rain
+        } else {
+            0.
+        };
+        self.pool.tick();
+        self.entities(h, level);
+        if self.pool.error() != 0 {
+            self.fault = true;
+            return;
+        }
+        self.project(h, level, palette);
+        if now.saturating_sub(self.last_sent) < 3 && now >= self.last_sent {
+            return;
+        }
+        self.last_sent = now;
+        let players: Vec<_> = h
+            .players()
+            .server_players()
+            .into_iter()
+            .filter(|p| {
+                p.entity().level(h) == Some(level)
+                    && p.entity().position(h).is_some_and(|pos| {
+                        (pos[0] - f64::from(a + 16)).abs() < 240.
+                            && (pos[2] - f64::from(c + 20)).abs() < 240.
+                    })
+            })
+            .collect();
+        if players.is_empty() {
+            return;
+        }
+        let packet = codec::snapshot(self);
+        let length = packet.len() as u64;
+        let sent = h.send_payload_to_players(&players, &channel(), PayloadBytes(packet));
+        self.bytes += length * sent.iter().filter(|r| r.is_ok()).count() as u64;
+    }
+}

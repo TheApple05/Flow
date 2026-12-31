@@ -172,23 +172,30 @@ impl Pool {
         });
     }
 
+    // All accelerations see the SAME water surface. Using the rise just
+    // produced by another face here creates a growing checkerboard wave.
+    fn predict(&mut self, i: usize, j: usize, dir: usize) {
+        let a = self.cell[i];
+        let b = self.cell[j];
+        let sill = a.bed.max(b.bed) as f32;
+        let da = (a.altitude() - sill).max(0.);
+        let db = (b.altitude() - sill).max(0.);
+        let wet = da.max(db).min(8.);
+        let resistance = 1.004 + 0.021 / (1. + wet * 4.) + 0.008 * a.q[dir].abs() / wet.max(0.25);
+        self.cell[i].q[dir] =
+            ((a.q[dir] + DT * G * wet * (da - db)) / resistance).clamp(-wet * 5., wet * 5.);
+    }
     // Advect a single donor's composition in the same transaction as water.
     // Never take a neighbor's whole column on the strength of a dry face.
     fn exchange(&mut self, i: usize, j: usize, dir: usize) {
-        let a = self.cell[i];
-        let b = self.cell[j];
-        let dh = a.altitude() - b.altitude();
-        let sill = a.bed.max(b.bed) as f32;
-        let wet = (a.altitude().max(b.altitude()) - sill).clamp(0., 8.);
-        let drag = 0.998 - 0.034 / (1. + wet * 3.);
-        let q = (a.q[dir] * drag + DT * G * wet * dh).clamp(-wet * 5., wet * 5.);
+        let q = self.cell[i].q[dir];
         let (src, dst) = if q >= 0. { (i, j) } else { (j, i) };
         let from = self.cell[src];
         let to = self.cell[dst];
         let available = from.mass - (from.bed.max(to.bed) - from.bed) * UNIT;
         let n = ((q.abs() * DT * UNIT as f32).round() as i32)
             .min(available.max(0) / 3)
-            .min((MAX_DEPTH - to.mass).max(0));
+            .min(((MAX_BED - to.bed) * UNIT - to.mass).max(0));
         if n > 0 {
             let f = self.cell[src].take(n);
             self.cell[dst].add(n, f, from.foam, from.mud);
@@ -197,6 +204,14 @@ impl Pool {
         self.cell[i].q[dir] = q.clamp(-max_q, max_q);
     }
     fn edges(&mut self) {
+        for i in 0..N {
+            if i % W != W - 1 {
+                self.predict(i, i + 1, 0);
+            }
+            if i < N - W {
+                self.predict(i, i + W, 1);
+            }
+        }
         // Alternating sweep order avoids systematic left/right bias.
         let reverse = self.step % 2 == 0;
         for k in 0..N {
@@ -368,7 +383,10 @@ impl Pool {
                 continue;
             };
             self.air.swap_remove(count);
-            let energy = (-d.v[1] * d.mass as f32 / UNIT as f32).clamp(0.015, 2.5);
+            // Only a fraction of vertical momentum becomes a horizontal
+            // wave. Spread it over the four faces. A tiny drop must not
+            // generate a minimum impulse every time it falls back in.
+            let energy = (-d.v[1] * d.mass as f32 / UNIT as f32 * 0.24).clamp(0., 1.8);
             self.cell[i].add(d.mass, d.fresh, 1., 0.);
             self.flow.landed += 1;
             self.disturb(i, energy, [d.v[0] * 0.3, d.v[2] * 0.3]);
@@ -485,6 +503,24 @@ mod tests {
         ]);
         p.ocean = false;
         p
+    }
+    #[test]
+    fn waves_do_not_amplify_into_a_grid_instability() {
+        let mut p = tank(3);
+        p.ocean = true;
+        p.feed = Some([16, 112, 1]);
+        let mut peak = 0f32;
+        for _ in 0..800 {
+            p.tick();
+            peak = p
+                .cell
+                .iter()
+                .map(|c| c.altitude().abs())
+                .fold(peak, f32::max);
+        }
+        assert!(peak < 2.8, "peak excursion {peak}");
+        assert_eq!(p.error(), 0);
+        assert!(p.flow.impacts > 0 && p.flow.returned > 0);
     }
     #[test]
     fn resting_water_stays_flat_over_different_depths() {
