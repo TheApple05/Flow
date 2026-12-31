@@ -39,7 +39,7 @@ def main():
     shutil.copyfile(args.package, out / "Flow.hmod")
     docs = ["FLOW-GUIDE.md", "FLOW-ROADMAP.md", "Flow.md", "LICENSE", "tools/flow_basin.py",
             "tools/flow_bundle.py", "tools/flow_capture.py", "tools/flow_auto.py",
-            "tools/flow_living.py", "tools/flow_dam.py"]
+            "tools/flow_living.py", "tools/flow_dam.py", "tools/flow_perf.py", "tools/flow_report.py"]
     proof = git("ls-tree", "-r", "--name-only", commit, "--", "flow-proof").decode().splitlines()
     with ZipFile(out / "Flow-source.zip", "w") as archive:
         for path in sorted(files + docs + proof):

@@ -11,7 +11,7 @@ from flow_basin import Client, require, setup, sides, volume
 
 def scene(c, mode):
     c.command("weather clear")
-    if mode != "stock":
+    if mode not in ("stock", "empty"):
         setup(c)
         if mode == "disabled":
             c.command("flow disable")
@@ -106,11 +106,15 @@ def main():
     p.add_argument("--seconds", type=int, default=6)
     p.add_argument("--start", type=int, default=1)
     p.add_argument("--count", type=int, default=1)
+    p.add_argument("--empty", action="store_true", help="measure a control mod without listeners")
+    p.add_argument("--single", choices=["disabled","flow","stock"], help="test one condition")
     args = p.parse_args()
     args.root.mkdir(exist_ok=True)
-    order = ["stock", "disabled", "flow"]
+    order = ["empty"] if args.empty else ["stock", "disabled", "flow"]
+    if args.single:
+        order = [args.single]
     for run in range(args.start, args.start + args.count):
-        i = (run - 1) % 3
+        i = (run - 1) % len(order)
         for mode in order[i:] + order[:i]:
             result = trial(args, mode, run)
             with (args.root / "summary.jsonl").open("a", encoding="utf-8") as f:

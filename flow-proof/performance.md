@@ -1,5 +1,7 @@
 # Performance protocol
 
+[Uncapped results and limitations](uncapped.md)
+
 Use the same Horizon release, Vulkan device, resolution, graphics settings, seed 42, test terrain, noon, clear weather, view distance 4 and fixed spectator view in separate disposable worlds. Close other builds, clients and captures. Run `python tools/flow_capture.py --ctl PATH --socket SOCKET --mode stock --out NEW_DIRECTORY --disposable` and repeat with `disabled` and `flow`. Start each instance in creative with commands enabled and an offscreen 960 × 540 viewport. Only use `--prepared` for the identical prebuilt filled tank with HUD hidden. The first public alpha run used this option. The tool overwrites the coordinates in the [guide](../FLOW-GUIDE.md).
 
 Three consecutive four-second frame summaries before opening the dam are a screening test. Check the raw samples for limiting factors and compare 1% lows, p99 and the worst frame. The capture at four samples per second follows the timing test and does not contribute to it. Captured motion uses the same gate timing for both games. Only Flow has a protected spring after 37 seconds.
@@ -8,7 +10,7 @@ For acceptance, use uncapped repeated runs with the order rotated, at least five
 
 ## Alpha 1 screening results
 
-[Raw summaries](closed-tank.json) � [Captured comparison](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.1/comparison.mp4)
+[Raw summaries](closed-tank.json) · [Captured comparison](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.1/comparison.mp4)
 
 Windows RTX 3090, unmodified Horizon 66610a2, packaged Flow cf556b9ff2. The 120 FPS ceiling obscures relative throughput. These are the medians of three contiguous samples per mode. The last column takes the worst frame across all three.
 
