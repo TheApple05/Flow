@@ -1,0 +1,175 @@
+{
+  "bucket": {
+    "bucket": [
+      {
+        "block": "minecraft:air",
+        "item": "minecraft:water_bucket",
+        "units": 0
+      },
+      {
+        "block": "minecraft:water[level=0]",
+        "item": "minecraft:bucket",
+        "units": 8
+      },
+      {
+        "block": "minecraft:air",
+        "item": "minecraft:water_bucket",
+        "units": 0
+      }
+    ]
+  },
+  "dam": {
+    "closed": {
+      "total": 4488,
+      "reservoir": 4488,
+      "village": 0
+    },
+    "1": {
+      "total": 4488,
+      "reservoir": 4365,
+      "village": 70
+    },
+    "4": {
+      "total": 4488,
+      "reservoir": 4099,
+      "village": 346
+    },
+    "8": {
+      "total": 4488,
+      "reservoir": 3789,
+      "village": 662
+    },
+    "reclosed": {
+      "total": 4488,
+      "reservoir": 3768,
+      "village": 720
+    },
+    "spring": {
+      "units": 4524,
+      "supplied": 36,
+      "springs": 1,
+      "steps": 75,
+      "returned": 0,
+      "effects": 207,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 0,
+      "frozen": 0,
+      "reserve": 0,
+      "coast_in": 0,
+      "coast_out": 0
+    }
+  },
+  "impact": {
+    "units": 6776,
+    "false": {
+      "positions": {
+        "Feather": [
+          -2.5,
+          183.64945943723868,
+          0.5
+        ],
+        "Iron Ingot": [
+          2.5,
+          183.64945943723868,
+          0.5
+        ]
+      },
+      "above_surface": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ]
+    },
+    "true": {
+      "positions": {
+        "Feather": [
+          -2.5,
+          186.47410202811972,
+          0.5
+        ],
+        "Iron Ingot": [
+          2.5,
+          180.38791644523607,
+          0.5
+        ]
+      },
+      "above_surface": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        6,
+        23,
+        23,
+        43,
+        64,
+        65,
+        65,
+        54,
+        39,
+        21,
+        21,
+        16,
+        12,
+        10,
+        10,
+        8,
+        8,
+        7,
+        6
+      ]
+    }
+  },
+  "stock": {
+    "units": 6776,
+    "mode": "spectator",
+    "response": [
+      "Unknown or incomplete command. See below for error",
+      "flow status<--[HERE]"
+    ]
+  },
+  "visuals": {
+    "gameplay": [
+      "Unknown or incomplete command. See below for error",
+      "flow status<--[HERE]"
+    ],
+    "off": {
+      "volume": 1584,
+      "style": [
+        "Flow \u00b7 off \u00b7 quality auto (0 block radius) \u00b7 shader available \u00b7 disabled effects none"
+      ]
+    },
+    "realistic": {
+      "volume": 1584,
+      "style": [
+        "Flow \u00b7 realistic \u00b7 quality auto (12 block radius) \u00b7 shader available \u00b7 disabled effects none"
+      ]
+    }
+  }
+}

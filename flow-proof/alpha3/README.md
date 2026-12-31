@@ -4,6 +4,15 @@
 
 Stock Windows launcher, native SDK `66610a21ef0f07dd79a9c333f58d96a10c3b4186`, game 26.4.1. The gameplay and visuals distributions share a renderer. Test worlds are disposable. Counts below are eighths of a water block.
 
+## Public download verification
+
+All eight [release assets](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3) were downloaded anonymously and matched their staged SHA-256 digests. The two downloaded packages were extracted into different folders. Two fresh launcher instances selected the same optimized groups as the original builds, so these installs reused the compiled native cache. Release revision `c390d4f57993232934afe0ba56fac251f9b4dbcf`. [Results](published.json)
+
+* The gameplay download repeated the survival bucket test. In the dam, the reservoir started at 4,488 units and the flood and gate closure conserved that total. The village held 720, a live boat moved to x = 5.83 and 36 supplied by the spring brought the sum to 4,524. [Rendered frame](download.png).
+* In a separate 11 × 7 × 11 full pool, both drops ended at y = 183.65 with float and sink off. With those effects on, the feather rose to 186.47 and iron sank to 180.39. Underwater TNT left no water above the surface with surge off. With surge on, the highest sampled amount above the surface was 65. All 48 samples totaled 6,776. The [controller](../../tools/flow_impact.py) uses the same disposable world arguments as the bucket test. This checks wave motion and density. Explosion knockback, drowning and capsize still need dedicated tests.
+* On a copy of the settled pool, the unmodified stock client warned that Flow was missing. It loaded all 6,776 units and reported an unknown command for `/flow status`.
+* The client-only download had no gameplay command in single player. Off and realistic modes both read 1,584 units. The shader was available.
+
 ## Open the dam
 
 [![Boat crossing the spillway](preview.png)](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/Flow-dam.mp4)
