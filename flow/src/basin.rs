@@ -1,0 +1,367 @@
+//! Water in an unloaded managed region. Only the server tick advances time.
+//! The last loaded geometry is reused until the complete region is available.
+//! The saved block map is a reference for reconciling later edits, never a
+//! second water store. The player's blocks always win on return.
+use crate::hydraulics::{Pos, step};
+use crate::region::Region;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
+
+pub type Water = BTreeMap<Pos, u8>;
+pub type Open = BTreeSet<Pos>;
+
+#[derive(Default, Debug, Clone, PartialEq, Eq)]
+pub struct Basin {
+    pub open: Open,
+    pub base: Option<Water>,
+    pub steps: u64,
+    pub asleep: u64,
+    pub returns: u64,
+    pub held: BTreeMap<Pos, u32>,
+    pub climate: Option<i16>,
+    pub idle: u8,
+}
+pub struct Restore {
+    pub basin: Basin,
+    pub current: Water,
+    pub ticks: u64,
+    pub supplied: u64,
+    pub returned: u64,
+}
+
+fn adjacent([x, y, z]: Pos) -> [Pos; 6] {
+    [
+        [x, y + 1, z],
+        [x - 1, y, z],
+        [x + 1, y, z],
+        [x, y, z - 1],
+        [x, y, z + 1],
+        [x, y - 1, z],
+    ]
+}
+
+fn reachable(start: Pos, open: &Open, water: &mut Water, mut units: u32, fill: bool) -> u32 {
+    let mut seen = BTreeSet::new();
+    let mut frontier = VecDeque::from([start]);
+    if !open.contains(&start) {
+        frontier.extend(adjacent(start));
+    }
+    while let Some(p) = frontier.pop_front() {
+        if units == 0 {
+            break;
+        }
+        if !open.contains(&p) || !seen.insert(p) {
+            continue;
+        }
+        let old = water.get(&p).copied().unwrap_or(0);
+        let change = units.min(u32::from(if fill { 8 - old } else { old })) as u8;
+        let amount = if fill { old + change } else { old - change };
+        if amount > 0 {
+            water.insert(p, amount);
+        } else {
+            water.remove(&p);
+        }
+        units -= u32::from(change);
+        if units > 0 {
+            frontier.extend(adjacent(p));
+        }
+    }
+    units
+}
+
+/// Shared inlet law. An obstruction stops both directions. Only an open
+/// neighboring cell above a full ocean inlet can return excess water.
+pub fn exchange(region: &Region, open: &Open, water: &mut Water) -> (u64, u64) {
+    let (mut incoming, mut outgoing) = (0, 0);
+    for (&p, &rate) in &region.sources {
+        if rate == crate::cycle::SEEP || !open.contains(&p) {
+            continue;
+        }
+        if rate == 0 {
+            let above = [p[0], p[1] + 1, p[2]];
+            if water.get(&p) == Some(&8) && open.contains(&above) {
+                outgoing += u64::from(water.remove(&above).unwrap_or(0));
+            }
+        }
+        let n = water.entry(p).or_default();
+        let input = (8 - *n).min(if rate == 0 { 8 } else { rate });
+        *n += input;
+        incoming += u64::from(input);
+    }
+    (incoming, outgoing)
+}
+
+impl Basin {
+    pub fn reserved(&self) -> u64 {
+        self.held.values().map(|&x| u64::from(x)).sum()
+    }
+    pub fn pending(&self) -> bool {
+        self.base.is_some() || !self.held.is_empty()
+    }
+    pub fn hold(&mut self, p: Pos, units: u32) {
+        if units > 0 {
+            *self.held.entry(p).or_default() += units;
+        }
+    }
+    pub fn settle(&mut self, open: &Open, water: &mut Water) {
+        self.held.retain(|&p, n| {
+            *n = reachable(p, open, water, *n, true);
+            *n > 0
+        });
+    }
+    pub fn leave(&mut self, water: &Water) {
+        if self.base.is_none() {
+            self.base = Some(water.clone());
+            self.idle = 0;
+        }
+    }
+
+    pub fn advance(
+        &mut self,
+        region: &Region,
+        water: &mut Water,
+        phase: u64,
+        weather: bool,
+    ) -> (u64, u64) {
+        self.steps += 1;
+        if self.idle >= 4 && !weather {
+            self.asleep += 1;
+            return (0, 0);
+        }
+        let prior = water.clone();
+        let counts = exchange(region, &self.open, water);
+        step(water, &self.open, phase);
+        if !weather && counts == (0, 0) && prior == *water {
+            self.idle = self.idle.saturating_add(1);
+        } else {
+            self.idle = 0;
+        }
+        counts
+    }
+
+    /// Apply player edits to the projected state once. The old blocks in
+    /// the world did not already take part in the remote integration.
+    pub fn rejoin(&mut self, open: &Open, physical: &Water, water: &mut Water) -> bool {
+        let Some(base) = self.base.take() else {
+            return true;
+        };
+        self.returns += 1;
+        self.idle = 0;
+        if physical == water && *open == self.open {
+            return true;
+        }
+        let mut take = Vec::new();
+        let affected = open.union(&self.open).copied().collect::<Vec<_>>();
+        for p in &affected {
+            if !open.contains(p) {
+                if let Some(n) = water.remove(p) {
+                    self.hold(*p, u32::from(n));
+                }
+                continue;
+            }
+            let was = base.get(p).copied().unwrap_or(0);
+            let now = physical.get(p).copied().unwrap_or(0);
+            if was > now {
+                take.push((*p, u32::from(was - now)));
+            }
+            if now > was {
+                self.hold(*p, u32::from(now - was));
+            }
+        }
+        self.settle(open, water);
+        for (p, n) in take {
+            if reachable(p, open, water, n, false) > 0 {
+                return false;
+            }
+        }
+        true
+    }
+
+    pub fn encode(
+        &self,
+        r: &Region,
+        now: &Water,
+        ticks: u64,
+        supplied: u64,
+        returned: u64,
+    ) -> Vec<u8> {
+        let mut out = b"FBR\x01".to_vec();
+        for v in r.min.into_iter().chain(r.max) {
+            out.extend(v.to_le_bytes());
+        }
+        for v in [
+            self.steps,
+            self.asleep,
+            self.returns,
+            ticks,
+            supplied,
+            returned,
+        ] {
+            out.extend(v.to_le_bytes());
+        }
+        out.extend(self.climate.unwrap_or(i16::MIN).to_le_bytes());
+        out.push(u8::from(self.base.is_some()));
+        for p in r.cells() {
+            let current = now.get(&p).copied().unwrap_or_default();
+            let base = self
+                .base
+                .as_ref()
+                .and_then(|map| map.get(&p))
+                .copied()
+                .unwrap_or_default();
+            out.push(if self.open.contains(&p) { current } else { 9 });
+            out.push(base);
+            out.extend(self.held.get(&p).copied().unwrap_or_default().to_le_bytes());
+        }
+        out
+    }
+
+    pub fn decode(bytes: &[u8], r: &Region) -> Option<Restore> {
+        let mut data = bytes.strip_prefix(b"FBR\x01")?;
+        fn part<const N: usize>(data: &mut &[u8]) -> Option<[u8; N]> {
+            let (head, tail) = data.split_at_checked(N)?;
+            *data = tail;
+            head.try_into().ok()
+        }
+        for v in r.min.into_iter().chain(r.max) {
+            if i32::from_le_bytes(part(&mut data)?) != v {
+                return None;
+            }
+        }
+        let mut counters = [0; 6];
+        for c in &mut counters {
+            *c = u64::from_le_bytes(part(&mut data)?);
+            if *c >= 1 << 60 {
+                return None;
+            }
+        }
+        let [steps, asleep, returns, ticks, supplied, returned] = counters;
+        let climate = i16::from_le_bytes(part(&mut data)?);
+        let active = match part(&mut data)? {
+            [1] => true,
+            [0] => false,
+            _ => return None,
+        };
+        let mut basin = Basin {
+            steps,
+            asleep,
+            returns,
+            climate: (climate != i16::MIN).then_some(climate),
+            ..Self::default()
+        };
+        let mut current = Water::new();
+        let mut base = Water::new();
+        for p in r.cells() {
+            let [n, b] = part(&mut data)?;
+            if n > 9 || b > 8 || (!active || n == 9) && b != 0 {
+                return None;
+            }
+            if n != 9 {
+                basin.open.insert(p);
+                if n > 0 {
+                    current.insert(p, n);
+                }
+                if b > 0 {
+                    base.insert(p, b);
+                }
+            }
+            let held = u32::from_le_bytes(part(&mut data)?);
+            if held > 1 << 26 {
+                return None;
+            }
+            basin.hold(p, held);
+        }
+        if !data.is_empty() || asleep > steps || (active && basin.open.is_empty()) {
+            return None;
+        }
+        if active {
+            basin.base = Some(base);
+        }
+        Some(Restore {
+            basin,
+            current,
+            ticks,
+            supplied,
+            returned,
+        })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn total(a: &Water) -> u64 {
+        a.values().map(|&q| u64::from(q)).sum()
+    }
+    #[test]
+    fn a_gate_opened_before_travel_balances_against_the_loaded_control() {
+        let mut r = Region::new([0, 0, 0], [8, 3, 2]).unwrap();
+        r.sources.insert([0, 3, 1], 2);
+        let mut remote = Basin {
+            open: r.cells().filter(|p| p[0] != 4 || p[1] == 0).collect(),
+            ..Basin::default()
+        };
+        let start = Water::from([([0, 0, 1], 8), ([0, 1, 1], 8), ([0, 2, 1], 8)]);
+        let mut current = start.clone();
+        let mut loaded = start.clone();
+        remote.leave(&current);
+        let mut supply = 0;
+        for phase in 0..780 {
+            supply += remote.advance(&r, &mut current, phase, false).0;
+            exchange(&r, &remote.open, &mut loaded);
+            step(&mut loaded, &remote.open, phase);
+            if phase == 2 {
+                assert!(!current.keys().any(|p| p[0] > 5));
+            }
+            if phase == 41 {
+                let saved = remote.encode(&r, &current, phase * 4, supply, 0);
+                let resume = Basin::decode(&saved, &r).unwrap();
+                assert_eq!(resume.supplied, supply);
+                assert_eq!(resume.ticks, phase * 4);
+                assert_eq!(resume.returned, 0);
+                remote = resume.basin;
+                current = resume.current;
+            }
+        }
+        assert_eq!(current, loaded);
+        assert!(current.keys().any(|p| p[0] > 5));
+        assert_eq!(total(&current), total(&start) + supply);
+        let cells = remote.open.clone();
+        assert!(remote.rejoin(&cells, &start, &mut current));
+        assert_eq!(current, loaded);
+        assert!(remote.asleep > 100);
+        assert!(!remote.pending());
+    }
+    #[test]
+    fn displacement_remains_reserved_until_an_opening_returns() {
+        let r = Region::new([1, 2, 3], [1, 2, 3]).unwrap();
+        let p = r.min;
+        let mut b = Basin::default();
+        let mut water = Water::new();
+        b.hold(p, 8);
+        b.settle(&Open::new(), &mut water);
+        assert_eq!(b.reserved(), 8);
+        let data = b.encode(&r, &water, 0, 0, 0);
+        assert!(Basin::decode(&data[..data.len() - 1], &r).is_none());
+        let mut loaded = Basin::decode(&data, &r).unwrap().basin;
+        loaded.settle(&Open::from([p]), &mut water);
+        assert_eq!(loaded.reserved(), 0);
+        assert_eq!(water.get(&p), Some(&8));
+    }
+    #[test]
+    fn edited_live_cells_are_reconciled_once_on_return() {
+        let mut b = Basin {
+            open: Open::from([[1, 0, 0], [2, 0, 0], [3, 0, 0]]),
+            ..Basin::default()
+        };
+        let original = Water::from([([1, 0, 0], 8)]);
+        b.leave(&original);
+        let mut current = Water::from([([1, 0, 0], 4), ([2, 0, 0], 4)]);
+        let edits = Water::from([([1, 0, 0], 6), ([3, 0, 0], 1)]);
+        let open = Open::from([[1, 0, 0], [3, 0, 0]]);
+        assert!(b.rejoin(&open, &edits, &mut current));
+        assert_eq!(total(&current) + b.reserved(), 7);
+        assert!(b.rejoin(&open, &edits, &mut current));
+        assert_eq!(total(&current) + b.reserved(), 7);
+        assert!(!current.contains_key(&[2, 0, 0]));
+    }
+}

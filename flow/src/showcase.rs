@@ -10,7 +10,7 @@ use std::collections::BTreeMap;
 
 #[derive(Default)]
 pub struct Showcase {
-    present: bool,
+    pub(crate) present: bool,
     initial: bool,
     tours: BTreeMap<u128, Tour>,
 }
@@ -263,6 +263,12 @@ impl Showcase {
 // Moving a gate is a volume-preserving transaction. Only the original
 // gate material, ordinary air and water are eligible. Reject a player edit
 // anywhere in the aperture instead of silently overwriting it.
+pub(crate) fn fixture(r: &Region) -> bool {
+    matches!(
+        (r.min, r.max),
+        ([-110, 65, 10], [-82, 72, 26]) | ([99, 71, 16], [109, 78, 20])
+    )
+}
 fn operate_gate(
     s: &mut Simulation,
     h: &mut dyn ServerHost,
@@ -302,12 +308,21 @@ fn operate_gate(
     if s.automatic || s.paused || s.shore.as_ref().is_some_and(|v| v.overlaps(&region)) {
         return Err("Conflicting simulation. Release that area first");
     }
-    if let Some(old) = &s.region {
-        if old.min == min && old.max == max {
+    if let Some(old) = &s.region
+        && !fixture(old)
+        && (old.enabled || s.basin.pending() || s.other.is_some())
+    {
+        return Err("Disable the other region first");
+    }
+    if let Some(target) = s.gate_target(min) {
+        if target.basin.base.is_some() {
+            return Err("Let the reservoir reload before moving the gate");
+        }
+        if let Some(old) = &target.region
+            && fixture(old)
+        {
             region = old.clone();
             region.enabled = true;
-        } else if old.enabled && !matches!(old.min, [-110, 65, 10] | [99, 71, 16]) {
-            return Err("Disable the other region first");
         }
     }
     let mut edits = Vec::new();
@@ -380,15 +395,25 @@ fn operate_gate(
         }
         return Err("Gate update failed. Check /flow status");
     }
+    s.select_gate(&region);
     s.replace(h, region);
     // Gate closure already returned this water above the reservoir. The
     // next regional diff must not displace the previous gate contents again.
     for &(p, _, state) in &edits {
+        if !s.basin.open.is_empty() && palette.units(state).is_some() {
+            s.basin.open.insert(p);
+        } else {
+            s.basin.open.remove(&p);
+        }
         if let Some(units @ 1..=8) = palette.units(state) {
             s.last.insert(p, units);
         } else {
             s.last.remove(&p);
         }
+    }
+    s.save_basin(h);
+    if s.fault {
+        return Err("Gate moved, but water storage failed. Stop and check the world backup");
     }
     Ok(format!(
         "Gate {action} · {displaced} eighths returned to the reservoir"

@@ -65,3 +65,11 @@ The next development pass adds upper cliff collisions, body displacement and six
 Audio is generated locally as continuous mono PCM through Horizon's Ambient mixer. The waveform tests found bounded peaks and reduced high-frequency energy underwater for all six sources. This is a synthesis test. Mixer playback, world occlusion and perceived direction still need verification. Use `/flowmenu` → **Water settings** → **Details** → **Sound** or `/flowstyle volume fall 60`. Categories are `fall`, `surf`, `creek`, `spray`, `bubbles` and `rainfall`. Each accepts 0–100.
 
 The development sources type-check against 66610a2 in both configurations. The gameplay manifest also fits `b7fad5b4222906033b3a3621924169e9256b1eee` according to the SDK compatibility checker. A source check does not test a rebuilt archive or the newer runtime.
+
+## Continuing a dam beyond the player
+
+The dam and the gate laboratory can keep separate finite volumes. Once surveyed, each can advance against its last known geometry while chunks are away. A loaded block edit takes precedence when the simulation reconciles the returning chunk. Displaced water that cannot yet find room stays in the reserve. A pending return blocks an unsafe region change. The save file keeps the previous world image alongside the pending state so a restart can distinguish delayed water from new player edits.
+
+The isolated basin and hydraulics suite passed 11 tests. After 780 steps the offscreen case matched the continuously loaded control cell by cell across an intervening save. The weather estimate uses the last measured local conditions while away. This test covers the arithmetic. Chunk lifetimes, concurrent gate visits, multiplayer rejoining and disk writes in a live server require separate runs.
+
+See the [integration log](upstream.md) for source revisions and the separate runtime pins.

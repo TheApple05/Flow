@@ -11,6 +11,12 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct Simulation {
+    // The showcase has two independent experiments. Either may be visited
+    // while the other continues at a distance, sharing only the server clock.
+    pub other: Option<Box<Simulation>>,
+    pub basin: crate::basin::Basin,
+    pub basin_persisted: bool,
+    missing: Option<Pos>,
     pub shore: Option<crate::shore::Shore>,
     pub region: Option<Region>,
     pub automatic: bool,
@@ -156,6 +162,9 @@ impl Simulation {
     }
 
     pub fn touch(&mut self, pos: Pos) -> bool {
+        if self.other.as_mut().is_some_and(|s| s.touch(pos)) {
+            return true;
+        }
         if self
             .region
             .as_ref()
@@ -190,13 +199,15 @@ impl Simulation {
             "write error"
         } else if !r.enabled {
             "disabled"
+        } else if self.basin.base.is_some() {
+            "distant"
         } else if self.waiting {
             "waiting for chunks"
         } else {
             "active"
         };
         format!(
-            "Flow {state} units={} supplied={} springs={} steps={} returned={} effects={} auto={} pending={} skipped={} snow={} groundwater={} precipitation={} slept={} frozen={} reserve={} coast_in={} coast_out={}",
+            "Flow {state} units={} supplied={} springs={} steps={} returned={} effects={} auto={} pending={} skipped={} snow={} groundwater={} precipitation={} slept={} frozen={} reserve={} coast_in={} coast_out={} sealed={} far={} far_sleep={} reunions={}",
             self.last.values().map(|&x| u64::from(x)).sum::<u64>(),
             self.supplied,
             r.sources.len(),
@@ -213,8 +224,56 @@ impl Simulation {
             self.frost.frozen,
             self.reserve.units(),
             self.coast_in,
-            self.coast_out
+            self.coast_out,
+            self.basin.reserved(),
+            self.basin.steps,
+            self.basin.asleep,
+            self.basin.returns,
         )
+    }
+    pub fn leaving_pending(&self, next: Option<&Region>) -> bool {
+        self.basin.pending()
+            && !matches!((&self.region,next),(Some(r),Some(n)) if r.min==n.min && r.max==n.max)
+    }
+    pub fn gate_target(&self, at: Pos) -> Option<&Self> {
+        if self.region.as_ref().is_some_and(|r| r.min == at) {
+            Some(self)
+        } else {
+            self.other
+                .as_deref()
+                .filter(|s| s.region.as_ref().is_some_and(|r| r.min == at))
+        }
+    }
+    pub fn select_gate(&mut self, next: &Region) {
+        if !self
+            .region
+            .as_ref()
+            .is_some_and(|r| r.min != next.min && crate::showcase::fixture(r))
+        {
+            return;
+        }
+        let other = self.other.get_or_insert_with(Default::default);
+        macro_rules! swap {
+            ($($field:ident),+)=>{ $(std::mem::swap(&mut self.$field,&mut other.$field);)+ };
+        }
+        swap!(
+            region,
+            basin,
+            missing,
+            surges,
+            hazards,
+            frost,
+            snow,
+            groundwater,
+            precipitation,
+            still,
+            slept,
+            ticks,
+            supplied,
+            returned,
+            last,
+            waiting
+        );
     }
     pub fn replace(&mut self, h: &mut dyn ServerHost, next: Region) {
         // Wake previously cancelled vanilla ticks when releasing control.
@@ -229,14 +288,16 @@ impl Simulation {
                 }
             }
         }
-        if !self
-            .region
-            .as_ref()
-            .is_some_and(|r| r.enabled && next.enabled && r.min == next.min && r.max == next.max)
-        {
+        if !self.region.as_ref().is_some_and(|r| {
+            (r.enabled && next.enabled || self.basin.pending())
+                && r.min == next.min
+                && r.max == next.max
+        }) {
             *self = Self {
+                other: self.other.take(),
                 automatic: self.automatic,
                 paused: self.paused,
+                basin_persisted: self.basin_persisted,
                 catchment: std::mem::take(&mut self.catchment),
                 palette: self.palette.take(),
                 shore: self.shore.take(),
@@ -250,11 +311,19 @@ impl Simulation {
             };
         }
         self.still = 0;
+        self.basin.idle = 0;
         self.region = Some(next);
     }
     pub fn update(&mut self, h: &mut dyn ServerHost, level: LevelRef) {
         if self.fault {
             return;
+        }
+        if let Some(secondary) = &mut self.other {
+            secondary.update(h, level);
+            if secondary.fault {
+                self.fault = true;
+                return;
+            }
         }
         if let Some(shore) = &mut self.shore {
             if self.palette.is_none() {
@@ -384,12 +453,22 @@ impl Simulation {
             );
             return;
         }
+        if self
+            .missing
+            .is_some_and(|p| level.block_state(h, p).is_none())
+        {
+            self.advance_distant(h, level);
+            return;
+        }
+        self.missing = None;
         let mut open = BTreeSet::new();
         let mut water = BTreeMap::new();
         let mut states = BTreeMap::new();
         for p in r.cells() {
             let Some(state) = level.block_state(h, p) else {
                 self.waiting = true;
+                self.missing = Some(p);
+                self.advance_distant(h, level);
                 return;
             };
             if let Some(units) = palette.units(state) {
@@ -401,12 +480,29 @@ impl Simulation {
             }
         }
         self.waiting = false;
+        let returning = self.basin.base.is_some();
+        let mut basin = if returning {
+            self.basin.clone()
+        } else {
+            crate::basin::Basin {
+                held: self.basin.held.clone(),
+                ..Default::default()
+            }
+        };
+        if returning {
+            let mut projected = self.last.clone();
+            if !basin.rejoin(&open, &water, &mut projected) {
+                self.fault = true;
+                return;
+            }
+            water = projected;
+        }
         // A bucket removes water into an air cell. A solid replacing a wet
         // cell displaces it locally instead, even if the fluid tick was skipped.
         let mut displaced = Vec::new();
         let mut iced = 0_u64;
         for (&p, &n) in &self.last {
-            if !open.contains(&p) {
+            if !returning && !open.contains(&p) {
                 if crate::frost::became_ice(h, level, p, n) {
                     iced += u64::from(n);
                 } else {
@@ -417,70 +513,25 @@ impl Simulation {
         if r.effects & crate::surge::SURGE != 0 {
             self.surges.displacement(&displaced);
         }
-        for (p, mut left) in displaced {
-            let [x, y, z] = p;
-            let mut frontier = std::collections::VecDeque::from([
-                [x, y + 1, z],
-                [x - 1, y, z],
-                [x + 1, y, z],
-                [x, y, z - 1],
-                [x, y, z + 1],
-                [x, y - 1, z],
-            ]);
-            let mut seen = BTreeSet::new();
-            while let Some(q) = frontier.pop_front() {
-                if !open.contains(&q) || !seen.insert(q) {
-                    continue;
-                }
-                let cell = water.entry(q).or_insert(0);
-                let added = (8 - *cell).min(left);
-                *cell += added;
-                left -= added;
-                if left == 0 {
-                    break;
-                }
-                let [a, b, c] = q;
-                frontier.extend([
-                    [a, b + 1, c],
-                    [a - 1, b, c],
-                    [a + 1, b, c],
-                    [a, b, c - 1],
-                    [a, b, c + 1],
-                    [a, b - 1, c],
-                ]);
-            }
-            if left > 0 {
-                self.fault = true;
-                return;
-            }
+        for (p, n) in displaced {
+            basin.hold(p, u32::from(n));
         }
-        let Ok(mut exchange) = cycle::plan(h, level, r, self.ticks, &open, &mut water) else {
+        basin.settle(&open, &mut water);
+        let Ok(mut exchange) = cycle::plan(
+            h,
+            level,
+            r,
+            self.ticks,
+            &open,
+            &mut water,
+            cycle::Exposure::Local,
+        ) else {
             self.fault = true;
             return;
         };
-        let mut supply = exchange.supplied;
-        let mut outflow = exchange.returned;
-        for (&p, &rate) in &r.sources {
-            if rate == cycle::SEEP {
-                continue;
-            }
-            if !open.contains(&p) {
-                continue;
-            }
-            // Ocean boundaries hold the selected sea level. Exchange only
-            // across this inlet, never drain through an obstruction above it.
-            if rate == 0 {
-                let [x, y, z] = p;
-                let above = [x, y + 1, z];
-                if water.get(&p) == Some(&8) && open.contains(&above) {
-                    outflow += u64::from(water.remove(&above).unwrap_or_default());
-                }
-            }
-            let n = water.entry(p).or_default();
-            let added = (8 - *n).min(if rate == 0 { 8 } else { rate });
-            *n += added;
-            supply += u64::from(added);
-        }
+        let (source_in, source_out) = crate::basin::exchange(r, &open, &mut water);
+        let supply = exchange.supplied + source_in;
+        let outflow = exchange.returned + source_out;
         hydraulics::step(&mut water, &open, self.ticks / 4);
         self.surges.advance(&mut water, &open, r.effects);
         if !commit(h, level, palette, states, &water, Some(&mut exchange)) {
@@ -508,12 +559,199 @@ impl Simulation {
                 0
             };
         self.last = water;
+        if returning {
+            self.basin = basin;
+        } else {
+            self.basin.held = basin.held;
+        }
+        if self.basin.open.is_empty() || self.ticks.is_multiple_of(100) {
+            self.basin.climate = cycle::climate(h, level, r);
+        }
+        self.basin.open = open;
     }
+
+    fn advance_distant(&mut self, h: &mut dyn ServerHost, level: LevelRef) {
+        let Some(r) = self.region.as_ref().filter(|r| r.enabled) else {
+            return;
+        };
+        if self.basin.open.is_empty() {
+            return;
+        }
+        self.basin.leave(&self.last);
+        let exposed = self.ticks.is_multiple_of(20)
+            && r.effects
+                & (cycle::RAIN | cycle::SNOWMELT | cycle::GROUNDWATER | cycle::EVAPORATION)
+                != 0;
+        if exposed {
+            let mut water = self.last.clone();
+            let Ok(mut weather) = cycle::plan(
+                h,
+                level,
+                r,
+                self.ticks,
+                &self.basin.open,
+                &mut water,
+                cycle::Exposure::Distant(self.basin.climate),
+            ) else {
+                self.fault = true;
+                return;
+            };
+            if weather.commit(h).is_err() {
+                self.fault = true;
+                return;
+            }
+            self.last = water;
+            self.supplied += weather.supplied;
+            self.returned += weather.returned;
+            self.precipitation += weather.precipitation;
+            self.snow = weather.snow;
+            self.groundwater = weather.groundwater;
+        }
+        let (input, output) = self
+            .basin
+            .advance(r, &mut self.last, self.ticks / 4, exposed);
+        self.supplied += input;
+        self.returned += output;
+        self.still = 0;
+    }
+    fn snapshot(&self) -> Option<Vec<u8>> {
+        let r = self.region.as_ref()?;
+        if self.basin.open.is_empty() && !self.basin.pending() {
+            return Some(Vec::new());
+        }
+        Some(
+            self.basin
+                .encode(r, &self.last, self.ticks, self.supplied, self.returned),
+        )
+    }
+    fn restore_snapshot(&mut self, bytes: &[u8]) -> Option<()> {
+        if bytes.is_empty() {
+            return Some(());
+        }
+        let saved = crate::basin::Basin::decode(bytes, self.region.as_ref()?)?;
+        self.last = saved.current;
+        self.ticks = saved.ticks;
+        self.supplied = saved.supplied;
+        self.returned = saved.returned;
+        self.basin = saved.basin;
+        Some(())
+    }
+    fn stores(&self) -> Option<Vec<u8>> {
+        if self.region.is_none() {
+            return Some(vec![0]);
+        }
+        let primary = self.snapshot()?;
+        let mut data = b"FBW\x01".to_vec();
+        data.extend((primary.len() as u32).to_le_bytes());
+        data.extend(primary);
+        if let Some(other) = &self.other {
+            let config = other.region.as_ref()?.encode();
+            data.extend((config.len() as u16).to_le_bytes());
+            data.extend(config);
+            data.extend(other.snapshot()?);
+        }
+        Some(data)
+    }
+    fn restore_stores(&mut self, bytes: &[u8], showcase: bool) -> Option<()> {
+        let bytes = bytes.strip_prefix(b"FBW\x01")?;
+        let (len, body) = bytes.split_at_checked(4)?;
+        let primary = u32::from_le_bytes(len.try_into().ok()?) as usize;
+        let (active, body) = body.split_at_checked(primary)?;
+        self.restore_snapshot(active)?;
+        if !body.is_empty() {
+            let current = self.region.as_ref()?;
+            if !showcase || !crate::showcase::fixture(current) {
+                return None;
+            }
+            let (len, body) = body.split_at_checked(2)?;
+            let (config, saved) =
+                body.split_at_checked(u16::from_le_bytes(len.try_into().ok()?) as usize)?;
+            let r = Region::decode(config)?;
+            if !crate::showcase::fixture(&r) || r.min == current.min {
+                return None;
+            }
+            let mut other = Box::new(Self {
+                region: Some(r),
+                ..Self::default()
+            });
+            other.restore_snapshot(saved)?;
+            self.other = Some(other);
+        }
+        Some(())
+    }
+    pub fn save_basin(&mut self, h: &dyn ServerHost) {
+        if self.fault || (self.region.is_none() && !self.basin_persisted) {
+            return;
+        }
+        let Some(data) = self.stores() else {
+            self.fault = true;
+            return;
+        };
+        if h.world_data_files().write(&basin_path(), &data).is_err() {
+            self.fault = true;
+        } else {
+            self.basin_persisted = data != [0];
+        }
+    }
+    pub fn load_basin(&mut self, h: &dyn ServerHost, showcase: bool) {
+        match h.world_data_files().read(&basin_path()) {
+            Err(ConfigFileError::NotFound) => {}
+            Ok(bytes) if bytes == [0] => {}
+            Ok(bytes) => {
+                self.basin_persisted = true;
+                if self.restore_stores(&bytes, showcase).is_none() {
+                    self.fault = true;
+                }
+            }
+            _ => self.fault = true,
+        }
+    }
+}
+
+fn basin_path() -> ConfigPath {
+    ConfigPath::new("basin.bin").expect("managed water store")
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_lab_and_dam_keep_independent_displacement_and_remote_storage() {
+        let a = Region::new([-110, 65, 10], [-82, 72, 26]).unwrap();
+        let b = Region::new([99, 71, 16], [109, 78, 20]).unwrap();
+        let mut s = Simulation {
+            region: Some(a.clone()),
+            ..Default::default()
+        };
+        s.basin.hold(a.min, 4);
+        s.basin.open.insert(a.min);
+        s.last.insert(a.min, 6);
+        s.basin.leave(&s.last);
+        s.last.insert(a.min, 7);
+        s.select_gate(&b);
+        assert!(s.region.is_none());
+        s.region = Some(b.clone());
+        s.basin.hold(b.min, 3);
+        s.select_gate(&a);
+        assert_eq!(s.basin.reserved(), 4);
+        let blob = s.stores().unwrap();
+        let mut restored = Simulation {
+            region: Some(a.clone()),
+            ..Default::default()
+        };
+        assert!(restored.restore_stores(&blob, false).is_none());
+        assert!(
+            restored
+                .restore_stores(&blob[..blob.len() - 1], true)
+                .is_none()
+        );
+        restored.restore_stores(&blob, true).unwrap();
+        assert_eq!(restored.last.get(&a.min), Some(&7));
+        assert_eq!(restored.basin.base.as_ref().unwrap().get(&a.min), Some(&6));
+        restored.select_gate(&b);
+        assert_eq!(restored.basin.reserved(), 3);
+        assert_eq!(restored.region, Some(b));
+    }
     #[test]
     fn opt_in_and_pre_upgrade_world_load() {
         let mut region = Region::new([0, 10, 0], [1, 15, 1]).unwrap();

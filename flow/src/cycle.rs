@@ -166,6 +166,68 @@ fn sample(
     Some((p, weather))
 }
 
+/// Low-cost climate estimate for a distant region. Reuse the temperature and
+/// exposure of its loaded center, and the current level's global weather.
+/// No block, biome or height lookup may force a distant chunk into memory.
+pub fn climate(h: &dyn ServerHost, level: LevelRef, r: &Region) -> Option<i16> {
+    let p = [
+        (r.min[0] + r.max[0]).div_euclid(2),
+        (r.max[1] + 1).min(319),
+        (r.min[2] + r.max[2]).div_euclid(2),
+    ];
+    if level.can_see_sky(h, p) != Some(true) {
+        return None;
+    }
+    let t = level.temperature_at(h, p)?;
+    if !t.is_finite() {
+        return None;
+    }
+    Some((t.clamp(-12., 12.) * 1000.).round() as i16)
+}
+fn distant(
+    h: &dyn ServerHost,
+    level: LevelRef,
+    r: &Region,
+    index: u64,
+    open: &BTreeSet<Pos>,
+    water: &Water,
+    temperature: i16,
+) -> Option<(Pos, Weather)> {
+    let width = (r.max[0] - r.min[0] + 1) as u64;
+    let x = r.min[0] + (index % width) as i32;
+    let z = r.min[2] + (index / width) as i32;
+    let y = (r.min[1]..=r.max[1])
+        .rev()
+        .find(|&y| water.contains_key(&[x, y, z]) || !open.contains(&[x, y, z]))
+        .unwrap_or(r.min[1] - 1);
+    let p = if water.contains_key(&[x, y, z]) {
+        [x, y, z]
+    } else {
+        [x, y + 1, z]
+    };
+    if !open.contains(&p) {
+        return None;
+    }
+    let (rain, thunder) = level.weather(h)?;
+    let t = f32::from(temperature) * 0.001;
+    let w = if rain > 0.2 {
+        let n = if thunder > 0.5 { 2 } else { 1 };
+        if t < 0.15 {
+            Weather::Snow(n)
+        } else {
+            Weather::Rain(n)
+        }
+    } else if (1000..11000).contains(&level.day_time(h)?.rem_euclid(24000)) {
+        Weather::Sun(t)
+    } else {
+        return None;
+    };
+    Some((p, w))
+}
+pub enum Exposure {
+    Local,
+    Distant(Option<i16>),
+}
 pub fn plan(
     h: &mut dyn ServerHost,
     level: LevelRef,
@@ -173,6 +235,7 @@ pub fn plan(
     ticks: u64,
     open: &BTreeSet<Pos>,
     water: &mut Water,
+    exposure: Exposure,
 ) -> Result<Exchange, AttachmentError> {
     if !r.enabled
         || !ticks.is_multiple_of(20)
@@ -186,7 +249,10 @@ pub fn plan(
     let old = ledger.get(&key).copied().unwrap_or_default();
     let mut stores = old;
     let index = second % (u64::from(capacity(r)) / 8);
-    let weather = sample(h, level, r, index, open, water);
+    let weather = match exposure {
+        Exposure::Local => sample(h, level, r, index, open, water),
+        Exposure::Distant(t) => t.and_then(|temp| distant(h, level, r, index, open, water, temp)),
+    };
     let mut exchange = advance(r, second, weather, open, water, &mut stores);
     if old != stores {
         if stores == Stores::default() {

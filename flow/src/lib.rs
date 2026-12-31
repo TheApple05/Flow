@@ -1,5 +1,6 @@
 //! Flow owns operator-enabled Overworld water. The server's normal
 //! block updates replicate the finite levels to players and store them in saves.
+mod basin;
 mod catchment;
 mod coast;
 mod cycle;
@@ -123,6 +124,9 @@ fn configure(
 
 impl FlowMod {
     fn save_reserve(&self, h: &mut dyn ServerHost) {
+        if let Ok(mut s) = self.simulation.try_lock() {
+            s.save_basin(h);
+        }
         if let Ok(mut sim) = self.simulation.try_lock()
             && let Some(shore) = &mut sim.shore
         {
@@ -251,6 +255,20 @@ impl FlowMod {
             }
             _ => Some(configure(cmd, action, s.region.clone())?),
         };
+        if s.leaving_pending(next.as_ref()) {
+            return Err(
+                "Return to this region and release any sealed displacement before replacing it",
+            );
+        }
+        if action == "region"
+            && s.other
+                .as_ref()
+                .is_some_and(|v| v.basin.pending() || v.region.as_ref().is_some_and(|r| r.enabled))
+        {
+            return Err(
+                "The showcase gates have active water. Settle both sites and disable before selecting another region",
+            );
+        }
         let mut data = vec![3, u8::from(automatic) | (u8::from(paused) << 1)];
         if let Some(a) = &s.shore
             && (automatic || next.as_ref().is_some_and(|r| a.overlaps(r)))
@@ -282,10 +300,24 @@ impl FlowMod {
         {
             shore.relinquish(host);
         }
+        if action == "region" {
+            s.other = None;
+        }
+        if matches!(action, "enable" | "disable")
+            && let Some(other) = s.other.as_mut()
+            && let Some(mut r) = other.region.clone()
+        {
+            r.enabled = action == "enable";
+            other.replace(host, r);
+        }
         if let Some(next) = next {
             s.replace(host, next);
         }
         s.mode(host, automatic, paused);
+        s.save_basin(host);
+        if s.fault {
+            return Err("Cannot update region storage");
+        }
         Ok(s.report())
     }
 }
@@ -420,11 +452,16 @@ impl Hooks for FlowMod {
         Flow::Cancel
     }
     fn server_started(&self, h: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
-        let data = h.world_data_files().read(&settings()).ok();
-        let mut sim = data
-            .as_deref()
-            .and_then(Simulation::decode)
-            .unwrap_or_default();
+        let mut sim = match h.world_data_files().read(&settings()) {
+            Ok(data) => Simulation::decode(&data),
+            Err(ConfigFileError::NotFound) => Some(Simulation::default()),
+            Err(_) => None,
+        }
+        .unwrap_or_else(|| {
+            let mut state = Simulation::default();
+            state.fault = true;
+            state
+        });
         if let Ok(bytes) = h.world_data_files().read(&reserve_path()) {
             match reserve::Reserve::decode(&bytes) {
                 Some(reserve) => sim.reserve = reserve,
@@ -442,8 +479,10 @@ impl Hooks for FlowMod {
             }
             _ => sim.fault = true,
         }
+        let show = showcase::Showcase::new(h);
+        sim.load_basin(h, show.present);
         *self.simulation.lock().unwrap() = sim;
-        *self.showcase.lock().unwrap() = showcase::Showcase::new(h);
+        *self.showcase.lock().unwrap() = show;
     }
     fn level_save(&self, h: &mut dyn ServerHost, e: &mut LevelSaveEvent<'_>) {
         if e.dimension == "minecraft:overworld" {
