@@ -1,0 +1,394 @@
+{
+  "dedicated-pair": {
+    "closed": {
+      "effects": 15,
+      "groundwater": 0,
+      "pending": 0,
+      "precipitation": 0,
+      "returned": 0,
+      "skipped": 0,
+      "slept": 0,
+      "snow": 0,
+      "springs": 0,
+      "steps": 10,
+      "supplied": 0,
+      "units": 800
+    },
+    "equalized": {
+      "effects": 15,
+      "gate_units": 24,
+      "groundwater": 0,
+      "left_right": [
+        400,
+        376
+      ],
+      "pending": 0,
+      "precipitation": 0,
+      "returned": 0,
+      "skipped": 0,
+      "slept": 3,
+      "snow": 0,
+      "springs": 0,
+      "steps": 168,
+      "supplied": 0,
+      "units": 800
+    },
+    "inflow": {
+      "effects": 15,
+      "groundwater": 0,
+      "pending": 0,
+      "precipitation": 0,
+      "returned": 0,
+      "skipped": 0,
+      "slept": 4,
+      "snow": 0,
+      "springs": 1,
+      "steps": 188,
+      "supplied": 36,
+      "units": 836
+    },
+    "observer": true,
+    "ok": true,
+    "reclosed": {
+      "effects": 15,
+      "groundwater": 0,
+      "left_right": [
+        422,
+        378
+      ],
+      "pending": 0,
+      "precipitation": 0,
+      "returned": 0,
+      "skipped": 0,
+      "slept": 4,
+      "snow": 0,
+      "springs": 0,
+      "steps": 177,
+      "supplied": 0,
+      "units": 800
+    },
+    "resume": false,
+    "spring": {
+      "effects": 15,
+      "groundwater": 0,
+      "pending": 0,
+      "precipitation": 0,
+      "returned": 0,
+      "right": 378,
+      "skipped": 0,
+      "slept": 4,
+      "snow": 0,
+      "springs": 1,
+      "steps": 194,
+      "supplied": 60,
+      "units": 860
+    }
+  },
+  "second-gate": {
+    "before": {
+      "units": 1004,
+      "supplied": 204,
+      "springs": 0,
+      "steps": 236,
+      "returned": 0,
+      "effects": 15,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 4
+    },
+    "air": {
+      "clients": [
+        [
+          600,
+          380
+        ],
+        [
+          600,
+          380
+        ]
+      ],
+      "server": {
+        "units": 1004,
+        "supplied": 204,
+        "springs": 0,
+        "steps": 256,
+        "returned": 0,
+        "effects": 15,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 4
+      }
+    },
+    "bedrock": {
+      "clients": [
+        [
+          599,
+          405
+        ],
+        [
+          599,
+          405
+        ]
+      ],
+      "server": {
+        "units": 1004,
+        "supplied": 204,
+        "springs": 0,
+        "steps": 276,
+        "returned": 0,
+        "effects": 15,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 8
+      }
+    }
+  },
+  "two-dam": {
+    "closed": {
+      "guest": {
+        "total": 4488,
+        "reservoir": 4488,
+        "village": 0,
+        "builds_intact": true
+      },
+      "host": {
+        "total": 4488,
+        "reservoir": 4488,
+        "village": 0,
+        "builds_intact": true
+      },
+      "server": {
+        "units": 4488,
+        "supplied": 0,
+        "springs": 0,
+        "steps": 23,
+        "returned": 0,
+        "effects": 207,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0
+      }
+    },
+    "open": {
+      "guest": {
+        "total": 4488,
+        "reservoir": 3789,
+        "village": 662,
+        "builds_intact": true
+      },
+      "host": {
+        "total": 4488,
+        "reservoir": 3789,
+        "village": 662,
+        "builds_intact": true
+      },
+      "server": {
+        "units": 4488,
+        "supplied": 0,
+        "springs": 0,
+        "steps": 67,
+        "returned": 0,
+        "effects": 207,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0
+      }
+    },
+    "reclosed": {
+      "guest": {
+        "total": 4488,
+        "reservoir": 3758,
+        "village": 730,
+        "builds_intact": true
+      },
+      "host": {
+        "total": 4488,
+        "reservoir": 3758,
+        "village": 730,
+        "builds_intact": true
+      },
+      "server": {
+        "units": 4488,
+        "supplied": 0,
+        "springs": 0,
+        "steps": 89,
+        "returned": 0,
+        "effects": 207,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0
+      }
+    }
+  },
+  "two-travel": {
+    "reconnected": [
+      {
+        "pos": [
+          9,
+          80,
+          119
+        ],
+        "scene": {
+          "total": 4940,
+          "reservoir": 4210,
+          "village": 730
+        }
+      },
+      {
+        "pos": [
+          9,
+          80,
+          119
+        ],
+        "scene": {
+          "total": 4944,
+          "reservoir": 4214,
+          "village": 730
+        }
+      }
+    ],
+    "apart": {
+      "guest": [
+        535,
+        112,
+        53
+      ],
+      "first": {
+        "units": 4992,
+        "supplied": 504,
+        "springs": 1,
+        "steps": 216,
+        "returned": 0,
+        "effects": 207,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0
+      },
+      "later": {
+        "units": 5044,
+        "supplied": 556,
+        "springs": 1,
+        "steps": 229,
+        "returned": 0,
+        "effects": 207,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0
+      }
+    },
+    "away1": [
+      "Flow waiting for chunks units=5052 supplied=564 springs=1 steps=279 returned=0 effects=207 auto=false pending=0 skipped=0 snow=0 groundwater=0 precipitation=0 slept=0"
+    ],
+    "away2": [
+      "Flow waiting for chunks units=5052 supplied=564 springs=1 steps=295 returned=0 effects=207 auto=false pending=0 skipped=0 snow=0 groundwater=0 precipitation=0 slept=0"
+    ],
+    "back": [
+      {
+        "pos": [
+          9,
+          80,
+          119
+        ],
+        "scene": {
+          "total": 5112,
+          "reservoir": 4382,
+          "village": 730
+        }
+      },
+      {
+        "pos": [
+          9,
+          80,
+          119
+        ],
+        "scene": {
+          "total": 5116,
+          "reservoir": 4386,
+          "village": 730
+        }
+      }
+    ],
+    "server": {
+      "units": 5120,
+      "supplied": 632,
+      "springs": 1,
+      "steps": 328,
+      "returned": 0,
+      "effects": 207,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 0
+    }
+  },
+  "two-resume": {
+    "host": {
+      "server": {
+        "units": 5340,
+        "supplied": 128,
+        "springs": 1,
+        "steps": 58,
+        "returned": 0,
+        "effects": 207,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0
+      },
+      "client": {
+        "total": 5340,
+        "reservoir": 4610,
+        "village": 730
+      }
+    },
+    "guest": {
+      "server": {
+        "units": 5348,
+        "supplied": 136,
+        "springs": 1,
+        "steps": 60,
+        "returned": 0,
+        "effects": 207,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0
+      },
+      "client": {
+        "total": 5348,
+        "reservoir": 4618,
+        "village": 730
+      }
+    }
+  }
+}
