@@ -1,0 +1,45 @@
+# Try Flow on a disposable world
+
+**Experimental 0.1.0-alpha.1** · [Flow.hmod](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.1/Flow.hmod) · [SHA-256](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.1/SHA256SUMS.txt) · [Results](flow-proof/README.md)
+
+Flow changes real water blocks in one Overworld tank. With the server stopped, back up the whole save and use a copy. Enclose the selected volume. Ordinary water from outside can refill a leak.
+
+## Install
+
+1. Use a separate Horizon 26.4.1 instance with [Windows SDK 66610a2](https://github.com/horizon-rust/horizon/releases/tag/sdk-66610a21ef0f07dd79a9c333f58d96a10c3b4186), the only build tested.
+2. Install from GitHub in Horizon Launcher using `https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.1`. Alternatively verify `Get-FileHash .\Flow.hmod -Algorithm SHA256` against the published checksum and place the file in the instance's `horizon-native-mods/` folder. Keep just one copy.
+3. Review the source before accepting the build. Native code runs with your account permissions. The launcher downloads its build tools. Use the same package and version on all players and the host. [Horizon native mod guide](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/native-mods.md).
+4. For a server, use the launcher native server export. After review, run `horizon-launcher native-build PATH_TO_EXTRACTED_MOD --server-output EMPTY_DIRECTORY --version nightly-2026-12-30-66610a2 --trust-native-code`. Follow normal server setup including the EULA. Server startup and command checks passed. Multiplayer evidence so far covers an integrated LAN server.
+
+## Open the gate
+
+Use a fresh creative Overworld with commands allowed. **These commands overwrite blocks** near (0, 180, 0). Run one line at a time.
+
+```text
+/gamemode spectator
+/tp @s 0.5 188 12.5 180 25
+/fill -6 179 -3 6 187 3 barrier
+/fill -6 179 -3 6 179 3 bedrock
+/fill -5 180 -2 5 187 2 air
+/fill 0 180 -2 0 184 2 bedrock
+/fill 0 185 -2 0 187 2 barrier
+/flow region -5 180 -2 5 187 2
+/fill -5 180 -2 -1 183 2 water
+/flow status
+```
+
+Expect 800 units in the closed tank. Each full water block holds eight units. Open with `/fill 0 180 -1 0 180 1 air`. Allow about 30–45 seconds to settle. Close with `/fill 0 180 -1 0 180 1 bedrock`. Verify 800 again. Run `/flow spring -4 186 0` and check that the total rises by the reported supply. Remove the spring with `/flow remove -4 186 0`.
+
+## Controls and recovery
+
+- Operator level 2 controls simulation. `/flow region <min> <max>` selects up to 4,096 cells including solids. Reselecting clears sources. `/flow ocean <pos>` creates a fixed-level inlet that can take water back.
+- Use `/flow effect NAME true` or `false`. Currents, boats, float and sink start on. Undertow and rain start off. Use lowercase names.
+- Local styles use `/flowstyle smooth`, `realistic`, `voxel` or `off`. These early effects overlay normal water.
+- `/flow disable` hands water back to Horizon and resets counters. `/flow enable` reads current water. Sources persist. Turn off the local style separately.
+- To uninstall, disable Flow, save, exit, remove the mod from the instance and rebuild without it. Use a matching clean server export. Edits persist. To undo a flood restore the whole backup.
+
+Only air and simple water participate. Waterlogged shapes and other blocks act as walls. A full sealed region with nowhere to put displaced water can halt with a write error. Inspect the tank and make space before restarting. Avoid selecting an existing river or fountain. This version cannot identify all natural supplies. See [remaining work](FLOW-ROADMAP.md).
+
+## Rebuild
+
+Use the [official CLI](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/01-setup.md) in the `flow` directory and run `cargo horizon-mod build`, then `cargo horizon-mod check target/horizon-mod/flow.hmod`. The manifest pins the SDK. No engine checkout is required.

@@ -21,3 +21,7 @@ One earlier rendered restore check missed water in a single jet cell. The column
 Use a disposable creative Overworld with commands enabled, an isolated game folder and a matching Horizon client launched with `--control-socket PATH`. The script replaces blocks near (0, 180, 0) and changes the game mode.
 
 Run `python tools/flow_basin.py --ctl PATH_TO_HORIZON_CTL --socket PATH --disposable`. For a multiplayer check place a second player with the same mod near the tank in spectator mode and add `--observer-socket GUEST_PATH`. Save, quit and reopen the same world. Repeat with `--resume` for the read-only check.
+
+## Standalone alpha 1
+
+The standard Windows launcher built both client and dedicated server from the files inside Flow.hmod. The [client run](alpha1.json) measured 800 units before, during and after gate movement, then 860 with 60 supplied. The server listened only on loopback and responded to an operator status check. After a separate disable and re-enable check the client reported 1,056 units with eight newly supplied. Counters start over when control changes. The native SDK test binary passed 15 tests. The two-client and screenshot results above are from an earlier development run. This package still needs dedicated multiplayer and matched performance measurements.
