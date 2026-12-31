@@ -1,5 +1,11 @@
 # Water transfer in Horizon 26.4.1
 
+[Watch stock and Flow side by side](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.1/comparison.mp4) � [Capped frame measurements](performance.md)
+
+![Stock retains the supply while Flow drains the reservoir](comparison.png)
+
+All five public alpha 1 assets matched their staged SHA-256 digests on download. The downloaded mod was extracted and built in a new launcher instance. It reproduced the 800-unit result in a rendered session. The stock launcher reused an identical compiled group. The [updated instructions](../FLOW-GUIDE.md) use this tested installation route.
+
 [First integrated solver](https://github.com/TheApple05/Flow/commit/0abe783e4a) · [Reproduction script](../tools/flow_basin.py) · [Two clients](two-clients.json) · [Restart](restart.json)
 
 ![Spring pouring into the left basin after closing the gate](basins.png)

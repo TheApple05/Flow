@@ -7,8 +7,16 @@ Flow changes real water blocks in one Overworld tank. With the server stopped, b
 ## Install
 
 1. Use a separate Horizon 26.4.1 instance with [Windows SDK 66610a2](https://github.com/horizon-rust/horizon/releases/tag/sdk-66610a21ef0f07dd79a9c333f58d96a10c3b4186), the only build tested.
-2. Install from GitHub in Horizon Launcher using `https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.1`. Alternatively verify `Get-FileHash .\Flow.hmod -Algorithm SHA256` against the published checksum and place the file in the instance's `horizon-native-mods/` folder. Keep just one copy.
-3. Review the source before accepting the build. Native code runs with your account permissions. The launcher downloads its build tools. Use the same package and version on all players and the host. [Horizon native mod guide](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/native-mods.md).
+2. Download the package, then compare `Get-FileHash .\Flow.hmod -Algorithm SHA256` against the release checksum. Review the contents. Native code runs with your account permissions. Copying an archive into the mods folder alone did not enable it in our launcher.
+3. Use the [stock launcher](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/native-mods.md) with the extracted package. The following commands assume Python 3 and the launcher are on PATH. Use a new folder and instance. Start that instance after the build. Repeat for each player.
+
+```powershell
+python -m zipfile -e Flow.hmod FlowPackage
+horizon-launcher instance create PublicFlow
+horizon-launcher instance version PublicFlow nightly-2026-12-30-66610a2
+horizon-launcher native-build FlowPackage --instance PublicFlow --version nightly-2026-12-30-66610a2 --trust-native-code
+```
+
 4. For a server, use the launcher native server export. After review, run `horizon-launcher native-build PATH_TO_EXTRACTED_MOD --server-output EMPTY_DIRECTORY --version nightly-2026-12-30-66610a2 --trust-native-code`. Follow normal server setup including the EULA. Server startup and command checks passed. Multiplayer evidence so far covers an integrated LAN server.
 
 ## Open the gate
