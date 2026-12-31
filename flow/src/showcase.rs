@@ -27,26 +27,26 @@ const VIEWS: [(&str, Place, Place); 9] = [
     ("creek", [-84., 204., -151.], [-72., 199., -147.]),
     ("lake", [17., 201., -165.], [1., 196., -138.]),
     ("abyss", [0., 56., 88.], [0., -29., 94.]),
-    ("storm", [53., 73., 53.], [48., 60., 68.]),
-    ("caverns", [4., 67., -24.], [1., 66., -43.]),
-    ("dam", [-87., 78., 37.], [-98., 68., 18.]),
-    ("lab", [104., 83., 36.], [104., 71., 18.]),
+    ("storm", [54., 82., 79.], [50., 61., 90.]),
+    ("caverns", [4., 67., -24.], [1., 66., -34.]),
+    ("dam", [-91., 81., 33.], [-98., 68., 18.]),
+    ("lab", [104., 84., 29.], [104., 72., 18.]),
     ("lagoon", [-85., 67., 83.], [-76., 62., 71.]),
 ];
 // Eye motion visits the river and descends beside the fall before entering
 // the water. All points are world positions, with no prerecorded video.
 const COURSE: [(Place, Place); 14] = [
-    ([19., 209., -177.], [0., 196., -131.]),
+    ([12., 215., -168.], [0., 196., -131.]),
     ([3., 201., -143.], [0., 193., -109.]),
-    ([-11., 203., -103.], [4., 185., -76.]),
-    ([13., 192., -67.], [5., 184., -46.]),
-    ([13., 186., -33.], [0., 172., -11.]),
+    ([-5., 216., -103.], [4., 185., -76.]),
+    ([11., 204., -67.], [5., 184., -46.]),
+    ([8., 196., -33.], [0., 172., -11.]),
     ([1., 181., -10.], [0., 129., -5.]),
     ([1., 148., 14.], [0., 112., -9.]),
     ([7., 110., 29.], [0., 98., -8.]),
     ([2., 80., 22.], [0., 77., -7.]),
     ([-1., 66., 6.], [0., 64., -5.]),
-    ([-3., 63.4, -2.], [2., 62., -7.]),
+    ([-0.8, 63.6, -2.], [2., 62., -7.]),
     ([1., 59., -4.], [0., 63., 1.]),
     ([0., 65., 8.], [3., 62., 30.]),
     ([8., 74., 37.], [4., 62., 81.]),
@@ -54,6 +54,7 @@ const COURSE: [(Place, Place); 14] = [
 const TICKS: usize = 64;
 fn rotation(a: Place, b: Place) -> [f32; 2] {
     let [x, y, z] = std::array::from_fn(|i| b[i] - a[i]);
+    let y = y - 1.62;
     [
         (-x).atan2(z).to_degrees() as f32,
         (-y).atan2(x.hypot(z)).to_degrees() as f32,
@@ -380,6 +381,15 @@ fn operate_gate(
         return Err("Gate update failed. Check /flow status");
     }
     s.replace(h, region);
+    // Gate closure already returned this water above the reservoir. The
+    // next regional diff must not displace the previous gate contents again.
+    for &(p, _, state) in &edits {
+        if let Some(units @ 1..=8) = palette.units(state) {
+            s.last.insert(p, units);
+        } else {
+            s.last.remove(&p);
+        }
+    }
     Ok(format!(
         "Gate {action} · {displaced} eighths returned to the reservoir"
     ))

@@ -2,6 +2,26 @@
 
 [Roadmap](../../FLOW-ROADMAP.md) · [World generator](../../tools/flow_cove.py) · [Water check](../../tools/flow_cove_run.py) · [Measurements](isolated-splash.json)
 
+## Showcase survey
+
+[Terrain measurements](survey.json) · [Survey and clean export](../../tools/flow_showcase.py) · [Upstream integration](upstream.md)
+
+The 440 saved chunks cover all eight main sites and the comparison lagoon. A ground sample at 20, 261, −180 stands 198 blocks above the sea. The waterfall lip is at 175 and the inlet at 63. The starting deck has two clear blocks above it. The closed Dam contains 4,488 eighths and the Laboratory contains 800.
+
+The first camera path intersected rocks and trees on 66 of 832 ticks. The Stormbreaker viewpoint was inside the headland. The revised route passes a clearance check at the eye and eight surrounding points on every tick. It spends 73 ticks in water. All nine viewpoints are in air or water. This checks the generated terrain before changes from gameplay. A live camera run still needs to check lighting, motion, visibility and chunk loading.
+
+To package the original world from scratch, install NumPy and nbtlib 2.0.4 and run the following in a clean source tree. The exporter accepts only the generator's ten outputs, checks the route and reopens every archived entry. It accepts no existing save as input for publication.
+
+```sh
+python tools/flow_showcase.py --package CascadeCove.zip
+```
+
+Unpack a fresh copy into a test instance's saves folder. The gate check visits the dam and the laboratory, opens and recloses both gates twice, checks the downstream water and confirms that permanent blocks away from the gate remain intact. Add `--observer-socket SECOND_ENDPOINT` for a second operator.
+
+```sh
+python tools/flow_cove_run.py --disposable --gates --ctl PATH_TO_HORIZON_CTL --socket ENDPOINT --out gates.json
+```
+
 ## Recovering a stalled shoreline
 
 The first Windows development client stalled at step 442 on a modified cove. The area spans 32 × 40 columns starting at −16, 63, −12. A protected fall starts at 0, 175, −11. A wall of 336 stone blocks was placed across the impact and the source and sea were switched off and back on individually. The original save was retained and its water data had SHA-256 `4fe76669074a2f13b267c68c7ca6a7631886b31128697890af01b9aab7eb43ae`.

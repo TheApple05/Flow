@@ -65,12 +65,12 @@ The numbered links below cover all 41 [design decisions](Flow.md). Each row give
 | --- | --- | --- |
 | [41 Architecture](Flow.md#41-three-layers-and-one-standalone-mod) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#dedicated-export-and-master-switch) | Build the same scenario in the experimental fork and a clean stock instance. List every difference and its removal test. Keep reusable engine changes separate. |
 | [37 Joint development](Flow.md#37-build-the-physics-and-the-experience-together) | Open | For each material change, compare the same Cove run for motion, water balance, rendered quality, sound, player response, server agreement and cost. |
-| [20 Primary scene](Flow.md#20-where-freshwater-meets-surf) | Open | Follow one freshwater plume through incoming surf, tidal pools, backwash and a second crest. Retain waterline and submerged views. |
+| [20 Primary scene](Flow.md#20-where-freshwater-meets-surf) | [Partial](flow-proof/cove/README.md) | Follow one freshwater plume through incoming surf, tidal pools, backwash and a second crest. Retain waterline and submerged views. |
 | [21 Art direction](Flow.md#21-the-landscape) | Open | Show the forest, moss, mist and sharply cubic coast using ordinary lighting and default Minecraft assets with external shaders absent. |
-| [39 Cove geography](Flow.md#39-cascade-cove) | Open | Survey the 150–250 block relief and main drop over 100 blocks. Traverse lake, valley, cliffs, caves, shelves, islands, beaches and deep water. Check playable building space. |
-| [01 Hybrid geometry](Flow.md#01-continuous-surfaces-and-breaking-water) | Open | Show calm surface, curling crest, separated sheet, droplets and reunion with optics disabled. Change an obstacle mid-flow. Check continuity and volume through both transitions. |
+| [39 Cove geography](Flow.md#39-cascade-cove) | [Partial](flow-proof/cove/README.md#showcase-survey) | Survey the 150–250 block relief and main drop over 100 blocks. Traverse lake, valley, cliffs, caves, shelves, islands, beaches and deep water. Check playable building space. |
+| [01 Hybrid geometry](Flow.md#01-continuous-surfaces-and-breaking-water) | [Partial](flow-proof/cove/README.md#closing-the-boundary) | Show calm surface, curling crest, separated sheet, droplets and reunion with optics disabled. Change an obstacle mid-flow. Check continuity and volume through both transitions. |
 | [02 Water states](Flow.md#02-volume-motion-and-composition) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#bucket-freezing-held-water-and-groundwater) | Resolve a sub-eighth film and small displacement. Mix fluids of different composition, entrain air, settle mud and cycle water through freezing, thaw and vapor. Reconcile each store. |
-| [04 Surface replacement](Flow.md#04-replace-the-water-surface) | Open | Capture matching banks, falls and underwater views. No tiled water showing through, double faces or cracks. Disable Flow and verify ordinary rendering returns. |
+| [04 Surface replacement](Flow.md#04-replace-the-water-surface) | [Partial](flow-proof/cove/README.md#recovering-a-stalled-shoreline) | Capture matching banks, falls and underwater views. No tiled water showing through, double faces or cracks. Disable Flow and verify ordinary rendering returns. |
 
 **First deliverable.** Publish the repeatable scene recipe, comparison clips at normal speed, water totals, timings and package compatibility. Keep the wider world under development while recording which parts of the Cove remain unfinished.
 
@@ -114,7 +114,7 @@ Finish the interactions together in Cascade Cove. Repeat them in the connected s
 | [19 Living detail](Flow.md#19-life-and-small-disturbances) | Open | Track debris in eddies, insects, drips, wet footprints, bent plants, fish wakes and schools, algae and disturbed bioluminescence. Change density and hardware settings. |
 | [24 Whitewater](Flow.md#24-whitewater-from-impact-to-stillness) | Open | Trace entrained bubbles to surfacing and foam. Follow filaments around a hull into an eddy until they fade. Track windblown drops to wet rock or secondary ripples. |
 | [25 Atmosphere](Flow.md#25-water-and-air) | Open | Compare fog at dawn and noon, rainbows from two viewpoints, forest mist in changing wind, steam at lava, cold condensation, frost and growing icicles. |
-| [26 Spatial audio](Flow.md#26-sound-as-a-way-to-navigate) | Open | Find a hidden stream by sound. Approach a fall behind a wall, enter a cave and dive. Compare depth, stone, sand, gravel, weather, boats and blasts. Check category controls, variation and low-cost playback. |
+| [26 Spatial audio](Flow.md#26-sound-as-a-way-to-navigate) | [Partial](flow-proof/cove/README.md#follow-up-checks) | Find a hidden stream by sound. Approach a fall behind a wall, enter a cave and dive. Compare depth, stone, sand, gravel, weather, boats and blasts. Check category controls, variation and low-cost playback. |
 
 ### Optical comparisons
 
@@ -180,7 +180,7 @@ Start building these interfaces during M1. Use the release candidate to demonstr
 | [34 Developer integrations](Flow.md#34-developer-customization) | Open | Load an external shader or environmental extension through documented hooks without modifying Flow. Remove it and repeat the full Cove scene with Flow alone. |
 | [35 Flow API](Flow.md#35-flow-api) | Open | Publish versioned documentation and runnable examples for querying, physical interaction, presentation and new fluid algorithms. Exercise a custom hull or ballast, density layering and denial of unauthorized writes. |
 | [36 Module boundaries](Flow.md#36-core-and-future-work) | Open | Run complete water physics with all optional modules absent. Prove a third-party extension can use the shared foundation. Track optional products separately. |
-| [38 Connected world](Flow.md#38-one-connected-world) | Open | Visit all eight named locations in one save. Restore each initial state and repeat its camera, weather, interaction and benchmark route. Recheck the same mechanics in ordinary worlds. |
+| [38 Connected world](Flow.md#38-one-connected-world) | [Partial](flow-proof/cove/README.md#showcase-survey) | Visit all eight named locations in one save. Restore each initial state and repeat its camera, weather, interaction and benchmark route. Recheck the same mechanics in ordinary worlds. |
 | [40 Public showcase](Flow.md#40-a-separate-public-download) | Open | Download the separate world. Run Explore, Cinematic, Experiment, Benchmark and Developer. Confirm the camera sequence is generated live. Start a normal world without the download. |
 
 ### Release checks

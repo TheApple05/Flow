@@ -1,7 +1,7 @@
 """Build Flow's standalone vanilla-block field site in a NEW world folder.
 
 Uses nbtlib 2.0.4 and NumPy. Writes original terrain only, without copying
-game resources or an existing player's save. Horizon creates world metadata.
+game resources or an existing player's save. Includes fresh 26.4.1 metadata.
 """
 
 import argparse

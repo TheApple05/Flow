@@ -1,0 +1,25 @@
+{
+  "chunks": 440,
+  "mountain_sample": [
+    20,
+    261,
+    -180
+  ],
+  "relief": 198,
+  "views": {
+    "cove": "air",
+    "creek": "air",
+    "lake": "air",
+    "abyss": "water",
+    "storm": "air",
+    "caverns": "air",
+    "dam": "air",
+    "lab": "air",
+    "lagoon": "air"
+  },
+  "camera_ticks": 832,
+  "underwater": 73,
+  "drop_blocks": 112,
+  "blocked_frames": 0,
+  "obstructions": []
+}
