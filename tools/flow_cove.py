@@ -5,6 +5,7 @@ game resources or an existing player's save. Horizon creates world metadata.
 """
 
 import argparse
+import gzip
 import io
 import math
 import struct
@@ -13,11 +14,12 @@ from pathlib import Path
 
 import nbtlib as n
 import numpy as np
+from flow_cove_sites import SITE_VIEWS, build_sites
 
 SEED = 743712
 SEA = 63
 ORIGIN = (-16, SEA, -12)
-LIP = (0, 175, -10)
+LIP = (0, 175, -11)
 NAMES = [
     "air",
     "stone",
@@ -68,6 +70,19 @@ NAMES = [
     "bricks",
     "red_wool",
     "gold_block",
+    "dark_oak_planks",
+    "prismarine_bricks",
+    "amethyst_block",
+    "tinted_glass",
+    "sandstone",
+    "smooth_stone",
+    "dark_prismarine",
+    "chiseled_stone_bricks",
+    "blue_terracotta",
+    "copper_block",
+    "cut_copper",
+    "iron_block",
+    "white_concrete",
 ]
 BLOCK = {name: i for i, name in enumerate(NAMES)}
 AIR, STONE, WATER = (BLOCK[x] for x in ("air", "stone", "water"))
@@ -152,7 +167,16 @@ def landscape():
     ]:
         h += rise * bump(cx, cz, a, b)
     h = np.maximum(h, 48)
-    h -= 25 * bump(1, 95, 27, 18)
+    # A deep trench, a storm-facing reef and a warm shallow comparison bay.
+    h -= 88 * bump(1, 93, 22, 23)
+    h += 9 * bump(55, 35, 22, 12) + 5 * rough(6, 43) * bump(54, 35, 21, 13)
+    atoll = np.hypot((x + 87) / 21.0, (z - 82) / 17.0) + 0.094 * rough(7, 18)
+    shallows = smooth((1.58 - atoll) / 0.45)
+    h = (
+        h * (1.0 - shallows)
+        + (58 + 1.55 * rough(5, 17) + 8 * np.exp(-(((atoll - 0.99) / 0.24) ** 2)))
+        * shallows
+    )
     h = np.where((z > 5) & (z < 11) & (np.abs(x) < 6), np.maximum(h, 60 + detail), h)
     # Keep a clear launch path at the lip and a deep plunge pool.
     h = np.where((np.abs(x) <= 5) & (z >= -12) & (z < 1), 56 + detail, h)
@@ -174,6 +198,18 @@ def landscape():
     top = np.where(banks, np.maximum(top, stage + 1), top)
     top = np.where(basin, stage - 3 - (np.maximum(0, 1 - lake) * 8).astype(int), top)
     water = np.where(basin, stage, water)
+    # A spring-fed tributary runs into Mirror Lake. Cut both banks into
+    # the slope so the shallow gravel changes gradually into rainforest.
+    creek = np.abs(z + 151 + 5.4 * np.sin((x + 46) / 10) + 1.94 * np.sin(x / 4))
+    stage = 196 + np.maximum(0, (-x - 40) // 12)
+    channel = (x >= -113) & (x <= -33) & ~lake_bed
+    shelf = stage + 1 + np.floor(np.maximum(creek - 4, 0) * 0.44 + detail / 2)
+    blend = smooth((16 - creek) / 10) * channel
+    top = np.rint(top * (1 - blend) + shelf * blend).astype(int)
+    stream = channel & (creek < 2.21 + 0.71 * rough(5, 26))
+    top = np.where(stream, stage - 1 - (rough(4, 21) > 0.15), top)
+    water = np.where(stream, stage, water)
+    top = np.where((x < -113) & (x >= -117) & (creek < 4), np.maximum(top, 203), top)
     # Keep the mouth open through the front edge of the lip.
     top = np.where((z == -13) & (np.abs(x) <= 3), 172, top)
     water = np.where((z == -13) & (np.abs(x) <= 3), 175, water)
@@ -181,11 +217,23 @@ def landscape():
     branch = (x >= -20) & (x <= -18) & (z >= -37) & (z < -7)
     top = np.where(branch, np.minimum(top, 171 - ((z + 37) // 6) * 14), top)
     water = np.where(branch, top + 2, water)
-    top = np.clip(top, 12, 291)
+    # Two plateaux connected to the coast. The dam faces the sea across a
+    # low valley. The eastern laboratory is cut into the other headland.
+    for px, pz, wh, dh, floor in [
+        (-96, 18, 22, 15, 68),
+        (104, 19, 19, 15, 71),
+        (34, -151, 11, 18, 197),
+    ]:
+        distance = np.maximum(np.abs(x - px) - wh, np.abs(z - pz) - dh)
+        mix = smooth((15 - distance) / 15)
+        if px == 34:
+            mix *= smooth((x - 21) / 6)
+        top = np.rint(top * (1.0 - mix) + floor * mix).astype(int)
+    top = np.clip(top, -52, 291)
     # Beyond the inlet, make room for a beach, a stream, forest and the lab.
     reef = (np.abs(x) < 19) & (z > -12) & (z < 25)
-    beach = (np.abs(top - SEA) <= 3) & (rough(16, 7) > 0.03) & ~reef
-    gravel = (np.abs(top - SEA) <= 2) & ~beach
+    beach = ((np.abs(top - SEA) <= 3) & (rough(16, 7) > 0.03) & ~reef) | (atoll < 1.33)
+    gravel = ((np.abs(top - SEA) <= 2) & ~beach) | stream
     steep = np.maximum(*[np.abs(v) for v in np.gradient(top)]) > 1.75
     wet = top < water
     cliff = steep | ((rough(12, 11) > 0.29) & (top > 68)) | wet
@@ -294,6 +342,7 @@ def landscape():
             for dz in range(-radius, radius + 1):
                 w = int(math.sqrt(max(0, (radius + 0.35) ** 2 - dz**2)))
                 box((px - w, cy, pz + dz), (px + w, cy, pz + dz), log + "_leaves")
+    build_sites(box, world, left, back, top, BLOCK)
     return world, left, back
 
 
@@ -361,7 +410,12 @@ def encode(blocks, cx, cz):
         MOTION_BLOCKING_NO_LEAVES=tops(moving & ~np.isin(blocks, LEAF)),
         OCEAN_FLOOR=tops(floors),
     )
-    biome = "old_growth_spruce_taiga" if cz < 0 else "lukewarm_ocean"
+    if cz >= 4 and -8 <= cx <= -4:
+        biome = "warm_ocean"
+    elif cz >= 4 and -2 <= cx <= 2:
+        biome = "deep_ocean"
+    else:
+        biome = "old_growth_spruce_taiga" if cz < 0 else "lukewarm_ocean"
     sections = n.List[n.Compound](
         [
             section(blocks[:, y * 16 : y * 16 + 16, :].transpose(1, 0, 2), y - 4, biome)
@@ -392,8 +446,97 @@ def encode(blocks, cx, cz):
     return zlib.compress(buffer.getvalue(), 3)
 
 
+def metadata(target):
+    """Author public, player-free save metadata. No local session is copied."""
+
+    def write(path, value):
+        buf = io.BytesIO()
+        value.write(buf)
+        path.write_bytes(gzip.compress(buf.getvalue(), mtime=0))
+
+    data = target / "data" / "minecraft"
+    data.mkdir(parents=True)
+    version = n.Int(5141)
+    world = n.Compound(
+        {
+            "DataVersion": version,
+            "LevelName": n.String("Flow · Cascade Cove"),
+            "allowCommands": n.Byte(1),
+            "GameType": n.Int(1),
+            "Time": n.Long(0),
+            "LastPlayed": n.Long(0),
+            "initialized": n.Byte(1),
+            "version": n.Int(19133),
+            "Version": n.Compound(
+                Id=version,
+                Name=n.String("26.4.1"),
+                Series=n.String("main"),
+                Snapshot=n.Byte(0),
+            ),
+            "spawn": n.Compound(
+                dimension=n.String("minecraft:overworld"),
+                pos=n.IntArray([-9, 69, 8]),
+                yaw=n.Float(-145),
+                pitch=n.Float(-12),
+            ),
+            "difficulty_settings": n.Compound(
+                difficulty=n.String("normal"), locked=n.Byte(0), hardcore=n.Byte(0)
+            ),
+            "DataPacks": n.Compound(
+                Enabled=n.List[n.String]([n.String("vanilla")]),
+                Disabled=n.List[n.String](),
+            ),
+        }
+    )
+    write(target / "level.dat", n.File({"Data": world}))
+    dimensions = n.Compound()
+    for key, preset in [
+        ("overworld", "overworld"),
+        ("the_nether", "nether"),
+        ("the_end", "end"),
+    ]:
+        ident = n.String("minecraft:" + key)
+        biome = n.Compound(
+            type=n.String(
+                "minecraft:the_end" if key == "the_end" else "minecraft:multi_noise"
+            )
+        )
+        if key != "the_end":
+            biome["preset"] = n.String("minecraft:" + preset)
+        dimensions[str(ident)] = n.Compound(
+            type=ident,
+            generator=n.Compound(
+                biome_source=biome,
+                settings=n.String("minecraft:" + preset),
+                type=n.String("minecraft:noise"),
+            ),
+        )
+    files = {
+        "world_gen_settings": n.Compound(
+            seed=n.Long(SEED),
+            generate_structures=n.Byte(1),
+            bonus_chest=n.Byte(0),
+            dimensions=dimensions,
+        ),
+        "game_rules": n.Compound({"minecraft:respawn_radius": n.Int(0)}),
+        "world_clocks": n.Compound(
+            {"minecraft:overworld": n.Compound(total_ticks=n.Long(3600))}
+        ),
+        "weather": n.Compound(
+            clear_weather_time=n.Int(6000),
+            raining=n.Byte(0),
+            thundering=n.Byte(0),
+            rain_time=n.Int(1),
+            thunder_time=n.Int(1),
+        ),
+    }
+    for key, value in files.items():
+        write(data / (key + ".dat"), n.File({"data": value, "DataVersion": version}))
+
+
 def create(target):
     target.mkdir(exist_ok=False, parents=True)
+    metadata(target)
     region = target / "dimensions" / "minecraft" / "overworld" / "region"
     region.mkdir(parents=True)
     world, left, back = landscape()
@@ -417,6 +560,11 @@ def create(target):
         (region / f"r.{rx}.{rz}.mca").write_bytes(data)
     print("Created", sum(len(s) for s in chunks.values()), "chunks in", target)
     print("Overworld at", ORIGIN, "main fall", LIP, "sea", SEA)
+    marker = target / "horizon-mod-data" / "flow" / "showcase.bin"
+    marker.parent.mkdir(parents=True)
+    marker.write_bytes(b"FCOVE\x01")
+    for name, view in SITE_VIEWS.items():
+        print(name, *view[0])
 
 
 if __name__ == "__main__":
