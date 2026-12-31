@@ -41,10 +41,12 @@ pub struct Simulation {
 
 pub struct Palette {
     pub(crate) levels: Vec<BlockState>,
+    pub(crate) air: [BlockKey; 2],
+    pub(crate) plants: [BlockKey; 4],
     falling: Vec<BlockState>,
 }
 impl Palette {
-    fn new(host: &dyn ServerHost) -> Option<Self> {
+    pub(crate) fn new(host: &dyn ServerHost) -> Option<Self> {
         let mut levels = vec![host.block_state_id("minecraft:air")?];
         let mut falling = Vec::new();
         for i in (0..=7).rev() {
@@ -53,7 +55,22 @@ impl Palette {
         for i in 8..=15 {
             falling.push(host.block_state_id(&format!("minecraft:water[level={i}]"))?);
         }
-        Some(Self { levels, falling })
+        let air = [
+            host.block_key("minecraft:void_air")?,
+            host.block_key("minecraft:cave_air")?,
+        ];
+        let plants = [
+            host.block_key("minecraft:seagrass")?,
+            host.block_key("minecraft:tall_seagrass")?,
+            host.block_key("minecraft:kelp")?,
+            host.block_key("minecraft:kelp_plant")?,
+        ];
+        Some(Self {
+            levels,
+            falling,
+            air,
+            plants,
+        })
     }
     pub(crate) fn units(&self, b: BlockState) -> Option<u8> {
         self.levels
@@ -248,7 +265,9 @@ impl Simulation {
             } else {
                 self.fault = true;
             }
-            return;
+            if self.fault || !self.region.as_ref().is_some_and(|r| r.enabled) {
+                return;
+            }
         }
         let region = self.region.as_ref().filter(|r| r.enabled);
         if region.is_some() {

@@ -11,10 +11,10 @@ use std::collections::BTreeSet;
 use std::sync::Arc;
 
 type Pos = [i32; 3];
-fn channel() -> PayloadId {
+pub(crate) fn channel() -> PayloadId {
     PayloadId("flow:shore".into())
 }
-fn path() -> ConfigPath {
+pub(crate) fn path() -> ConfigPath {
     ConfigPath::new("shore.bin").expect("constant shore data path")
 }
 pub fn register(r: &mut dyn Registrar) {
@@ -30,7 +30,7 @@ pub struct Shore {
     enabled: bool,
     dirty: BTreeSet<usize>,
     offset: usize,
-    waiting: bool,
+    waiting: Option<Pos>,
     fault: bool,
     writes: u64,
     bytes: u64,
@@ -56,7 +56,7 @@ impl Shore {
             pool,
             enabled: true,
             dirty: BTreeSet::new(),
-            waiting: false,
+            waiting: None,
             fault: false,
             writes: 0,
             bytes: 0,
@@ -69,6 +69,22 @@ impl Shore {
     }
     pub fn active(&self) -> bool {
         self.enabled && !self.fault
+    }
+    pub fn overlaps(&self, r: &crate::region::Region) -> bool {
+        let [x, y, z] = self.origin;
+        let min = [x, y + MIN_BED, z];
+        let max = [x + W as i32 - 1, y + MAX_BED, z + H as i32 - 1];
+        (0..3).all(|k| r.min[k] <= max[k] && min[k] <= r.max[k])
+    }
+    pub fn showcase(h: &dyn ServerHost) -> Result<Self, &'static str> {
+        let mut s = Self::sample(h, [-16, 63, -12])?;
+        s.pool.ocean = true;
+        s.pool.swell = 1.;
+        s.pool.feed = Some([16, 112, 1]);
+        if !s.write(h) {
+            return Err("Cannot persist Cascade Cove");
+        }
+        Ok(s)
     }
     fn local(&self, [x, y, z]: Pos) -> Option<usize> {
         let [a, b, c] = self.origin;
@@ -88,7 +104,13 @@ impl Shore {
             self.dirty.insert(i);
         }
     }
-    fn column(h: &dyn ServerHost, level: LevelRef, origin: Pos, i: usize) -> Option<Column> {
+    fn column(
+        h: &dyn ServerHost,
+        level: LevelRef,
+        origin: Pos,
+        i: usize,
+        palette: &crate::world::Palette,
+    ) -> Result<Column, Pos> {
         let [a, y, c] = origin;
         let mut result = Column {
             bed: MIN_BED,
@@ -100,28 +122,26 @@ impl Shore {
         // Stop at the air above the first continuous floor or liquid.
         // This leaves a bridge, cave roof or tree canopy alone.
         for j in MIN_BED..MAX_BED {
-            let b = level.block_state(h, [x, y + j, z])?;
-            let name = h.block_state_string(b)?;
-            match name.split('[').next()? {
-                "minecraft:air" | "minecraft:void_air" | "minecraft:cave_air" => {
+            let pos = [x, y + j, z];
+            let b = level.block_state(h, pos).ok_or(pos)?;
+            match palette.units(b) {
+                Some(0) => {
                     if has_floor || j >= 0 {
                         break;
                     }
                     result.bed = j + 1;
                 }
-                "minecraft:water" => {
-                    let fluid = h.state_fluid_state(b)?;
-                    result.mass += if fluid.falling {
-                        UNIT
-                    } else {
-                        i32::from(fluid.amount) * UNIT / 8
-                    };
+                Some(n) => {
+                    result.mass += i32::from(n) * UNIT / 8;
                     has_floor = true;
                 }
-                "minecraft:seagrass"
-                | "minecraft:tall_seagrass"
-                | "minecraft:kelp"
-                | "minecraft:kelp_plant" => {
+                None if palette.air.contains(&b.block()) => {
+                    if has_floor || j >= 0 {
+                        break;
+                    }
+                    result.bed = j + 1;
+                }
+                None if palette.plants.contains(&b.block()) => {
                     result.mass += UNIT;
                     has_floor = true;
                 }
@@ -132,7 +152,7 @@ impl Shore {
                 }
             }
         }
-        Some(result)
+        Ok(result)
     }
     fn sample(h: &dyn ServerHost, origin: Pos) -> Result<Self, &'static str> {
         if !valid(origin) {
@@ -141,10 +161,11 @@ impl Shore {
         let level = h
             .level("minecraft:overworld")
             .ok_or("Overworld unavailable")?;
+        let palette = crate::world::Palette::new(h).ok_or("Missing water states")?;
         let cells = (0..N)
-            .map(|i| Self::column(h, level, origin, i))
-            .collect::<Option<Vec<_>>>()
-            .ok_or("Move closer until the entire 32 by 40 shore is loaded")?;
+            .map(|i| Self::column(h, level, origin, i, &palette))
+            .collect::<Result<Vec<_>, _>>()
+            .map_err(|_| "Move closer until the entire 32 by 40 shore is loaded")?;
         if cells.iter().filter(|c| c.mass > 0).count() < 12 {
             return Err("Shore needs a body of water at this elevation");
         }
@@ -167,13 +188,13 @@ impl Shore {
             "error"
         } else if !self.enabled {
             "paused"
-        } else if self.waiting {
+        } else if self.waiting.is_some() {
             "waiting"
         } else {
             "active"
         };
         format!(
-            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?}",
+            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?}",
             p.step,
             p.stored(),
             f.start,
@@ -195,7 +216,11 @@ impl Shore {
             self.wake,
             u8::from(p.ocean),
             p.swell,
-            p.feed
+            p.feed,
+            self.waiting,
+            self.dirty.len(),
+            p.held.iter().map(|v| i64::from(v.1)).sum::<i64>(),
+            p.impact.map(|v| (v * 100.).round() as i32)
         )
     }
     fn write(&self, h: &dyn ServerHost) -> bool {
@@ -360,12 +385,24 @@ impl Shore {
         Ok(result)
     }
 
-    fn rescan(&mut self, h: &dyn ServerHost, level: LevelRef) -> bool {
-        for i in std::mem::take(&mut self.dirty) {
-            let Some(column) = Self::column(h, level, self.origin, i) else {
-                self.dirty.extend(0..N);
-                return false;
-            };
+    fn rescan(
+        &mut self,
+        h: &dyn ServerHost,
+        level: LevelRef,
+        palette: &crate::world::Palette,
+    ) -> Result<(), Pos> {
+        if self.dirty.is_empty() {
+            return Ok(());
+        }
+        // Validate all columns before applying an edit. One unavailable chunk
+        // must never turn a retry into a second mass transfer.
+        let updates = self
+            .dirty
+            .iter()
+            .map(|&i| Self::column(h, level, self.origin, i, palette).map(|c| (i, c)))
+            .collect::<Result<Vec<_>, _>>()?;
+        self.dirty.clear();
+        for (i, column) in updates {
             // Only edits against an unchanged floor are explicit water
             // transfers. A newly placed rock displaces its former contents.
             let proxy = column.bed * 8 + column.mass / (UNIT / 8);
@@ -386,7 +423,7 @@ impl Shore {
             }
             self.last_water[i] = proxy;
         }
-        true
+        Ok(())
     }
     // Project the lowest full eighths back into actual water cells. A
     // still patch writes nothing. Never replace solids or aquatic plants.
@@ -412,7 +449,7 @@ impl Shore {
                 let [x, y, z] = self.origin;
                 let p = [x + (i % W) as i32, y + row, z + (i / W) as i32];
                 let Some(state) = level.block_state(h, p) else {
-                    self.waiting = true;
+                    self.waiting = Some(p);
                     return;
                 };
                 let target = (next - row * 8).clamp(0, 8) as usize;
@@ -524,7 +561,7 @@ impl Shore {
             }
         }
     }
-    fn relinquish(&self, h: &mut dyn ServerHost) {
+    pub(crate) fn relinquish(&self, h: &mut dyn ServerHost) {
         if let Some(level) = h.level("minecraft:overworld")
             && let Some(water) = h.fluid_key("minecraft:water")
         {
@@ -560,16 +597,16 @@ impl Shore {
         for dx in [0, 15, 31] {
             for dz in [0, 15, 31, 39] {
                 if level.block_state(h, [a + dx, b, c + dz]).is_none() {
-                    self.waiting = true;
+                    self.waiting = Some([a + dx, b, c + dz]);
                     return;
                 }
             }
         }
-        if !self.rescan(h, level) {
-            self.waiting = true;
+        if let Err(pos) = self.rescan(h, level, palette) {
+            self.waiting = Some(pos);
             return;
         }
-        self.waiting = false;
+        self.waiting = None;
         if self.effects & crate::cycle::RAIN != 0 {
             self.pool.rain = level.weather(h).map_or(0., |v| v.0);
         } else {

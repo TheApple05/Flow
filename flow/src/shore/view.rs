@@ -34,7 +34,20 @@ impl IPayloadHandler for Receive {
             clear();
             return Ok(());
         }
+        if bytes.0 == b"FCOVE\x01" {
+            crate::menu::field(true);
+            return Ok(());
+        }
+        if bytes.0 == b"FCSTART" || bytes.0 == b"FCSTOP" {
+            crate::menu::replay(bytes.0 == b"FCSTART");
+            return Ok(());
+        }
         let now = picture(&bytes.0).ok_or_else(fail)?;
+        crate::menu::observe(
+            bytes.0.len(),
+            now.cells.iter().filter(|c| c.depth > 0.).count(),
+            now.air.len(),
+        );
         let mut c = CLIENT.lock().map_err(|_| fail())?;
         let prev = c
             .frame
@@ -79,6 +92,7 @@ pub fn resolve(host: &dyn ClientHost) {
 #[derive(Default)]
 struct Mesh {
     grid: Vec<[f32; 3]>,
+    air_fraction: Vec<f32>,
     cell: Vec<Sample>,
     quads: Vec<PipelineQuad>,
     tracks: Vec<Option<Bead>>,
@@ -129,6 +143,7 @@ impl Mesh {
     fn assemble(&mut self, frame: &Frame, mat: Material, alpha: f32) {
         self.quads.clear();
         self.grid.clear();
+        self.air_fraction.clear();
         self.cell.clear();
         let now = &frame.now;
         for (i, s) in now.cells.iter().enumerate() {
@@ -139,6 +154,8 @@ impl Mesh {
                     c.height = lerp(p.height, c.height, alpha);
                     c.depth = lerp(p.depth, c.depth, alpha);
                     c.foam = lerp(p.foam, c.foam, alpha);
+                    c.fresh = lerp(p.fresh, c.fresh, alpha);
+                    c.mud = lerp(p.mud, c.mud, alpha);
                     for k in 0..2 {
                         c.velocity[k] = lerp(p.velocity[k], c.velocity[k], alpha);
                     }
@@ -151,6 +168,8 @@ impl Mesh {
             for x in 0..=W {
                 let mut level = 0.;
                 let mut weight = 0.;
+                let mut foam = 0.;
+                let mut maximum = 0f32;
                 let mut shallow = 0.;
                 let mut current = [0., 0.];
                 for i in around_corner(x, z) {
@@ -160,12 +179,15 @@ impl Mesh {
                     }
                     let w = c.depth.clamp(0.1, 1.);
                     weight += w;
+                    foam += w * c.foam;
+                    maximum = maximum.max(c.foam);
                     level += w * c.height;
                     current[0] += w * c.velocity[0];
                     current[1] += w * c.velocity[1];
                     shallow += w * (1. - c.depth / 3.).max(0.);
                 }
                 let div = weight.max(0.001);
+                self.air_fraction.push(0.72 * foam / div + 0.28 * maximum);
                 let mut y = level / div;
                 let mut lean = (shallow / div) * 0.058 / div;
                 if x == 0 || z == 0 || x == W || z == H || weight < 3.5 {
@@ -198,8 +220,23 @@ impl Mesh {
             }
             let velocity = c.velocity[0].hypot(c.velocity[1]);
             let pigment = [c.foam, c.fresh, c.mud, velocity / 4.];
-            let uv = vs.map(|p| [p[0], p[2]]);
-            self.quads.push(mat.quad(vs, uv, 0, pigment));
+            // The shader receives one colour per quad. Pack the four shared
+            // corner values in its high bits and four readings of composition
+            // and current in its low bits. This removes cell boundaries
+            // without expanding the mesh or allocating a texture per frame.
+            let uv = [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]].map(|p| p.map(|v| v as f32));
+            let extra = [
+                c.fresh * 7.,
+                c.mud * 7.,
+                c.velocity[0] + 3.,
+                c.velocity[1] + 3.,
+            ];
+            let indices = [j, j + W + 1, j + W + 2, j + 1];
+            let packed = std::array::from_fn(|k| {
+                let foam = (self.air_fraction[indices[k]] * 31.).round();
+                (foam * 8. + extra[k].round().clamp(0., 7.)) / 255.
+            });
+            self.quads.push(mat.quad(vs, uv, 0, packed));
             // A free leading edge has thickness and a visibly lit underside.
             // Project it beyond the top face only at an overturning front.
             let dir = if c.velocity[0].abs() > c.velocity[1].abs() {
@@ -298,39 +335,121 @@ impl Mesh {
                 });
             }
         }
+        // Stitch neighbouring jets along a common moving edge. After a rock
+        // separates the paths, there is no neighbour and this seam tears.
+        let edge = |d: Bead, lane: usize, right: bool| {
+            let other = if right {
+                (lane + 1 < LANES).then_some(lane + 1)
+            } else {
+                lane.checked_sub(1)
+            };
+            let sign = if right { 1. } else { -1. };
+            let seam = lane as f32 + if right { 1. } else { 0. };
+            let age = d.age as f32;
+            let phase = (now.step % 8192) as f32
+                - (1. - alpha) * frame.prev.as_ref().map_or(0, |p| now.step - p.step) as f32;
+            let spread = (age * 0.012).min(1.);
+            let f = ((age - phase) * 0.21 + seam * 4.62).sin() * 0.42
+                + ((age - phase) * 0.067 + seam * 2.056).cos();
+            let mut pos = d.pos;
+            if let Some(other) = other.and_then(|n| self.tracks[n * TRACK + d.age as usize])
+                && (other.pos[0] - pos[0]).abs() < 2.55
+                && (other.pos[2] - pos[2]).abs() < 2.7
+            {
+                pos = mix3(pos, other.pos, 0.5);
+                pos[2] += 0.19 * spread * f;
+            } else {
+                pos[0] += sign * (0.55 + 0.61 * spread + 0.22 * spread * f);
+                pos[2] += spread * f * 0.43;
+            }
+            if age == 0. {
+                pos[2] -= 0.83;
+            }
+            pos
+        };
+        let mut plume = None;
         for lane in 0..LANES {
             let path = &self.tracks[lane * TRACK..(lane + 1) * TRACK];
-            let width = if lane == 0 || lane == 4 { 0.43 } else { 0.64 };
             let end = path.iter().rposition(Option::is_some).unwrap_or(0);
-            for pair in path[..=end].windows(2) {
-                let [Some(a), Some(b)] = pair else {
-                    continue;
-                };
-                let side = |d: Bead, sign: f32| {
-                    let mut p = d.pos;
-                    let f = (d.age as f32 * 0.57 + lane as f32 * 3.9).sin();
-                    p[0] += sign * width * (1. + (d.age as f32 * 0.0035).min(0.42) * f);
-                    p[2] += sign * 0.08 * (f + lane as f32 - 2.);
-                    p
-                };
-                let va = side(*a, -1.);
-                let vb = side(*b, -1.);
-                let vc = side(*b, 1.);
-                let vd = side(*a, 1.);
-                let norm = b.age as f32 / end as f32;
-                let v = [va, vb, vc, vd];
+            if end == 0 {
+                continue;
+            }
+            let u = lane as f32;
+            let mut segment = |a: Bead, b: Bead| {
+                let pa = edge(a, lane, false);
+                let pb = edge(b, lane, false);
+                let pc = edge(b, lane, true);
+                let pd = edge(a, lane, true);
+                // Height is the vertical texture coordinate. Neighbours
+                // use the same value even as the water accelerates.
+                let v = [pa, pb, pc, pd];
+                let uv = std::array::from_fn(|k| [u + u8::from(k >= 2) as f32, v[k][1] * 0.25]);
                 self.quads.push(mat.quad(
                     v,
-                    v.map(|p| [p[0], p[1] * 0.25]),
+                    uv,
                     1,
-                    [norm, lane as f32 / 4., width, 0.],
+                    [1., 0., 0., now.mouth.map_or(1., |p| p[1] / 176.)],
                 ));
+            };
+            if let (Some(p), Some(b)) = (now.mouth, path[0]) {
+                let mut a = b;
+                a.pos[2] -= 1.72;
+                a.pos[1] = p[1] - 0.095;
+                segment(a, b);
+            }
+            for pair in path[..=end].windows(2) {
+                if let [Some(a), Some(b)] = pair {
+                    segment(*a, *b);
+                }
+            }
+            if let Some(last) = path[end]
+                && let Some(i) = crate::surf::cell_at(last.pos[0], last.pos[2])
+            {
+                let h = self.cell[i].height;
+                if last.pos[1] - h < 3.2 {
+                    let mut end = last;
+                    end.pos[1] = h - 0.06;
+                    segment(last, end);
+                    if lane == LANES / 2 {
+                        plume = Some(end.pos);
+                    }
+                }
             }
         }
         if mat.effects & 2 == 0 {
             return;
         }
+        if let Some([x, y, z]) = plume {
+            // Keep the cloud at the actual impact, including when a dam
+            // diverts it. The denser layers fade out toward either bank.
+            let dx = mat.eye[0] - mat.origin[0] - f64::from(x);
+            let dz = mat.eye[2] - mat.origin[2] - f64::from(z);
+            let norm = dx.hypot(dz).max(0.001);
+            for k in 0..if mat.quality == 1 { 3 } else { 8 } {
+                let f = k as f32;
+                let side = (f * 1.62).sin();
+                let px = x + side * 3.45;
+                let pz = z + (f * 2.54).cos() * 1.9 + 1.4;
+                let py = y + 0.93 + 0.57 * (f * 2.).sin();
+                let r = 1.63 + 0.27 * (f * 0.96).cos();
+                let a = (dz / norm) as f32 * r * 1.64;
+                let b = (dx / norm) as f32 * r * 1.64;
+                let h = r * 1.15;
+                self.quads.push(mat.quad(
+                    [
+                        [px - a, py + h, pz + b],
+                        [px - a, py - h, pz + b],
+                        [px + a, py - h, pz - b],
+                        [px + a, py + h, pz - b],
+                    ],
+                    [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
+                    5,
+                    [f / 8., 1., 1., 1.],
+                ));
+            }
+        }
         let skip = match mat.quality {
+            4 => 5,
             1 => 3,
             2 => 2,
             _ => 1,
@@ -342,7 +461,7 @@ impl Mesh {
             let dx = mat.eye[0] - mat.origin[0] - f64::from(d.pos[0]);
             let dz = mat.eye[2] - mat.origin[2] - f64::from(d.pos[2]);
             let norm = dx.hypot(dz).max(0.001);
-            let scale = 0.035 + 0.029 * ((i % 7) as f32 / 6.);
+            let scale = 0.012 + 0.023 * ((i % 7) as f32 / 6.);
             let a = (dz / norm) as f32 * scale;
             let b = (dx / norm) as f32 * scale;
             let [x, y, z] = d.pos;
@@ -376,7 +495,7 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
     let (Some(f), Some(handle)) = (frame.as_ref(), *pipeline) else {
         return;
     };
-    let [x, _, z] = f.now.origin;
+    let [x, y, z] = f.now.origin;
     let elapsed = f.at.elapsed().as_secs_f32();
     let eye = e.view.camera;
     if elapsed > 4. || (eye[0] - f64::from(x)).abs() > 300. || (eye[2] - f64::from(z)).abs() > 300.
@@ -385,7 +504,14 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
         return;
     }
     let Some((style, quality, effects, sun, storm)) =
-        crate::surface::shoreline(Some([x, z, x + W as i32, z + H as i32]))
+        crate::surface::shoreline(Some(crate::terrain::Area {
+            min: [x, y + crate::surf::MIN_BED, z],
+            max: [x + W as i32 - 1, y + crate::surf::MAX_BED, z + H as i32 - 1],
+            lip: f
+                .now
+                .mouth
+                .map(|p| std::array::from_fn(|i| f.now.origin[i] + p[i].floor() as i32)),
+        }))
     else {
         return;
     };

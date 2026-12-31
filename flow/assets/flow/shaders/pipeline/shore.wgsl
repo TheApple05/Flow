@@ -1,6 +1,6 @@
-// Cove materials use only the public world pipeline. The four interpolants
-// carry air coverage, fresh fraction, sediment and current speed. UV bands
-// carry the local coordinates and per-draw controls, including the sun angle.
+// Four corners share air coverage across cell boundaries. The three low
+// bits of each byte carry fresh fraction, sediment and local velocity.
+// UV bands carry coordinates and per-draw controls including the sun angle.
 fn cove_hash(p: vec2<f32>) -> f32 {
     var q = fract(vec3<f32>(p.xyx) * vec3<f32>(0.1031,0.1030,0.0973));
     q += dot(q, q.yzx + vec3<f32>(33.33));
@@ -46,7 +46,7 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let plane=cross(dpdx(input.position),dpdy(input.position));
     let normal=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
     let geom=select(normal,-normal,normal.y<0.0);
-    let info=sqrt(clamp(input.color.rgb,vec3<f32>(0.0),vec3<f32>(1.0)));
+    let info=pow(clamp(input.color.rgb,vec3<f32>(0.0),vec3<f32>(1.0)),vec3<f32>(1.0/2.2));
     let age=input.color.a;
     let mist=vec3<f32>(0.84,0.95,0.96)*light;
     if kind==2u {
@@ -61,27 +61,48 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let wet=vec3<f32>(0.012,0.038,0.048)+0.26*pow(1.0-abs(face.y),4.0)*light;
         return PipelineSurface(vec4<f32>(wet,0.43*age),input.position);
     }
+    if kind==5u {
+        let a=p*2.0-1.0;
+        let n=cove_noise(vec2<f32>(p.x*3.2-t*0.26+age*17.3,p.y*1.93+t*0.53));
+        let fine=cove_noise(p*7.0+vec2<f32>(1.85*n,t*0.84));
+        let cloud=(1.0-smoothstep(0.03,1.0,dot(a,a)))*(0.25+0.62*n+0.19*fine);
+        let haze=cloud*smoothstep(0.3,4.0,span)*smoothstep(0.0,1.8,depth);
+        if haze<0.045 {discard;}
+        return PipelineSurface(vec4<f32>(mist,0.44*haze),input.position);
+    }
     if kind==1u {
-        // A free fall stretches structures along its length. Narrow streams
-        // accelerate and spread into aerated tails on the way down.
-        let twist=0.06*sin(p.y*2.5+t*4.3)+0.16*age*sin(p.y*0.67+3.1*t);
-        let q=vec2<f32>(p.x+twist,p.y+0.62*t+5.2*t*age);
-        let ripple=cove_noise(q*vec2<f32>(8.3,0.82));
-        let streak=cove_noise(q*vec2<f32>(3.31,0.42)+2.8);
-        let f=0.63*streak+0.37*ripple;
-        let edge=abs(info.x-0.5)*2.0;
-        let plume=smoothstep(0.38,0.84,f+age*0.28);
-        let gleam=pow(max(0.0,sin(35.0*q.x+0.87*ripple+age*3.2)),8.0);
-        let blue=mix(vec3<f32>(0.095,0.39,0.45),vec3<f32>(0.29,0.62,0.68),streak);
-        let col=mix(blue*light,mist,plume)+gleam*light*0.23*detail;
-        let opacity=clamp(0.40+0.46*plume+0.14*gleam-0.23*edge,0.11,0.98);
-        if f<0.065+0.20*edge*age { discard; }
+        // A connected curtain. Age follows the gravitational fall so an
+        // individual streak lengthens as it descends. All threads share UVs.
+        let height=max(3.0,info.z*176.0);
+        let down=max(0.0,height-p.y*4.0);
+        let fall=sqrt(0.01+down*0.204);
+        let u=clamp(down/height,0.0,1.0);
+        let along=(fall-t);
+        let warp=cove_noise(vec2<f32>(p.x*1.43,along*1.91));
+        let q=vec2<f32>(p.x+0.41*(warp-0.5)*u,along);
+        let ribbons=cove_noise(q*vec2<f32>(3.31,1.74));
+        let streaks=cove_noise(q*vec2<f32>(13.7,2.87)+ribbons*1.13);
+        let ripple=cove_noise(q*vec2<f32>(33.67,8.62)+streaks);
+        let f=0.44*ribbons+0.32*streaks+0.24*ripple;
+        let edge=smoothstep(1.52,2.62,abs(p.x-2.5)+u*0.36*warp);
+        let air=smoothstep(0.25,0.95,f+0.32*u-0.11*edge);
+        let gleam=pow(max(0.0,streaks*0.76+ripple*0.48),4.0);
+        let blue=mix(vec3<f32>(0.018,0.158,0.24),vec3<f32>(0.13,0.56,0.61),f);
+        let col=mix(blue*light,mist,air*0.88)+gleam*light*0.32*detail;
+        let opacity=clamp(0.20+0.52*air+0.22*f-0.45*edge,0.045,0.97);
+        if f<0.049+0.34*edge+0.11*u { discard; }
         return PipelineSurface(vec4<f32>(col,opacity),input.position);
     }
-    let speed=info.z;
-    let foam=select(0.0,age,(effects&1u)!=0u);
-    let mud=select(0.0,info.y,(effects&4u)!=0u);
-    let fresh=info.x;
+    let packed=vec4<u32>(round(vec4<f32>(age,info)*255.0));
+    let air=vec4<f32>(packed>>vec4<u32>(3u))*(1.0/31.0);
+    let sample=vec4<f32>(packed&vec4<u32>(7u));
+    let a=fract(p);
+    let velocity=sample.zw-vec2<f32>(3.0);
+    let speed=select(min(1.0,length(velocity)*0.25),info.z,kind==4u);
+    let layer=mix(mix(air.x,air.w,a.x),mix(air.y,air.z,a.x),a.y);
+    let foam=select(0.0,select(layer,age,kind==4u),(effects&1u)!=0u);
+    let mud=select(0.0,select(sample.y/7.0,info.y,kind==4u),(effects&4u)!=0u);
+    let fresh=select(sample.x/7.0,info.x,kind==4u);
     let ripple=swell_slope(p,t);
     let slope=select(0.0,0.027+0.043*speed+0.049*storm,(effects&32u)!=0u);
     let n=normalize(geom+vec3<f32>(ripple.x,0.0,ripple.y)*detail*slope*select(1.0,1.37,real));
@@ -115,7 +136,7 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     if under {
         col=mix(horizon_color*0.92,vec3<f32>(0.0,0.14,0.20)*light,interfacial)+0.32*light*glint;
     }
-    let advected=p+vec2<f32>(0.09,0.17)*t+0.061*ripple;
+    let advected=p+vec2<f32>(0.026,0.047)*t+0.061*ripple-0.09*velocity*sin(t*1.73);
     let lace=cove_noise(advected*3.6);
     let froth=cove_noise(advected*13.6+lace);
     let bubbles=0.72*lace+0.28*froth;

@@ -8,7 +8,7 @@ const NEIGHBORS: [(i32, i32); 4] = [(1, 0), (-1, 0), (0, 1), (0, -1)];
 const ID: &str = "flow:surface";
 
 const STYLES: [&str; 4] = ["off", "smooth", "realistic", "voxel"];
-const QUALITIES: [&str; 4] = ["auto", "low", "medium", "high"];
+const QUALITIES: [&str; 6] = ["auto", "low", "balanced", "high", "potato", "cinematic"];
 const EFFECTS: [&str; 13] = [
     "biome",
     "depth",
@@ -51,7 +51,12 @@ impl Settings {
     fn set(&mut self, key: &str, value: &str) -> Option<()> {
         match key {
             "style" => self.style = STYLES.iter().position(|&s| s == value)? as u8,
-            "quality" => self.quality = QUALITIES.iter().position(|&s| s == value)? as u8,
+            "quality" => {
+                self.quality = QUALITIES
+                    .iter()
+                    .position(|&s| s == if value == "medium" { "balanced" } else { value })?
+                    as u8
+            }
             _ => self.effects[EFFECTS.iter().position(|&s| s == key)?] = value.parse().ok()?,
         }
         Some(())
@@ -85,7 +90,8 @@ impl Settings {
         match self.quality {
             1 => 8,
             2 => 12,
-            3 => MAX_RADIUS,
+            3 | 5 => MAX_RADIUS,
+            4 => 5,
             _ if self.style == 3 || render_distance <= 5 || particles == 2 => 8,
             _ if render_distance >= 12 && smooth && self.style == 2 => MAX_RADIUS,
             _ => 12,
@@ -116,6 +122,9 @@ pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
         "flowstyle quality low",
         "flowstyle quality medium",
         "flowstyle quality high",
+        "flowstyle quality balanced",
+        "flowstyle quality potato",
+        "flowstyle quality cinematic",
         "flowstyle effect",
         "flowstyle effect <name:word> <enabled:boolean>",
         "flowstyle status",
@@ -179,8 +188,17 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
             return "Choose smooth, realistic, voxel, off, quality, effect, status or reset".into();
         }
     };
+    store_settings(client, host, options, message)
+}
+
+fn store_settings(
+    client: &mut Client,
+    host: &dyn ClientHost,
+    options: Settings,
+    message: String,
+) -> String {
     client.settings = Some(options);
-    client.scene = Scene::default();
+    client.scene = WaterScene::default();
     ENABLED.store(options.style != 0, Ordering::Relaxed);
     match host
         .config_files()
@@ -189,6 +207,51 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
         Ok(()) => message,
         Err(_) => format!("{message} (session only, settings write failed)"),
     }
+}
+
+pub fn selection() -> (&'static str, &'static str) {
+    let s = CLIENT
+        .try_lock()
+        .ok()
+        .and_then(|c| c.settings)
+        .unwrap_or_default();
+    (STYLES[s.style as usize], QUALITIES[s.quality as usize])
+}
+pub fn change(host: &dyn ClientHost, key: &str, value: &str) -> Option<String> {
+    let mut client = CLIENT.try_lock().ok()?;
+    let mut s = settings(&mut client, host);
+    if key == "toggle" {
+        let on = !s.enabled(value);
+        s.set(value, if on { "true" } else { "false" })?;
+        return Some(store_settings(
+            &mut client,
+            host,
+            s,
+            format!("{value} {}", if on { "on" } else { "off" }),
+        ));
+    }
+    if key == "reset" {
+        s = Settings::default();
+    } else {
+        s.set(key, value)?;
+    }
+    Some(store_settings(
+        &mut client,
+        host,
+        s,
+        format!(
+            "{} · {}",
+            STYLES[s.style as usize], QUALITIES[s.quality as usize]
+        ),
+    ))
+}
+pub fn effect(key: &str) -> bool {
+    CLIENT
+        .try_lock()
+        .ok()
+        .and_then(|c| c.settings)
+        .unwrap_or_default()
+        .enabled(key)
 }
 
 pub fn command(h: &mut dyn ClientHost, e: &mut CommandEvent<'_>) -> Flow {
@@ -329,8 +392,8 @@ struct Ripple {
 }
 
 #[derive(Default)]
-struct Scene {
-    shore: Option<[i32; 4]>,
+struct WaterScene {
+    shore: Option<crate::terrain::Area>,
     sun: f32,
     eye: [f64; 3],
     level: Option<LevelRef>,
@@ -364,7 +427,7 @@ struct Client {
     settings: Option<Settings>,
     splash: Option<ParticleKey>,
     pipeline: Option<RenderPipelineRef>,
-    scene: Scene,
+    scene: WaterScene,
 }
 
 static CLIENT: LazyLock<Mutex<Client>> = LazyLock::new(|| Mutex::new(Client::default()));
@@ -374,13 +437,13 @@ static ENABLED: AtomicBool = AtomicBool::new(true);
 
 pub fn unload() {
     if let Ok(mut c) = CLIENT.lock() {
-        c.scene = Scene::default();
+        c.scene = WaterScene::default();
     }
 }
 
 /// Reserve only server-owned columns. The regular renderer still handles
 /// surrounding ponds, the river above a cliff and servers without Flow.
-pub fn shoreline(area: Option<[i32; 4]>) -> Option<(u8, u8, u8, f32, f32)> {
+pub fn shoreline(area: Option<crate::terrain::Area>) -> Option<(u8, u8, u8, f32, f32)> {
     if !ENABLED.load(Ordering::Relaxed) {
         return None;
     }
@@ -404,6 +467,22 @@ pub fn shoreline(area: Option<[i32; 4]>) -> Option<(u8, u8, u8, f32, f32)> {
     (s.style > 0).then_some((s.style, s.options.quality, flags, s.sun, s.storm))
 }
 
+pub fn visibility(h: &mut dyn ClientHost) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        if h.local_player().is_some() {
+            crate::terrain::sync(h, false, None);
+        }
+        return;
+    }
+    let (ready, area) = match CLIENT.try_lock() {
+        Ok(c) if c.scene.level.is_some() => {
+            (c.scene.style != 0 && c.pipeline.is_some(), c.scene.shore)
+        }
+        _ => return,
+    };
+    let enabled = ready && ENABLED.load(Ordering::Relaxed);
+    crate::terrain::sync(h, enabled, area.filter(|_| enabled));
+}
 pub fn register(r: &mut dyn Registrar) {
     let splash = r.particle_key("minecraft:splash");
     if let Ok(mut client) = CLIENT.lock() {
@@ -449,7 +528,7 @@ pub fn resolve(host: &dyn ClientHost) {
     }
 }
 
-impl Scene {
+impl WaterScene {
     fn sample(&self, x: i32, z: i32) -> Option<Water> {
         let i = slot(self.origin, self.side, x, z)?;
         if self.dirty && self.stale.get(i) == Some(&true) {
@@ -772,11 +851,14 @@ pub fn tick(host: &mut dyn ClientHost) {
     };
     let Some(player) = host.local_player() else {
         if client.scene.level.is_some() {
-            client.scene = Scene::default();
+            client.scene = WaterScene::default();
         }
         return;
     };
-    let options = settings(&mut client, host);
+    let mut options = settings(&mut client, host);
+    if options.quality == 0 && crate::menu::reduce_detail() {
+        options.quality = 1;
+    }
     let style = options.style;
     if style == 0 {
         ENABLED.store(false, Ordering::Relaxed);
@@ -788,7 +870,7 @@ pub fn tick(host: &mut dyn ClientHost) {
     }
     let entity = player.entity();
     let Some(level) = entity.level(host) else {
-        *scene = Scene::default();
+        *scene = WaterScene::default();
         return;
     };
     let vehicle = entity.vehicle(host);
@@ -799,9 +881,9 @@ pub fn tick(host: &mut dyn ClientHost) {
         return;
     };
     if scene.level != Some(level) || now < scene.clock || now.saturating_sub(scene.clock) > 20 {
-        *scene = Scene {
+        *scene = WaterScene {
             level: Some(level),
-            ..Scene::default()
+            ..WaterScene::default()
         };
     } else if now == scene.clock && style == scene.style {
         return;
@@ -821,7 +903,7 @@ pub fn tick(host: &mut dyn ClientHost) {
     );
     let [x, _, z] = pos;
     if !pos.iter().all(|v| v.is_finite()) || x.abs() > 30_000_000.0 || z.abs() > 30_000_000.0 {
-        *scene = Scene::default();
+        *scene = WaterScene::default();
         return;
     }
     let origin = [x.floor() as i32 - radius, z.floor() as i32 - radius];
@@ -907,7 +989,7 @@ pub fn tick(host: &mut dyn ClientHost) {
     }
 }
 
-impl Scene {
+impl WaterScene {
     // Integrate heights at shared corners. Keep the cosmetic crest small near a bank
     // and taper the overlay into the ordinary water renderer at the sample boundary.
     fn corner(&self, x: i32, z: i32, base: f64) -> ([f64; 3], bool) {
@@ -942,7 +1024,7 @@ impl Scene {
             let Some(w) = self.sample(x, z) else { continue };
             if self
                 .shore
-                .is_some_and(|[a, b, c, d]| (a..c).contains(&x) && (b..d).contains(&z))
+                .is_some_and(|area| area.excludes([x, w.y.floor() as i32, z]))
             {
                 continue;
             }
@@ -1426,12 +1508,12 @@ mod tests {
         );
     }
 
-    fn pond() -> Scene {
+    fn pond() -> WaterScene {
         const RADIUS: i32 = 8;
-        let mut scene = Scene {
+        let mut scene = WaterScene {
             origin: [-RADIUS, -RADIUS],
             style: 1,
-            ..Scene::default()
+            ..WaterScene::default()
         };
         for z in -RADIUS..=RADIUS {
             for x in -RADIUS..=RADIUS {

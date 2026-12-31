@@ -1,0 +1,517 @@
+//! Native, non-pausing field guide. Only explicit button activations send
+//! commands and the server applies its normal permission checks to each one.
+use crate::surface;
+use mod_api::*;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{LazyLock, Mutex};
+use std::time::Instant;
+
+const MOD: &str = "flow";
+static GUIDE: LazyLock<Mutex<Guide>> = LazyLock::new(Default::default);
+static REDUCE: AtomicBool = AtomicBool::new(false);
+#[derive(Default, Clone, Copy, PartialEq, Eq)]
+enum Page {
+    #[default]
+    Home,
+    Places,
+    Experiments,
+    Sky,
+    Optics,
+    Water,
+    Developer,
+}
+struct Guide {
+    page: Page,
+    world: bool,
+    pending: Option<String>,
+    opening: u8,
+    caption: String,
+    frames: [f32; 128],
+    next: usize,
+    count: usize,
+    last: Option<Instant>,
+    previous_check: Option<Instant>,
+    slow: u8,
+    fast: u8,
+    updates: u64,
+    bytes: u64,
+    wet: usize,
+    drops: usize,
+    trial: Option<(Instant, usize, f64, f64)>,
+    request: Option<Instant>,
+}
+impl Default for Guide {
+    fn default() -> Self {
+        Self {
+            page: Page::Home,
+            world: false,
+            pending: None,
+            opening: 0,
+            caption: String::new(),
+            frames: [0.; 128],
+            next: 0,
+            count: 0,
+            last: None,
+            previous_check: None,
+            slow: 0,
+            fast: 0,
+            updates: 0,
+            bytes: 0,
+            wet: 0,
+            drops: 0,
+            trial: None,
+            request: None,
+        }
+    }
+}
+pub fn reduce_detail() -> bool {
+    REDUCE.load(Ordering::Relaxed)
+}
+pub fn unload() {
+    if let Ok(mut g) = GUIDE.lock() {
+        *g = Guide::default();
+    }
+    REDUCE.store(false, Ordering::Relaxed);
+}
+pub fn field(world: bool) {
+    if let Ok(mut g) = GUIDE.lock() {
+        g.world = world;
+    }
+}
+pub fn observe(bytes: usize, cells: usize, drops: usize) {
+    if let Ok(mut g) = GUIDE.lock() {
+        g.updates += 1;
+        g.bytes += bytes as u64;
+        g.wet = cells;
+        g.drops = drops;
+    }
+}
+pub fn frame(e: &RenderLevelStageEvent<'_>) {
+    if e.stage != RenderLevelStage::AfterLevel {
+        return;
+    }
+    let Ok(mut g) = GUIDE.try_lock() else { return };
+    let now = Instant::now();
+    let Some(old) = g.last.replace(now) else {
+        return;
+    };
+    let dt = now.duration_since(old).as_secs_f64() * 1000.;
+    if !dt.is_finite() || dt <= 0. {
+        return;
+    }
+    let i = g.next;
+    g.frames[i] = dt as f32;
+    g.next = (i + 1) % 128;
+    g.count = (g.count + 1).min(128);
+    if let Some((_, n, sum, max)) = &mut g.trial {
+        *n += 1;
+        *sum += dt;
+        *max = (*max).max(dt);
+    }
+    if g.count < 60
+        || g.previous_check
+            .is_some_and(|last| now.duration_since(last).as_secs_f32() < 1.)
+    {
+        return;
+    }
+    g.previous_check = Some(now);
+    let ms = g.frames[..g.count].iter().sum::<f32>() / g.count as f32;
+    g.slow = if ms > 35. {
+        g.slow.saturating_add(1)
+    } else {
+        0
+    };
+    g.fast = if ms < 22. {
+        g.fast.saturating_add(1)
+    } else {
+        0
+    };
+    // Hysteresis is deliberate. One expensive mesh rebuild should not
+    // cause repeated detail changes and another round of rebuilds.
+    if g.slow >= 3 {
+        REDUCE.store(true, Ordering::Relaxed);
+    }
+    if g.fast >= 5 {
+        REDUCE.store(false, Ordering::Relaxed);
+    }
+}
+pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
+    e.commands.push(Command::new("flowmenu"));
+    e.commands.push(Command::new("flowstyle menu"));
+}
+pub fn open(h: &dyn ClientHost, e: &CommandEvent<'_>) -> bool {
+    let Some(cmd) = h.client_session().client_command_invocation(e.command) else {
+        return false;
+    };
+    let path = cmd.literals.as_slice();
+    if !(matches!(path,[s] if s=="flowmenu") || matches!(path,[s,t] if s=="flowstyle" && t=="menu"))
+    {
+        return false;
+    }
+    if let Ok(mut g) = GUIDE.lock() {
+        g.page = if g.world && path.len() == 1 {
+            Page::Home
+        } else {
+            Page::Water
+        };
+        g.opening = 10;
+        g.caption.clear();
+    }
+    true
+}
+fn layout([x, y, w, h]: [f32; 4]) -> [f32; 4] {
+    let width = (w - 10.).clamp(188., 264.);
+    let height = (h - 8.).clamp(148., 204.);
+    [x + (w - width) * 0.5, y + (h - height) * 0.5, width, height]
+}
+type Button = (&'static str, &'static str);
+const HOME: &[Button] = &[
+    ("explore", "Explore"),
+    ("cinematic", "Cinematic"),
+    ("experiments", "Experiment"),
+    ("benchmark", "Benchmark"),
+    ("developer", "Developer"),
+    ("places", "Travel"),
+    ("water", "Water settings"),
+    ("stop", "Stop tour"),
+];
+const PLACES: &[Button] = &[
+    ("cove", "Cascade Cove"),
+    ("creek", "Whispering Creek"),
+    ("lake", "Mirror Lake"),
+    ("abyss", "The Abyss"),
+    ("storm", "Stormbreaker"),
+    ("caverns", "Crystal Caverns"),
+    ("dam", "The Dam"),
+    ("lab", "Hydraulics Lab"),
+    ("lagoon", "Tropical Lagoon"),
+    ("explore", "Back to deck"),
+];
+const EXPERIMENT: &[Button] = &[
+    ("open", "Open dam"),
+    ("close", "Close dam"),
+    ("equalize", "Open tank"),
+    ("divide", "Close tank"),
+    ("surf_high", "Heavy surf"),
+    ("surf_calm", "Calm surf"),
+    ("flow_on", "Start falls"),
+    ("flow_off", "Stop falls"),
+    ("sky", "Weather & light"),
+    ("surf_norm", "Normal surf"),
+];
+const SKY: &[Button] = &[
+    ("rain", "Thunderstorm"),
+    ("clear", "Clear skies"),
+    ("morning", "Sunrise"),
+    ("dusk", "Sunset"),
+    ("noon", "Noon"),
+    ("experiments", "Gates & waves"),
+];
+const WATER: &[Button] = &[
+    ("style/smooth", "Smooth"),
+    ("style/realistic", "Realistic"),
+    ("style/voxel", "Voxel"),
+    ("style/off", "Stock water"),
+    ("quality/auto", "Auto"),
+    ("quality/potato", "Potato"),
+    ("quality/low", "Low"),
+    ("quality/balanced", "Balanced"),
+    ("quality/high", "High"),
+    ("quality/cinematic", "Cinematic"),
+];
+const OPTICS: &[Button] = &[
+    ("toggle/foam", "Foam"),
+    ("toggle/spray", "Spray"),
+    ("toggle/ripples", "Ripples"),
+    ("toggle/caustics", "Caustics"),
+    ("toggle/underwater", "Underwater"),
+    ("toggle/biome", "Biome color"),
+    ("toggle/mud", "Mud"),
+    ("toggle/transparency", "Clarity"),
+    ("toggle/storms", "Storms"),
+    ("toggle/sediment", "Sediment"),
+];
+const DEVELOPER: &[Button] = &[("report", "Water balance"), ("region", "Region status")];
+
+impl Page {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Home => "Cascade Cove",
+            Self::Places => "Travel",
+            Self::Experiments => "Experiment",
+            Self::Sky => "Weather & light",
+            Self::Optics => "Water details",
+            Self::Water => "Water settings",
+            Self::Developer => "Developer",
+        }
+    }
+    fn buttons(self) -> &'static [Button] {
+        match self {
+            Self::Home => HOME,
+            Self::Places => PLACES,
+            Self::Experiments => EXPERIMENT,
+            Self::Sky => SKY,
+            Self::Optics => OPTICS,
+            Self::Water => WATER,
+            Self::Developer => DEVELOPER,
+        }
+    }
+    fn footer(self, world: bool) -> [Button; 3] {
+        let home = if world {
+            ("home", "Cove")
+        } else {
+            ("developer", "Statistics")
+        };
+        match self {
+            Self::Water => [home, ("optics", "Details"), ("exit", "Done")],
+            Self::Optics => [("water", "Water"), ("reset", "Reset"), ("exit", "Done")],
+            Self::Developer => [
+                if world { home } else { ("water", "Water") },
+                ("optics", "Details"),
+                ("exit", "Done"),
+            ],
+            _ => [("home", "Cove"), ("water", "Water"), ("exit", "Done")],
+        }
+    }
+}
+
+pub fn widgets(h: &dyn ClientHost, e: &mut ScreenWidgetsEvent<'_>) {
+    if h.mod_screen() != Some(MOD) {
+        return;
+    }
+    let Ok(g) = GUIDE.try_lock() else { return };
+    let [x, y, w, b] = layout(e.screen.rect);
+    let margin = 9.;
+    let stride = (b - 68.) / 5.;
+    let dx = (w - 2. * margin + 4.) * 0.5;
+    let (style, quality) = surface::selection();
+    for (n, &(id, label)) in g.page.buttons().iter().enumerate() {
+        let mut text = label.to_string();
+        if let Some((key, value)) = id.split_once('/') {
+            if key == "toggle" {
+                text = format!(
+                    "{}  {}",
+                    label,
+                    if surface::effect(value) { "On" } else { "Off" }
+                );
+            }
+            if (key == "style" && value == style) || (key == "quality" && value == quality) {
+                text = format!("[ {label} ]");
+            }
+        }
+        let row = if g.page == Page::Developer { 4 } else { n / 2 };
+        let rect = [
+            x + margin + dx * (n % 2) as f32,
+            y + 36. + stride * row as f32,
+            dx - 4.,
+            (stride - 2.).min(20.),
+        ];
+        e.widgets
+            .push(ScreenWidget::button(id, Text::literal(text), rect));
+    }
+    let dx = (w - 2. * margin + 4.) / 3.;
+    for (n, (id, label)) in g.page.footer(g.world).into_iter().enumerate() {
+        let mut button = ScreenWidget::button(
+            id,
+            Text::literal(label),
+            [x + margin + n as f32 * dx, y + b - 26., dx - 4., 18.],
+        );
+        if id == "home" && g.page == Page::Home {
+            button.active = false;
+        }
+        e.widgets.push(button);
+    }
+}
+pub fn click(h: &dyn ClientHost, e: &ScreenWidgetClickEvent<'_>) -> Option<bool> {
+    if h.mod_screen() != Some(MOD) || e.owner != MOD {
+        return None;
+    }
+    let mut g = GUIDE.lock().ok()?;
+    if !g
+        .page
+        .buttons()
+        .iter()
+        .chain(g.page.footer(g.world).iter())
+        .any(|v| v.0 == e.id)
+    {
+        return None;
+    }
+    g.pending = Some(e.id.to_owned());
+    Some(true)
+}
+pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderPostEvent<'_>) {
+    if h.mod_screen() != Some(MOD) {
+        return;
+    }
+    let Ok(g) = GUIDE.try_lock() else {
+        return;
+    };
+    let [x, y, w, b] = layout(e.screen.rect);
+    let d = &mut e.draw;
+    d.fill_gradient([x, y, w, b], 0xee0d2633, 0xee07131d);
+    d.fill([x, y, w, 1.], 0xff5bdece);
+    d.text("Flow", [x + 9., y + 8.], 0xff7feada, true);
+    d.text(g.page.title(), [x + 44., y + 8.], 0xfff0fbff, true);
+    let line = if !g.caption.is_empty() {
+        g.caption.clone()
+    } else {
+        match g.page {
+            Page::Home => "Follow the river from lake to sea.".into(),
+            Page::Places => "Visit in Spectator. Explore to build.".into(),
+            Page::Experiments => "Visit the gate before operating it.".into(),
+            Page::Sky => "Changes the showcase for everyone.".into(),
+            Page::Developer => "Render interval in milliseconds".into(),
+            Page::Water | Page::Optics => {
+                let (s, q) = surface::selection();
+                format!("{s}  /  {q}   ·   Local appearance")
+            }
+        }
+    };
+    let fit = ((w - 18.) / d.text_width(&line).max(1.)).min(1.);
+    d.text_scaled(&line, [x + 9., y + 21.], 0xffb1d2da, false, fit);
+    if g.page == Page::Developer {
+        let plot = (b - 68.) * 0.36;
+        let bar = (w - 18.) / 128.;
+        d.fill([x + 9., y + 36., w - 18., plot], 0xa0000a10);
+        for n in 0..g.count {
+            let v = g.frames[(g.next + 128 - g.count + n) % 128];
+            let height = (v / 66.67).min(1.) * plot;
+            d.fill(
+                [
+                    x + 9. + n as f32 * bar,
+                    y + 36. + plot - height,
+                    bar,
+                    height,
+                ],
+                if v > 33.33 { 0xffffb464 } else { 0xff65e0ca },
+            );
+        }
+        let ms = g.frames[..g.count].iter().sum::<f32>() / g.count.max(1) as f32;
+        let lines = [
+            format!("Mean {ms:.1} ms  ·  {} frames", g.count),
+            format!("{} wet cells  ·  {} parcels", g.wet, g.drops),
+            format!("{} updates  ·  {} KiB received", g.updates, g.bytes / 1024),
+        ];
+        for (i, l) in lines.iter().enumerate() {
+            d.text_scaled(
+                l,
+                [x + 9., y + 38. + plot + 9. * i as f32],
+                0xffdeeff6,
+                false,
+                0.86,
+            );
+        }
+    }
+}
+
+pub fn replay(start: bool) {
+    if let Ok(mut g) = GUIDE.lock() {
+        if start && g.request.take().is_some_and(|t| t.elapsed().as_secs() < 8) {
+            g.trial = Some((Instant::now(), 0, 0., 0.));
+            g.caption.clear();
+        } else if let Some((time, n, total, peak)) = g.trial.take() {
+            g.caption = format!(
+                "{n} frames / {:.1}s · {:.1} ms avg · {peak:.1} ms max",
+                time.elapsed().as_secs_f64(),
+                total / n.max(1) as f64
+            );
+            g.page = Page::Developer;
+            g.opening = 10;
+        }
+    }
+}
+fn server_action(id: &str) -> Option<String> {
+    Some(match id {
+        "surf_high" => "/flow waves 185".to_owned(),
+        "surf_norm" => "/flow waves 100".to_owned(),
+        "surf_calm" => "/flow waves 0".to_owned(),
+        "flow_off" => "/flow dryfall".to_owned(),
+        "flow_on" => "/flow fall 0 175 -11".to_owned(),
+        "report" => "/flow surf".to_owned(),
+        "region" => "/flow status".to_owned(),
+        _ if PLACES
+            .iter()
+            .chain(SKY)
+            .chain(EXPERIMENT)
+            .chain(HOME)
+            .any(|v| v.0 == id) =>
+        {
+            format!("/flow show {id}")
+        }
+        _ => return None,
+    })
+}
+pub fn tick(h: &mut dyn ClientHost) {
+    let (pending, open) = {
+        let Ok(mut g) = GUIDE.try_lock() else { return };
+        let open = g.opening > 0;
+        g.opening = g.opening.saturating_sub(1);
+        (g.pending.take(), open)
+    };
+    if open
+        && h.mod_screen_open(MOD)
+        && let Ok(mut g) = GUIDE.lock()
+    {
+        g.opening = 0;
+    }
+    let Some(id) = pending else {
+        return;
+    };
+    if h.mod_screen() != Some(MOD) {
+        return;
+    }
+    let id = id.as_str();
+    let page = match id {
+        "home" => Some(Page::Home),
+        "places" => Some(Page::Places),
+        "experiments" => Some(Page::Experiments),
+        "sky" => Some(Page::Sky),
+        "optics" => Some(Page::Optics),
+        "water" => Some(Page::Water),
+        "developer" => Some(Page::Developer),
+        _ => None,
+    };
+    if let Some(page) = page {
+        if let Ok(mut g) = GUIDE.lock() {
+            g.page = page;
+            g.caption.clear();
+        }
+        return;
+    }
+    if id == "reset" || id.contains('/') {
+        let (key, value) = id.split_once('/').unwrap_or(("reset", ""));
+        let line =
+            surface::change(h, key, value).unwrap_or_else(|| "Water settings unavailable".into());
+        if let Ok(mut g) = GUIDE.lock() {
+            g.caption = line;
+        }
+        return;
+    }
+    h.mod_screen_close(MOD);
+    if id == "benchmark"
+        && let Ok(mut g) = GUIDE.lock()
+    {
+        g.request = Some(Instant::now());
+    }
+    if let Some(line) = server_action(id)
+        && let Err(problem) = h.send_chat(&line)
+    {
+        let _ = h.chat_line_tagged("guide", Text::literal(problem));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn widget_actions_have_bounded_command_vocabulary() {
+        assert!(server_action("open").is_some());
+        assert!(server_action("open\nop Steve").is_none());
+        assert!(server_action("style/voxel").is_none());
+        assert!(server_action("unshore").is_none());
+        assert_eq!(
+            server_action("flow_on").as_deref(),
+            Some("/flow fall 0 175 -11")
+        );
+    }
+}

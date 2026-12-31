@@ -1,0 +1,33 @@
+# Cascade Cove trials
+
+[Roadmap](../../FLOW-ROADMAP.md) · [World generator](../../tools/flow_cove.py) · [Water check](../../tools/flow_cove_run.py) · [Measurements](isolated-splash.json)
+
+## Recovering a stalled shoreline
+
+The first Windows development client stalled at step 442 on a modified cove. The area spans 32 × 40 columns starting at −16, 63, −12. A protected fall starts at 0, 175, −11. A wall of 336 stone blocks was placed across the impact and the source and sea were switched off and back on individually. The original save was retained and its water data had SHA-256 `4fe76669074a2f13b267c68c7ca6a7631886b31128697890af01b9aab7eb43ae`.
+
+The revised palette lookup and transactional rescan ran on a copy with the official 26.4.1 native SDK and client `66610a21ef0f07dd79a9c333f58d96a10c3b4186`. At step 457 the solver was active. The player removed the obstruction, inspected the impact, switched between stock and Flow surfaces, and checked the pool from below. The last read before shutdown was step 1,727 with no pending column or balance error.
+
+## Closing the boundary
+
+The test sums the counters again outside the game. One block is 4,096 units. Storage includes airborne and displaced water. The operator disabled the falling supply, swell, ocean exchange, rain and evaporation, splashed the closed pool and then reopened the feed and ocean.
+
+| Step | Stored | Falling supply | Sea in | Sea out | Airborne parcels |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 1,245 | 13,350,189 | 1,024,830 | 9,244,790 | 10,078,792 | 680 |
+| 1,267 | 13,447,992 | 1,025,715 | 9,366,381 | 10,103,465 | 574 |
+| 1,415 | 13,447,992 | 1,025,715 | 9,366,381 | 10,103,465 | 4 |
+| 1,578 | 13,661,257 | 1,169,085 | 10,910,767 | 11,577,956 | 692 |
+
+The closed period kept every unit. Impact events rose from 4,778 to 5,123 on restart. This test checks the accounting over a live interval. An edit adjustment changed while recovering the old save, so it cannot establish exact cross-version recovery. The old save also predates the nine-site world. Remaining issues include visibly straight crest segments, the menu drawing over its buttons, distant transitions, sound and multiplayer replication. This capped diagnostic session provides no FPS comparison.
+
+## Repeating the checks
+
+Generate a fresh world using Python with `nbtlib==2.0.4` installed. The destination must be new. Open the world with a gameplay build and a private Horizon control socket. For a world without showcase startup, issue `/flow shore -16 63 -12` then `/flow fall 0 175 -11` from the cove. Use a disposable world because the controller changes boundary and weather settings.
+
+```sh
+python tools/flow_cove.py PATH_TO_GAME_DIR/saves/CascadeCove
+python tools/flow_cove_run.py --disposable --ctl PATH_TO_HORIZON_CTL --socket ENDPOINT --out cove-result.json
+```
+
+The independent public fork tracks upstream Horizon `33bb472d36d08b6a460b86ec57278cc46434f216` for this pass. The development client ran through the published SDK. No engine patch was required for this trial.

@@ -6,12 +6,15 @@ mod cycle;
 mod forces;
 mod frost;
 mod hydraulics;
+mod menu;
 mod region;
 mod reserve;
 mod shore;
+mod showcase;
 mod surf;
 mod surface;
 mod surge;
+mod terrain;
 mod world;
 use hydraulics::Pos;
 use mod_api::*;
@@ -22,6 +25,7 @@ use world::Simulation;
 #[derive(Default)]
 struct FlowMod {
     simulation: Mutex<Simulation>,
+    showcase: Mutex<showcase::Showcase>,
 }
 
 fn reserve_path() -> ConfigPath {
@@ -151,14 +155,34 @@ impl FlowMod {
                 "Flow stopped due to a data error. Check the world backup before continuing",
             );
         }
-        if s.shore.is_some()
+        if action == "show" {
+            return self.showcase.lock().unwrap().run(&mut s, host, cmd);
+        }
+        if s.shore.is_some() && s.region.is_none() && !matches!(action, "region" | "auto")
             || matches!(
                 action,
                 "shore" | "unshore" | "surf" | "fall" | "dryfall" | "tide" | "waves" | "splash"
             )
         {
-            if s.automatic || s.region.as_ref().is_some_and(|r| r.enabled) {
+            if s.automatic
+                || s.paused
+                || (action == "shore" && s.region.as_ref().is_some_and(|r| r.enabled))
+            {
                 return Err("Disable the current water simulation first");
+            }
+            if action == "shore"
+                && let Some(r) = &s.region
+                && let Some([x, y, z]) = point(cmd, "origin")
+            {
+                let end = [
+                    x.saturating_add(surf::W as i32 - 1),
+                    y.saturating_add(surf::MAX_BED),
+                    z.saturating_add(surf::H as i32 - 1),
+                ];
+                let start = [x, y.saturating_add(surf::MIN_BED), z];
+                if (0..3).all(|k| r.min[k] <= end[k] && start[k] <= r.max[k]) {
+                    return Err("Choose a shore outside the existing region");
+                }
             }
             return shore::Shore::command(&mut s.shore, host, cmd, action);
         }
@@ -227,12 +251,36 @@ impl FlowMod {
             _ => Some(configure(cmd, action, s.region.clone())?),
         };
         let mut data = vec![3, u8::from(automatic) | (u8::from(paused) << 1)];
+        if let Some(a) = &s.shore
+            && (automatic || next.as_ref().is_some_and(|r| a.overlaps(r)))
+        {
+            return Err("Choose a separate region or /flow unshore before changing simulations");
+        }
         if let Some(region) = &next {
             data.extend(region.encode());
         }
-        host.world_data_files()
-            .write(&settings(), &data)
-            .map_err(|_| "Cannot save Flow settings. No changes applied")?;
+        let previous = if matches!(action, "disable" | "enable")
+            && let Some(shore) = &mut s.shore
+        {
+            let old = shore.active();
+            shore.pause(host, action == "disable")?;
+            Some(old)
+        } else {
+            None
+        };
+        if host.world_data_files().write(&settings(), &data).is_err() {
+            if let (Some(old), Some(shore)) = (previous, &mut s.shore)
+                && shore.pause(host, !old).is_err()
+            {
+                s.fault = true;
+            }
+            return Err("Cannot save Flow settings. Check /flow status");
+        }
+        if action == "disable"
+            && let Some(shore) = &s.shore
+        {
+            shore.relinquish(host);
+        }
         if let Some(next) = next {
             s.replace(host, next);
         }
@@ -245,7 +293,11 @@ impl FlowMod {
 impl Hooks for FlowMod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         surface::register(r);
+        terrain::register(r);
         shore::register(r);
+    }
+    fn add_section_geometry(&self, _: &RegistrationContext, e: &mut AddSectionGeometryEvent<'_>) {
+        terrain::geometry(e);
     }
     fn register_render_pipelines(
         &self,
@@ -268,6 +320,8 @@ impl Hooks for FlowMod {
         _: &mut mod_api::ClientLevelUnloadEvent<'_>,
     ) {
         shore::view::clear();
+        terrain::unload();
+        menu::unload();
         surface::unload();
     }
     fn client_resources_reloaded(
@@ -280,6 +334,8 @@ impl Hooks for FlowMod {
     }
     fn client_tick_post(&self, h: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         surface::tick(h);
+        surface::visibility(h);
+        menu::tick(h);
     }
     fn register_client_commands(
         &self,
@@ -287,14 +343,32 @@ impl Hooks for FlowMod {
         e: &mut RegisterClientCommandsEvent<'_>,
     ) {
         surface::commands(e);
+        menu::commands(e);
     }
     fn command(&self, h: &mut dyn ClientHost, e: &mut CommandEvent<'_>) -> Flow {
+        if menu::open(h, e) {
+            return Flow::Cancel;
+        }
         surface::command(h, e)
+    }
+    fn screen_widgets(&self, h: &dyn ClientHost, e: &mut ScreenWidgetsEvent<'_>) {
+        menu::widgets(h, e);
+    }
+    fn screen_widget_click(
+        &self,
+        h: &dyn ClientHost,
+        e: &mut ScreenWidgetClickEvent<'_>,
+    ) -> Option<bool> {
+        menu::click(h, e)
+    }
+    fn screen_render_post(&self, h: &dyn ClientHost, e: &mut ScreenRenderPostEvent<'_>) {
+        menu::draw(h, e);
     }
     fn render_fog(&self, _: &dyn ClientHost, e: &mut RenderFogEvent<'_>) {
         surface::fog(e);
     }
     fn render_level_stage(&self, _: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
+        menu::frame(e);
         shore::view::stage(e);
         surface::stage(e);
     }
@@ -303,6 +377,7 @@ impl Hooks for FlowMod {
             "flow region <min:block_pos> <max:block_pos>",
             "flow status",
             "flow shore <origin:block_pos>",
+            "flow show <action:word>",
             "flow surf",
             "flow unshore",
             "flow fall <pos:block_pos>",
@@ -352,13 +427,16 @@ impl Hooks for FlowMod {
         match shore::Shore::load(h) {
             Ok(None) => {}
             Ok(Some(shore))
-                if !sim.automatic && !sim.region.as_ref().is_some_and(|r| r.enabled) =>
+                if !sim.automatic
+                    && !sim.paused
+                    && !sim.region.as_ref().is_some_and(|r| shore.overlaps(r)) =>
             {
                 sim.shore = Some(shore)
             }
             _ => sim.fault = true,
         }
         *self.simulation.lock().unwrap() = sim;
+        *self.showcase.lock().unwrap() = showcase::Showcase::new(h);
     }
     fn level_save(&self, h: &mut dyn ServerHost, e: &mut LevelSaveEvent<'_>) {
         if e.dimension == "minecraft:overworld" {
@@ -370,6 +448,7 @@ impl Hooks for FlowMod {
     }
     fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut ServerStoppedEvent) {
         *self.simulation.lock().unwrap() = Simulation::default();
+        *self.showcase.lock().unwrap() = showcase::Showcase::default();
     }
     fn explosion_prime(&self, h: &mut dyn ServerHost, e: &mut ExplosionPrimeEvent) {
         if let Ok(mut s) = self.simulation.try_lock() {
@@ -465,7 +544,9 @@ impl Hooks for FlowMod {
         if let HostSide::Server(h) = host
             && e.level.dimension() == DimensionKey::OVERWORLD
         {
-            self.simulation.lock().unwrap().update(h, e.level);
+            let mut s = self.simulation.lock().unwrap();
+            self.showcase.lock().unwrap().tick(&mut s, h, e.level);
+            s.update(h, e.level);
         }
     }
 }

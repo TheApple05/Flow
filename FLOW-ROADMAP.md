@@ -4,7 +4,9 @@
 
 **Current release · [0.1.0-alpha.3](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3) · Experimental**
 
-**Next playable goal · A breaking wave meets a working waterfall at Cascade Cove.**
+**In development · [Cascade Cove trials](flow-proof/cove/README.md) · [Development branch](https://github.com/TheApple05/Flow/tree/develop/cascade-cove)**
+
+The new shoreline runs on the stock native SDK. The [closed pool test](flow-proof/cove/isolated-splash.json) kept 13,447,992 units through a splash, then restarted the waterfall and sea exchange. The showcase, fine geometry and standalone package still need validation.
 
 The alpha moves real water on stock Horizon, but the vanilla surface still dominates. Existing streams can drain, the last dedicated two-player test used alpha 2 and the alpha 3 FPS test failed. **Use a disposable save.**
 
@@ -47,7 +49,7 @@ The results below are attached to specific versions. [Original acceptance notes]
 
 | Milestone | State | Next decision |
 | --- | --- | --- |
-| [M1 · Water in Horizon](#m1-water-in-horizon) | Basin demonstrated. Cove open. | Can the same water break, rejoin, move a player and conserve volume in the first cove scene? |
+| [M1 · Water in Horizon](#m1-water-in-horizon) | [Cove boundary test passed](flow-proof/cove/README.md) | Can the same water break, rejoin, move a player and conserve volume in the first cove scene? |
 | [M2 · Living worlds](#m2-living-worlds) | Partial regional tests | Can existing worlds keep their flows while players change them and leave the area? |
 | [M3 · Gameplay and appearance](#m3-gameplay-and-appearance) | Early interactions and overlay | Can players recognize each environment by its movement, light and sound on the same physics? |
 | [M4 · Performance throughout development](#m4-performance-throughout-development) | Failed on the measured workload | Where does the cost occur, and can it be removed while preserving quality and timing? |
