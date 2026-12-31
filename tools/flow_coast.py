@@ -37,16 +37,26 @@ def coast(c, x, z):
     c.call("wait", 10)
     c.command("flow auto true")
     c.command(f"flow wake {x} 62 {z}")
-    box = (x+2, 62, z, x+5, 62, z)
+    box = (x+1, 62, z, x+5, 62, z)
 
-    def sample():
-        wet = volume(c.blocks(box))
-        lines = c.command("flow status").get("chat", [])
-        line = next((line for line in lines if "coast_in=" in line), "")
+    def counters():
+        line = c.command("flow status")["chat"][0]
         status = {key: int(value) for key, value in re.findall(r"(\w+)=(\d+)", line)}
         require("coast_in" in status, "no coastal telemetry")
-        gate = volume(c.blocks((x+1, 62, z, x+1, 62, z)))
-        return {"downstream": sum(wet.values()), "gate": sum(gate.values()), **status}
+        return status
+
+    def sample():
+        # A solver pass can land between separate control commands. Read
+        # gate and canal together, bracketed by matching inflow ledgers.
+        for _ in range(8):
+            before = counters()
+            wet = volume(c.blocks(box))
+            status = counters()
+            if all(before[k] == status[k] for k in ("coast_in", "coast_out", "reserve")):
+                gate = wet.pop((x+1, 62, z), 0)
+                return {"downstream": sum(wet.values()), "gate": gate, **status}
+            c.call("wait", 5)
+        raise RuntimeError("could not obtain a stable inlet count")
 
     c.call("wait", 12)
     closed = sample()
@@ -65,6 +75,8 @@ def coast(c, x, z):
     final = sample()
     require(sealed["coast_in"] == final["coast_in"] and
             sealed["downstream"] == final["downstream"] > 0, f"exchange after sealing {final}")
+    require(final["downstream"] + final["reserve"] - closed["reserve"]
+            == final["coast_in"] - closed["coast_in"], f"closure balance {final}")
     c.command(f"flow coast {x} 62 {z} false")
     return dict(anchor=[x, 62, z], closed=closed, opened=opened, sealed=sealed, final=final)
 

@@ -1,5 +1,7 @@
 # Water transfer in Horizon 26.4.1
 
+[Alpha 3 coast, ice, buckets and visuals-only package](alpha3/README.md) · [Dedicated multiplayer](dedicated.md) · [Uncapped trials](uncapped.md)
+
 [Alpha 2 dam, village, boat, spring, rain, canal, pressure, cross-chunk and restart tests](dam/README.md)
 
 ## Alpha 1

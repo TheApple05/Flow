@@ -1,0 +1,45 @@
+{
+  "anchor": [
+    64,
+    62,
+    96
+  ],
+  "closed": {
+    "downstream": 0,
+    "gate": 0,
+    "reserve": 0,
+    "coast_in": 0,
+    "coast_out": 0,
+    "pending": 13,
+    "skipped": 0
+  },
+  "opened": {
+    "downstream": 24,
+    "gate": 8,
+    "reserve": 0,
+    "coast_in": 32,
+    "coast_out": 0,
+    "pending": 80,
+    "skipped": 0
+  },
+  "sealed": {
+    "downstream": 29,
+    "gate": 0,
+    "reserve": 3,
+    "coast_in": 32,
+    "coast_out": 0,
+    "pending": 89,
+    "skipped": 0
+  },
+  "final": {
+    "downstream": 29,
+    "gate": 0,
+    "reserve": 3,
+    "coast_in": 32,
+    "coast_out": 0,
+    "pending": 98,
+    "skipped": 0
+  },
+  "active": "Flow region inactive. reserve=11 coast_in=32 coast_out=0 auto=true pending=118 skipped=0 fault=false",
+  "canal": 29
+}

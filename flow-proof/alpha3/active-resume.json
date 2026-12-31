@@ -1,0 +1,12 @@
+{
+  "start": {
+    "status": "Flow region inactive. reserve=11 coast_in=0 coast_out=0 auto=true pending=36 skipped=0 fault=false",
+    "canal": 29,
+    "pocket": 0
+  },
+  "end": {
+    "status": "Flow region inactive. reserve=0 coast_in=0 coast_out=0 auto=true pending=54 skipped=0 fault=false",
+    "canal": 32,
+    "pocket": 8
+  }
+}

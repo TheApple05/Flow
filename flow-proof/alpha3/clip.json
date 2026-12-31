@@ -1,0 +1,35 @@
+{
+  "closed": {
+    "total": 4488,
+    "reservoir": 4488,
+    "village": 0
+  },
+  "open": {
+    "total": 4488,
+    "reservoir": 3743,
+    "village": 705
+  },
+  "reclosed": {
+    "total": 4488,
+    "reservoir": 3754,
+    "village": 734
+  },
+  "spring": {
+    "units": 4552,
+    "supplied": 64,
+    "springs": 1,
+    "steps": 179,
+    "returned": 0,
+    "effects": 207,
+    "pending": 0,
+    "skipped": 0,
+    "snow": 0,
+    "groundwater": 0,
+    "precipitation": 0,
+    "slept": 0,
+    "frozen": 0,
+    "reserve": 0,
+    "coast_in": 0,
+    "coast_out": 0
+  }
+}

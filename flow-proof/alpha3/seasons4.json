@@ -1,0 +1,102 @@
+{
+  "bucket": [
+    {
+      "block": "minecraft:air",
+      "item": "minecraft:water_bucket",
+      "units": 0
+    },
+    {
+      "block": "minecraft:water[level=0]",
+      "item": "minecraft:bucket",
+      "units": 8
+    },
+    {
+      "block": "minecraft:air",
+      "item": "minecraft:water_bucket",
+      "units": 0
+    }
+  ],
+  "freeze": {
+    "cold": {
+      "coast_in": 0,
+      "coast_out": 0,
+      "effects": 16399,
+      "frozen": 32,
+      "groundwater": 0,
+      "pending": 0,
+      "precipitation": 0,
+      "reserve": 0,
+      "returned": 0,
+      "skipped": 0,
+      "slept": 8,
+      "snow": 0,
+      "springs": 0,
+      "steps": 29,
+      "supplied": 0,
+      "units": 40
+    },
+    "ice_blocks": 4,
+    "liquid": 40,
+    "warm": {
+      "coast_in": 0,
+      "coast_out": 0,
+      "effects": 16399,
+      "frozen": 0,
+      "groundwater": 0,
+      "pending": 0,
+      "precipitation": 0,
+      "reserve": 0,
+      "returned": 0,
+      "skipped": 0,
+      "slept": 6,
+      "snow": 0,
+      "springs": 0,
+      "steps": 12,
+      "supplied": 0,
+      "units": 72
+    }
+  },
+  "reserve": {
+    "after_removal": 0,
+    "displaced": 8,
+    "released": 8
+  },
+  "seep": {
+    "charged": {
+      "coast_in": 0,
+      "coast_out": 0,
+      "effects": 4143,
+      "frozen": 0,
+      "groundwater": 3,
+      "pending": 0,
+      "precipitation": 3,
+      "reserve": 0,
+      "returned": 0,
+      "skipped": 0,
+      "slept": 33,
+      "snow": 0,
+      "springs": 0,
+      "steps": 46,
+      "supplied": 0,
+      "units": 0
+    },
+    "released": {
+      "coast_in": 0,
+      "coast_out": 0,
+      "effects": 4111,
+      "frozen": 0,
+      "groundwater": 2,
+      "pending": 0,
+      "precipitation": 3,
+      "reserve": 0,
+      "returned": 0,
+      "skipped": 0,
+      "slept": 33,
+      "snow": 0,
+      "springs": 1,
+      "steps": 74,
+      "supplied": 1,
+      "units": 1
+    }
+  }
+}

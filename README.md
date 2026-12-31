@@ -2,9 +2,9 @@
 
 Experimental water physics for Horizon, built as a native mod. Open a dam, send a boat downstream and watch the reservoir drain. Try it on a disposable world.
 
-[![The dam releases water and a boat into the village](flow-proof/dam/preview.png)](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.2/Flow-dam.mp4)
+[![The dam releases water and a boat into the village](flow-proof/alpha3/preview.png)](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/Flow-dam.mp4)
 
-[Dam results](flow-proof/dam/README.md) · [Performance measurements](flow-proof/uncapped.md) · [Compare stock water and Flow](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.1/comparison.mp4)
+[Dam and coast tests](flow-proof/alpha3/README.md) · [Two players](flow-proof/dedicated.md) · [Performance measurements](flow-proof/uncapped.md) · [Compare stock water and Flow](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.1/comparison.mp4)
 
 **[Try the experimental mod](FLOW-GUIDE.md)** · [Roadmap and evidence](FLOW-ROADMAP.md) · [Full specification](Flow.md) · [Releases](https://github.com/TheApple05/Flow/releases)
 
