@@ -33,11 +33,15 @@ class HistoryScopeTests(unittest.TestCase):
     def test_artifact_paths_are_checked_at_every_depth_in_the_index_and_history(self):
         private = [
             "Assets/content.dat", "src/.LOCAL/x.dat", "nested/assets/file.dat",
+            "flow/assets/minecraft/textures/block/water_still.png",
+            "flow/assets/flow/foreign.png", "flow/assets/other/shaders/pipeline/surface.wgsl",
+            "flow/assets/flow/logs/session.log", "flow/assets/flow/client.jar",
             "fixtures/HORIZON-DATA.BIN", "crates/horizon-client/assets/Minecraft/pack.dat",
             "launcher/assets/logs/capture.txt", "mods/horizon/src/main/java/dev/horizonlab/run/Local.java",
         ]
         public = [
             "crates/horizon-client/assets/horizon/lang/en_us.json", "launcher/assets/logos/example.png",
+            "flow/assets/flow/shaders/pipeline/surface.wgsl",
             "tools/fixtures/datapacks/horizon_worldgen_test/data/minecraft/worldgen/noise/example.json",
         ]
         with TemporaryDirectory() as directory:

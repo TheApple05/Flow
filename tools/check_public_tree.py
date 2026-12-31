@@ -74,6 +74,10 @@ FINGERPRINT_RES = [re.compile(pattern) for pattern in TABLE_FINGERPRINTS]
 
 
 def prohibited(path):
+    # Only Flow's own fragment programs. Never exempt the assets tree.
+    if path in {"flow/assets/flow/shaders/pipeline/surface.wgsl",
+                "flow/assets/flow/shaders/pipeline/shore.wgsl"}:
+        return False
     parsed = PurePosixPath(path)
     for depth, part in enumerate(parsed.parts, 1):
         if part.casefold() in PRIVATE_ROOTS:
