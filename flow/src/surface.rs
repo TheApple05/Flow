@@ -1,5 +1,6 @@
 //! Visuals read only the local client's loaded chunks. Works without a Flow server.
 use mod_api::*;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
 
 const MAX_RADIUS: i32 = 16;
@@ -180,6 +181,7 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
     };
     client.settings = Some(options);
     client.scene = Scene::default();
+    ENABLED.store(options.style != 0, Ordering::Relaxed);
     match host
         .config_files()
         .write(&config_path(), options.text().as_bytes())
@@ -302,10 +304,21 @@ struct Link {
 
 struct Patch {
     corners: [[f64; 3]; 4],
-    indices: [Option<usize>; 4],
+    indices: [usize; 4],
     cell: usize,
     uv: [[f32; 2]; 4],
     tint: u32,
+}
+
+// The spatial phases change only on a rescan. The reactive height endpoints
+// change once per simulation step. Only the time phase and interpolation are
+// evaluated at display rate.
+struct Vertex {
+    cell: usize,
+    a: (f64, f64),
+    b: (f64, f64),
+    previous: f64,
+    delta: f64,
 }
 
 #[derive(Clone, Copy)]
@@ -333,11 +346,13 @@ struct Scene {
     waves: Vec<Wave>,
     scratch: Vec<Wave>,
     links: Vec<Link>,
+    vertices: Vec<Vertex>,
     lift: Vec<f64>,
     patches: Vec<Patch>,
     foam: Vec<[f64; 3]>,
     ripples: Vec<Ripple>,
     highlights: Vec<PipelineQuad>,
+    material_eye: Option<[f64; 3]>,
     caustics: Vec<PipelineQuad>,
     crests: Vec<WorldQuad>,
 }
@@ -351,6 +366,9 @@ struct Client {
 }
 
 static CLIENT: LazyLock<Mutex<Client>> = LazyLock::new(|| Mutex::new(Client::default()));
+// Fast negative check for the disabled preset. The mutex still guards all
+// scene data. The first tick reads the preference from the config file.
+static ENABLED: AtomicBool = AtomicBool::new(true);
 
 pub fn register(r: &mut dyn Registrar) {
     let splash = r.particle_key("minecraft:splash");
@@ -362,10 +380,13 @@ pub fn register(r: &mut dyn Registrar) {
 /// Collapse a batch of edits into one resample on the next tick. A predicted
 /// block placement must not leave animated water over a now-solid column.
 pub fn invalidate(x: i32, z: i32) {
-    if let Ok(mut c) = CLIENT.try_lock() {
+    if ENABLED.load(Ordering::Relaxed)
+        && let Ok(mut c) = CLIENT.try_lock()
+    {
         let scene = &mut c.scene;
         if let Some(i) = slot(scene.origin, scene.side, x, z) {
             scene.dirty = true;
+            scene.material_eye = None;
             if let Some(changed) = scene.stale.get_mut(i) {
                 *changed = true;
             }
@@ -408,6 +429,9 @@ impl Scene {
         self.dirty = false;
         self.columns.clear();
         self.patches.clear();
+        self.vertices.clear();
+        self.highlights.clear();
+        self.material_eye = None;
         self.caustics.clear();
         self.foam.clear();
         self.links.clear();
@@ -597,6 +621,26 @@ impl Scene {
             };
         }
         std::mem::swap(&mut self.waves, &mut self.scratch);
+        self.cache_motion();
+    }
+
+    fn cache_motion(&mut self) {
+        self.material_eye = None;
+        if !self.options.enabled("ripples") {
+            return;
+        }
+        for v in &mut self.vertices {
+            let i = v.cell;
+            let mut previous = 0.0;
+            let mut delta = 0.0;
+            for k in [i, i - 1, i - self.side, i - self.side - 1] {
+                let w = self.waves[k];
+                previous += f64::from(w.previous);
+                delta += f64::from(w.height - w.previous);
+            }
+            v.previous = previous * 0.25;
+            v.delta = delta * 0.25;
+        }
     }
 
     fn pulse(&mut self, center: [f64; 3], strength: f64) {
@@ -686,6 +730,9 @@ impl Scene {
 }
 
 pub fn tick(host: &mut dyn ClientHost) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
     let Ok(mut client) = CLIENT.lock() else {
         return;
     };
@@ -698,6 +745,7 @@ pub fn tick(host: &mut dyn ClientHost) {
     let options = settings(&mut client, host);
     let style = options.style;
     if style == 0 {
+        ENABLED.store(false, Ordering::Relaxed);
         return;
     }
     let Client { splash, scene, .. } = &mut *client;
@@ -848,6 +896,13 @@ impl Scene {
 
     fn cache_patches(&mut self) {
         let radius = (self.side / 2) as i32;
+        // Index 0 is outside the interior and stands for the fixed bank.
+        self.lift.fill(f64::NAN);
+        if let Some(bank) = self.lift.first_mut() {
+            *bank = 0.0;
+        }
+        let caustics = self.options.enabled("caustics");
+        let transparency = self.options.enabled("transparency");
         for (cell, &(x, z)) in self.columns.iter().enumerate() {
             let Some(w) = self.sample(x, z) else { continue };
             let edge = (x - self.origin[0] - radius)
@@ -870,9 +925,23 @@ impl Scene {
             let points = [(0, 0), (0, 1), (1, 1), (1, 0)].map(|(dx, dz)| {
                 let (point, inside) = self.corner(x + dx, z + dz, w.y);
                 let index = slot(self.origin, self.side, x + dx, z + dz)
-                    .filter(|&idx| inside && idx > self.side && idx % self.side != 0);
+                    .filter(|&idx| inside && idx > self.side && idx % self.side != 0)
+                    .unwrap_or(0);
                 (point, index)
             });
+            for (point, index) in points {
+                if self.lift[index].is_nan() {
+                    let [px, _, pz] = point;
+                    self.vertices.push(Vertex {
+                        cell: index,
+                        a: (0.86 * px + 0.31 * pz).sin_cos(),
+                        b: (1.44 * pz - 0.53 * px).sin_cos(),
+                        previous: 0.0,
+                        delta: 0.0,
+                    });
+                    self.lift[index] = 0.0;
+                }
+            }
             // World anchored, periodic over 256 blocks to retain precision far from spawn.
             let u = x.rem_euclid(256) as f32;
             let v = z.rem_euclid(256) as f32;
@@ -883,22 +952,32 @@ impl Scene {
             let flags = f32::from(
                 w.light.min(15) * 4 + u8::from(self.style == 2) + 64 * u8::from(self.style == 3),
             );
-            if self.options.enabled("caustics")
-                && w.light >= 8
-                && o.bed.is_some()
-                && (0.15..7.0).contains(&o.depth)
-            {
+            if caustics && w.light >= 8 && o.bed.is_some() && (0.15..7.0).contains(&o.depth) {
                 let floor = (w.y - f64::from(o.depth)).round() + 0.005;
                 let l =
                     fade * (1.0 - o.turbidity) * (1.0 - o.depth / 7.0) * (1.0 - self.storm * 0.65);
-                self.caustics.push(PipelineQuad::new(
+                let tile = PipelineQuad::new(
                     points.map(|([x, _, z], _)| [x, floor, z]),
                     uv.map(|[u, v]| [u, v + 512.0 * (flags + 2.0)]),
                     ((l * 165.0) as u32) << 24 | 0x00daffff,
-                ));
+                );
+                // The riverbed is planar. Merge contiguous equal-lit
+                // segments while scanning each row, preserving UV seams.
+                if let Some(left) = self.caustics.last_mut()
+                    && left.color == tile.color
+                    && left.corners[3] == tile.corners[0]
+                    && left.corners[2] == tile.corners[1]
+                    && left.uv[3] == tile.uv[0]
+                    && left.uv[2] == tile.uv[1]
+                {
+                    left.corners[2..].copy_from_slice(&tile.corners[2..]);
+                    left.uv[2..].copy_from_slice(&tile.uv[2..]);
+                } else {
+                    self.caustics.push(tile);
+                }
             }
             let alpha = (fade
-                * if self.options.enabled("transparency") {
+                * if transparency {
                     153.0 + 60.0 * o.turbidity + 42.0 * (o.depth * 0.12).min(1.0)
                 } else {
                     255.0
@@ -911,6 +990,36 @@ impl Scene {
                 tint: alpha << 24,
             });
         }
+        self.merge_bed_rows();
+        self.cache_motion();
+    }
+
+    // Coalesce matching runs along Z. Check both ends, including material
+    // flags in the UVs, to avoid spanning gaps or different floor heights.
+    fn merge_bed_rows(&mut self) {
+        let mut last = [None::<usize>; (MAX_RADIUS * 2 + 1) as usize];
+        let mut count = 0;
+        for i in 0..self.caustics.len() {
+            let row = self.caustics[i];
+            let x = (row.corners[0][0] as i32 - self.origin[0]) as usize;
+            if let Some(prev) = last[x] {
+                let above = &mut self.caustics[prev];
+                if above.color == row.color
+                    && above.corners[1] == row.corners[0]
+                    && above.corners[2] == row.corners[3]
+                    && above.uv[1] == row.uv[0]
+                    && above.uv[2] == row.uv[3]
+                {
+                    above.corners[1..=2].copy_from_slice(&row.corners[1..=2]);
+                    above.uv[1..=2].copy_from_slice(&row.uv[1..=2]);
+                    continue;
+                }
+            }
+            self.caustics[count] = row;
+            last[x] = Some(count);
+            count += 1;
+        }
+        self.caustics.truncate(count);
     }
 
     // The public pipeline has no scene texture. Trace a refracted ray from
@@ -948,47 +1057,21 @@ impl Scene {
         }
     }
 
-    fn sheets(&mut self, time: f64, partial: f32) {
+    // Vertex colour changes with the camera's position, foam with the
+    // simulation. Preserve the full quad batch between those changes.
+    fn materials(&mut self) {
         self.highlights.clear();
         let refraction = self.options.enabled("refraction");
         let foam_on = self.options.enabled("foam");
-        let waves = self.options.enabled("ripples");
-        let amplitude = if self.style == 2 { 0.089 } else { 0.032 };
-        let height = amplitude * (1.0 + 1.55 * f64::from(self.storm));
-        self.lift.fill(f64::NAN);
         for patch in &self.patches {
             if self.dirty && self.stale[patch.cell] {
                 continue;
-            }
-            let mut corners = patch.corners;
-            for ([x, y, z], index) in corners.iter_mut().zip(patch.indices) {
-                if let Some(i) = index {
-                    let lift = &mut self.lift[i];
-                    if lift.is_nan() {
-                        let mut h = 0.0;
-                        for k in [i, i - 1, i - self.side, i - self.side - 1] {
-                            let w = self.waves[k];
-                            h += w.previous + (w.height - w.previous) * partial;
-                        }
-                        let a = 0.5 + 0.5 * (0.86 * *x + 0.31 * *z - time * 2.63).sin();
-                        let b = 0.5 + 0.5 * (1.44 * *z - 0.53 * *x - time * 3.35).sin();
-                        *lift = (height * (a * a + 0.42 * b * b)
-                            + if waves { 0.25 * f64::from(h) } else { 0.0 })
-                        .clamp(0.0, 0.38);
-                        // Quantise shared vertices, keeping both sides of
-                        // every voxel crest joined on the same pixel grid.
-                        if self.style == 3 {
-                            *lift = (*lift * 16.0).round() / 16.0;
-                        }
-                    }
-                    *y += *lift;
-                }
             }
             let Some(w) = self.water[patch.cell] else {
                 continue;
             };
             let [r, g, b] = if refraction {
-                self.refract(corners[0], w)
+                self.refract(patch.corners[0], w)
             } else {
                 w.optics.tint
             };
@@ -999,10 +1082,50 @@ impl Scene {
             };
             let color = patch.tint | u32::from_be_bytes([0, r, g, b]);
             self.highlights.push(PipelineQuad::new(
-                corners,
+                patch.corners,
                 patch.uv.map(|[u, v]| [u + 512.0 * foam, v]),
                 color,
             ));
+        }
+        self.material_eye = Some(self.eye);
+    }
+
+    fn sheets(&mut self, time: f64, partial: f32) {
+        if self.material_eye.is_none() || (self.dirty && self.material_eye != Some(self.eye)) {
+            self.materials();
+        } else if self.material_eye != Some(self.eye) && self.options.enabled("refraction") {
+            for (i, patch) in self.patches.iter().enumerate() {
+                if let Some(w) = self.water[patch.cell] {
+                    let [r, g, b] = self.refract(patch.corners[0], w);
+                    self.highlights[i].color = patch.tint | u32::from_be_bytes([0, r, g, b]);
+                }
+            }
+            self.material_eye = Some(self.eye);
+        }
+        // sin(space - time) uses two shared time phases per frame.
+        let (sa, ca) = (time * 2.63).sin_cos();
+        let (sb, cb) = (time * 3.35).sin_cos();
+        let amplitude = if self.style == 2 { 0.089 } else { 0.032 };
+        let height = amplitude * (1.0 + 1.55 * f64::from(self.storm));
+        for v in &self.vertices {
+            let a = 0.5 + 0.5 * (v.a.0 * ca - v.a.1 * sa);
+            let b = 0.5 + 0.5 * (v.b.0 * cb - v.b.1 * sb);
+            let h = v.previous + f64::from(partial) * v.delta;
+            let y = (height * (a * a + 0.42 * b * b) + h).clamp(0.0, 0.38);
+            self.lift[v.cell] = if self.style == 3 {
+                (y * 16.0).round() / 16.0
+            } else {
+                y
+            };
+        }
+        let visible = self
+            .patches
+            .iter()
+            .filter(|patch| !self.dirty || !self.stale[patch.cell]);
+        for (patch, quad) in visible.zip(&mut self.highlights) {
+            for i in 0..4 {
+                quad.corners[i][1] = patch.corners[i][1] + self.lift[patch.indices[i]];
+            }
         }
     }
 
@@ -1081,10 +1204,20 @@ impl Scene {
     }
 }
 
-pub fn bed(e: &mut RenderLevelStageEvent<'_>) {
-    if e.stage != RenderLevelStage::AfterOpaqueBlocks {
+// Custom geometry and AfterLevel occupy the same final stage. One hook
+// handles both passes without subscribing a second listener.
+pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
+    if !ENABLED.load(Ordering::Relaxed) {
         return;
     }
+    match e.stage {
+        RenderLevelStage::AfterOpaqueBlocks => bed(e),
+        RenderLevelStage::AfterLevel => draw(e),
+        _ => {}
+    }
+}
+
+fn bed(e: &mut RenderLevelStageEvent<'_>) {
     let Ok(client) = CLIENT.try_lock() else {
         return;
     };
@@ -1104,7 +1237,7 @@ pub fn bed(e: &mut RenderLevelStageEvent<'_>) {
 }
 
 pub fn fog(e: &mut RenderFogEvent<'_>) {
-    if e.fog_type != FogType::Water {
+    if e.fog_type != FogType::Water || !ENABLED.load(Ordering::Relaxed) {
         return;
     }
     let Ok(client) = CLIENT.try_lock() else {
@@ -1137,14 +1270,16 @@ pub fn fog(e: &mut RenderFogEvent<'_>) {
     e.fog.environmental_start *= range;
 }
 
-pub fn draw(e: &mut SubmitCustomGeometryEvent<'_>) {
+fn draw(e: &mut RenderLevelStageEvent<'_>) {
     let Ok(mut client) = CLIENT.try_lock() else {
         return;
     };
     let Client {
         scene, pipeline, ..
     } = &mut *client;
-    if scene.style == 0 || (scene.ripples.is_empty() && scene.patches.is_empty()) {
+    if scene.style == 0
+        || (scene.ripples.is_empty() && (scene.patches.is_empty() || pipeline.is_none()))
+    {
         return;
     }
     let usage = e.draw.usage();
@@ -1153,14 +1288,17 @@ pub fn draw(e: &mut SubmitCustomGeometryEvent<'_>) {
         return;
     }
     let partial = e.view.partial_tick.clamp(0.0, 1.0);
-    scene.rings(partial);
-    let len = scene.crests.len().min(free);
-    if len > 0 {
-        let _ = e.draw.quads(&scene.crests[..len]);
-        free -= len;
+    if !scene.ripples.is_empty() {
+        scene.rings(partial);
+        let len = scene.crests.len().min(free);
+        if len > 0 {
+            let _ = e.draw.quads(&scene.crests[..len]);
+            free -= len;
+        }
     }
     if let Some(handle) = *pipeline
         && free > 0
+        && !scene.patches.is_empty()
     {
         scene.eye = e.view.camera;
         scene.sheets((scene.clock as f64 + f64::from(partial)) * 0.05, partial);
@@ -1230,7 +1368,15 @@ mod tests {
         s.eye = [-2.5, 4.0, 0.5];
         assert_ne!(top_down, s.refract([0.0, w.y, 0.0], w));
         s.cache_patches();
-        assert_eq!(s.caustics.len(), 2);
+        let tile = s.patches.iter().position(|p| p.cell == i).unwrap();
+        s.sheets(1.0, 0.1);
+        let oblique = s.highlights[tile].color;
+        s.eye = [0.5, 4.0, 0.5];
+        s.sheets(1.02, 0.5);
+        assert_ne!(s.highlights[tile].color, oblique);
+        assert_eq!(&s.highlights[tile].color.to_be_bytes()[1..], &top_down);
+        assert_eq!(s.caustics.len(), 1);
+        assert_eq!(s.caustics[0].corners[3][0], 2.0);
         assert!(
             s.caustics
                 .iter()
@@ -1284,6 +1430,71 @@ mod tests {
             assert_eq!(a.corners[3], b.corners[0]);
             assert_eq!(a.uv[3][0].rem_euclid(256.0), b.uv[0][0]);
         }
+    }
+
+    #[test]
+    fn cached_vertices_match_direct_wave_evaluation_over_multiple_frames() {
+        let mut s = pond();
+        s.style = 2;
+        s.storm = 0.65;
+        s.cache_patches();
+        s.pulse([0.5, 0.89, 0.5], 1.2);
+        for tick in 0..4 {
+            s.advance();
+            for partial in [0.0f32, 0.36, 0.98] {
+                let t = 37.0 + (f64::from(tick) + f64::from(partial)) / 20.0;
+                s.sheets(t, partial);
+                assert_eq!(s.highlights.len(), s.patches.len());
+                for (tile, quad) in s.patches.iter().zip(&s.highlights) {
+                    for j in 0..4 {
+                        let [x, y, z] = tile.corners[j];
+                        let i = tile.indices[j];
+                        if i == 0 {
+                            assert_eq!(quad.corners[j][1], y);
+                            continue;
+                        }
+                        let mut h = 0.0;
+                        for k in [i, i - 1, i - s.side, i - s.side - 1] {
+                            let w = s.waves[k];
+                            h += w.previous + (w.height - w.previous) * partial;
+                        }
+                        let a = 0.5 + 0.5 * (0.86 * x + 0.31 * z - t * 2.63).sin();
+                        let b = 0.5 + 0.5 * (1.44 * z - 0.53 * x - t * 3.35).sin();
+                        let wind =
+                            0.089 * (1.0 + 1.55 * f64::from(s.storm)) * (a * a + 0.42 * b * b);
+                        let expected = y + (wind + 0.25 * f64::from(h)).clamp(0.0, 0.38);
+                        assert!((quad.corners[j][1] - expected).abs() < 1e-7);
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn bed_batches_preserve_uv_wrap_and_dark_gaps() {
+        let mut s = pond();
+        for z in 0..3 {
+            for x in -2..3 {
+                let i = slot(s.origin, s.side, x, z).unwrap();
+                let w = s.water[i].as_mut().unwrap();
+                w.optics.depth = 0.89;
+                w.optics.bed = Some([91, 101, 75]);
+                if x == 1 && z == 1 {
+                    w.light = 1;
+                }
+            }
+        }
+        s.cache_patches();
+        let mut area = 0.0;
+        for q in &s.caustics {
+            let [x, _, z] = q.corners[0];
+            let [x2, _, z2] = q.corners[2];
+            assert!(x >= 0.0 || x2 <= 0.0);
+            assert!(x2 <= 1.0 || x >= 2.0 || z2 <= 1.0 || z >= 2.0);
+            area += (x2 - x) * (z2 - z);
+        }
+        assert_eq!(area, 14.0);
+        assert_eq!(s.caustics.len(), 5);
     }
 
     #[test]

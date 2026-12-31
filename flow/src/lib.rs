@@ -1,10 +1,13 @@
 //! Flow owns operator-enabled Overworld water. The server's normal
 //! block updates replicate the finite levels to players and store them in saves.
 mod catchment;
+mod coast;
 mod cycle;
 mod forces;
+mod frost;
 mod hydraulics;
 mod region;
+mod reserve;
 mod surface;
 mod surge;
 mod world;
@@ -19,6 +22,9 @@ struct FlowMod {
     simulation: Mutex<Simulation>,
 }
 
+fn reserve_path() -> ConfigPath {
+    ConfigPath::new("displaced.bin").expect("fixed reserve path")
+}
 fn settings() -> ConfigPath {
     ConfigPath::new("region.bin").expect("fixed mod data name")
 }
@@ -58,6 +64,7 @@ fn configure(
                 "float" => forces::FLOAT,
                 "sink" => forces::SINK,
                 "undertow" => forces::UNDERTOW,
+                "freeze" => frost::FREEZE,
                 "rain" => cycle::RAIN,
                 "snowmelt" => cycle::SNOWMELT,
                 "groundwater" => cycle::GROUNDWATER,
@@ -69,7 +76,7 @@ fn configure(
                 "pressure" => forces::PRESSURE,
                 _ => {
                     return Err(
-                        "Choose currents, boats, float, sink, undertow, rain, snowmelt, groundwater, evaporation, surge, rocking, capsize, drowning or pressure",
+                        "Choose currents, boats, float, sink, undertow, rain, snowmelt, groundwater, evaporation, surge, rocking, capsize, drowning, freeze or pressure",
                     );
                 }
             };
@@ -108,6 +115,20 @@ fn configure(
 }
 
 impl FlowMod {
+    fn save_reserve(&self, h: &mut dyn ServerHost) {
+        if let Ok(mut sim) = self.simulation.try_lock()
+            && sim.reserve_dirty
+        {
+            if h.world_data_files()
+                .write(&reserve_path(), &sim.reserve.encode())
+                .is_ok()
+            {
+                sim.reserve_dirty = false;
+            } else {
+                sim.fault = true;
+            }
+        }
+    }
     fn command(
         &self,
         host: &mut dyn ServerHost,
@@ -120,6 +141,26 @@ impl FlowMod {
         let mut s = self.simulation.lock().unwrap();
         if action == "status" {
             return Ok(s.report());
+        }
+        if action == "coast" {
+            let p = point(cmd, "pos").ok_or("Missing ocean location")?;
+            let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
+                return Err("Use true or false");
+            };
+            if s.region
+                .as_ref()
+                .is_some_and(|r| r.enabled && r.contains(p))
+            {
+                return Err("A coast must be outside the selected region");
+            }
+            coast::Coast::set(host, p, *enabled)?;
+            if s.automatic {
+                s.catchment.wake(p);
+            }
+            return Ok(format!(
+                "Flow coast at {p:?}: {enabled}. Automatic mode: {}",
+                s.automatic
+            ));
         }
         if action == "wake" {
             let p = point(cmd, "pos").ok_or("Missing position")?;
@@ -203,9 +244,6 @@ impl Hooks for FlowMod {
     fn client_tick_post(&self, h: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         surface::tick(h);
     }
-    fn submit_custom_geometry(&self, _: &dyn ClientHost, e: &mut SubmitCustomGeometryEvent<'_>) {
-        surface::draw(e);
-    }
     fn register_client_commands(
         &self,
         _: &mut dyn ClientHost,
@@ -220,13 +258,14 @@ impl Hooks for FlowMod {
         surface::fog(e);
     }
     fn render_level_stage(&self, _: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
-        surface::bed(e);
+        surface::stage(e);
     }
     fn register_commands(&self, _: &mut dyn ServerHost, e: &mut RegisterCommandsEvent<'_>) {
         for usage in [
             "flow region <min:block_pos> <max:block_pos>",
             "flow status",
             "flow auto <enabled:boolean>",
+            "flow coast <pos:block_pos> <enabled:boolean>",
             "flow wake <pos:block_pos>",
             "flow seep <pos:block_pos>",
             "flow effect <name:word> <enabled:boolean>",
@@ -254,10 +293,25 @@ impl Hooks for FlowMod {
     }
     fn server_started(&self, h: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
         let data = h.world_data_files().read(&settings()).ok();
-        *self.simulation.lock().unwrap() = data
+        let mut sim = data
             .as_deref()
             .and_then(Simulation::decode)
             .unwrap_or_default();
+        if let Ok(bytes) = h.world_data_files().read(&reserve_path()) {
+            match reserve::Reserve::decode(&bytes) {
+                Some(reserve) => sim.reserve = reserve,
+                None => sim.fault = true,
+            }
+        }
+        *self.simulation.lock().unwrap() = sim;
+    }
+    fn level_save(&self, h: &mut dyn ServerHost, e: &mut LevelSaveEvent<'_>) {
+        if e.dimension == "minecraft:overworld" {
+            self.save_reserve(h);
+        }
+    }
+    fn server_stopping(&self, h: &mut dyn ServerHost, _: &mut ServerStoppingEvent) {
+        self.save_reserve(h);
     }
     fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut ServerStoppedEvent) {
         *self.simulation.lock().unwrap() = Simulation::default();
@@ -282,11 +336,47 @@ impl Hooks for FlowMod {
     }
     // The server hook observes bucket, gate and command edits. Writes made
     // during our own commit already have follow-ups and hold the mutex.
-    fn block_changed(&self, _: &dyn LevelHost, e: &mut BlockChangedEvent) {
+    fn block_changed_by(&self, h: &dyn LevelHost, e: &mut BlockChangedByEvent<'_>) {
         if e.dimension == LevelDimension::Overworld
             && let Ok(mut s) = self.simulation.try_lock()
         {
-            s.touch([e.pos.x, e.pos.y, e.pos.z]);
+            let p = [e.pos.x, e.pos.y, e.pos.z];
+            s.touch(p);
+            // Do not re-create bucket pickups, falling columns, frozen
+            // water, waterlogged placements or replacement fluids.
+            if s.automatic
+                && !matches!(
+                    e.cause,
+                    BlockChangeCause::Fluid
+                        | BlockChangeCause::Natural
+                        | BlockChangeCause::Explosion { .. }
+                        | BlockChangeCause::Fire
+                )
+                && !s
+                    .region
+                    .as_ref()
+                    .is_some_and(|r| r.enabled && r.contains(p))
+                && h.state_block(e.old) == Some("minecraft:water")
+                && let Some(old) = h.state_fluid_state(e.old)
+                && !old.falling
+                && old.amount > 0
+                && let Some(name) = h.state_block(e.new)
+                && !matches!(
+                    name,
+                    "minecraft:air"
+                        | "minecraft:cave_air"
+                        | "minecraft:void_air"
+                        | "minecraft:ice"
+                        | "minecraft:frosted_ice"
+                )
+                && h.state_fluid_state(e.new).is_some_and(|f| f.is_empty())
+            {
+                if s.reserve.credit(p, old.amount) {
+                    s.reserve_dirty = true;
+                } else {
+                    s.fault = true;
+                }
+            }
         }
     }
     fn fluid_tick(&self, _: &dyn LevelHost, e: &mut FluidTickEvent<'_>) -> Flow {

@@ -19,6 +19,11 @@ pub struct Simulation {
     pub hazards: crate::forces::Hazards,
     pub palette: Option<Palette>,
     pub clock: u64,
+    pub reserve: crate::reserve::Reserve,
+    pub reserve_dirty: bool,
+    pub frost: crate::frost::Frost,
+    pub coast_in: u64,
+    pub coast_out: u64,
     pub snow: u16,
     pub groundwater: u16,
     pub precipitation: u64,
@@ -153,7 +158,10 @@ impl Simulation {
     pub fn report(&self) -> String {
         let Some(r) = &self.region else {
             return format!(
-                "Flow region inactive. auto={} pending={} skipped={} fault={}",
+                "Flow region inactive. reserve={} coast_in={} coast_out={} auto={} pending={} skipped={} fault={}",
+                self.reserve.units(),
+                self.coast_in,
+                self.coast_out,
                 self.automatic,
                 self.catchment.pending(),
                 self.skipped,
@@ -170,7 +178,7 @@ impl Simulation {
             "active"
         };
         format!(
-            "Flow {state} units={} supplied={} springs={} steps={} returned={} effects={} auto={} pending={} skipped={} snow={} groundwater={} precipitation={} slept={}",
+            "Flow {state} units={} supplied={} springs={} steps={} returned={} effects={} auto={} pending={} skipped={} snow={} groundwater={} precipitation={} slept={} frozen={} reserve={} coast_in={} coast_out={}",
             self.last.values().map(|&x| u64::from(x)).sum::<u64>(),
             self.supplied,
             r.sources.len(),
@@ -183,7 +191,11 @@ impl Simulation {
             self.snow,
             self.groundwater,
             self.precipitation,
-            self.slept
+            self.slept,
+            self.frost.frozen,
+            self.reserve.units(),
+            self.coast_in,
+            self.coast_out
         )
     }
     pub fn replace(&mut self, h: &mut dyn ServerHost, next: Region) {
@@ -210,6 +222,10 @@ impl Simulation {
                 catchment: std::mem::take(&mut self.catchment),
                 palette: self.palette.take(),
                 clock: self.clock,
+                reserve: std::mem::take(&mut self.reserve),
+                reserve_dirty: self.reserve_dirty,
+                coast_in: self.coast_in,
+                coast_out: self.coast_out,
                 skipped: self.skipped,
                 ..Default::default()
             };
@@ -226,8 +242,9 @@ impl Simulation {
             self.ticks += 1;
         }
         self.clock = self.clock.wrapping_add(1);
-        let advance =
-            self.automatic && self.catchment.pending() > 0 && self.clock.is_multiple_of(4);
+        let advance = self.automatic
+            && (self.catchment.pending() > 0 || !self.reserve.empty())
+            && self.clock.is_multiple_of(4);
         let region = region.filter(|_| self.ticks.is_multiple_of(4));
         if !advance && region.is_none() {
             return;
@@ -240,7 +257,40 @@ impl Simulation {
             return;
         };
         if advance {
-            let sea = level.sea_level(h).unwrap_or(63);
+            if !self.reserve.empty() {
+                let prior = self.reserve.units();
+                self.reserve.settle(|p, n| {
+                    if !(-64..320).contains(&p[1])
+                        || self
+                            .region
+                            .as_ref()
+                            .is_some_and(|r| r.enabled && r.contains(p))
+                    {
+                        return 0;
+                    }
+                    let Some(old) = level.block_state(h, p).and_then(|s| palette.units(s)) else {
+                        return 0;
+                    };
+                    let added = n.min(8 - old);
+                    if added == 0 || !self.catchment.wake(p) {
+                        return 0;
+                    }
+                    let flags = BlockUpdateFlags::CLIENTS | BlockUpdateFlags::KNOWN_SHAPE;
+                    if matches!(
+                        level.set_block(h, p, palette.levels[(old + added) as usize], flags),
+                        Ok(true)
+                    ) {
+                        added
+                    } else {
+                        0
+                    }
+                });
+                self.reserve_dirty |= prior != self.reserve.units();
+            }
+            let Ok(coast) = crate::coast::Coast::load(h) else {
+                self.fault = true;
+                return;
+            };
             let batch = self.catchment.advance(self.clock / 4, |p| {
                 if !(-64..320).contains(&p[1]) {
                     return Cell::Solid;
@@ -260,15 +310,7 @@ impl Simulation {
                 }
                 match palette.units(b) {
                     Some(0) => Cell::Air,
-                    Some(n) => {
-                        if p[1] < sea
-                            && level.biome_at(h, p).is_some_and(|id| id.ends_with("ocean"))
-                        {
-                            Cell::Protected
-                        } else {
-                            Cell::Water(n)
-                        }
-                    }
+                    Some(n) => coast.water(h, level, p, n),
                     None => Cell::Solid,
                 }
             });
@@ -289,6 +331,8 @@ impl Simulation {
                     self.fault = true;
                     return;
                 }
+                self.coast_in += batch.supplied;
+                self.coast_out += batch.returned;
             }
         }
         let Some(r) = region else {
@@ -328,9 +372,14 @@ impl Simulation {
         // A bucket removes water into an air cell. A solid replacing a wet
         // cell displaces it locally instead, even if the fluid tick was skipped.
         let mut displaced = Vec::new();
+        let mut iced = 0_u64;
         for (&p, &n) in &self.last {
             if !open.contains(&p) {
-                displaced.push((p, n));
+                if crate::frost::became_ice(h, level, p, n) {
+                    iced += u64::from(n);
+                } else {
+                    displaced.push((p, n));
+                }
             }
         }
         if r.effects & crate::surge::SURGE != 0 {
@@ -414,6 +463,9 @@ impl Simulation {
             self.groundwater = exchange.groundwater;
             self.precipitation += exchange.precipitation;
         }
+        self.frost.frozen += iced;
+        self.frost
+            .advance(h, level, r, self.ticks, &self.last, &mut water);
         crate::forces::apply(h, level, &water, &self.last, r.effects, &mut self.hazards);
         self.supplied += supply;
         self.returned += outflow;

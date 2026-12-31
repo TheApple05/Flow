@@ -16,7 +16,9 @@ pub enum Cell {
     Air,
     Water(u8),
     Solid,
-    /// A legacy falling state, sea boundary or other externally owned cell.
+    /// A live, checked ocean inlet. It is never part of the mutable water.
+    Ocean,
+    /// A legacy falling state, unregistered sea or other externally owned cell.
     Protected,
     /// Unloaded or temporarily unavailable. Outside build height is Solid.
     Missing,
@@ -28,6 +30,9 @@ pub enum Cell {
 pub struct Batch {
     pub before: BTreeMap<Pos, u8>,
     pub after: BTreeMap<Pos, u8>,
+    /// Count only when the corresponding diff commits.
+    pub supplied: u64,
+    pub returned: u64,
     pub waiting: bool,
 }
 
@@ -136,6 +141,7 @@ fn scan(seeds: &BTreeSet<Pos>, phase: u64, mut read: impl FnMut(Pos) -> Cell) ->
     let mut seen = BTreeSet::new();
     let mut open = BTreeSet::new();
     let mut before = BTreeMap::new();
+    let mut shore = BTreeSet::new();
     let mut frontier = VecDeque::new();
     for &p in seeds {
         frontier.push_back((p, 0));
@@ -162,6 +168,11 @@ fn scan(seeds: &BTreeSet<Pos>, phase: u64, mut read: impl FnMut(Pos) -> Cell) ->
                     frontier.extend(faces(p).map(|q| (q, distance + 1)));
                 }
             }
+            Cell::Ocean => {
+                // Only the four surface neighbors may exchange water. Never
+                // tunnel under a gate or through an unloaded boundary.
+                shore.extend(faces(p)[1..5].iter().copied());
+            }
             Cell::Missing => {
                 return Batch {
                     waiting: true,
@@ -171,7 +182,7 @@ fn scan(seeds: &BTreeSet<Pos>, phase: u64, mut read: impl FnMut(Pos) -> Cell) ->
             Cell::Solid | Cell::Protected | Cell::Water(_) => {}
         }
     }
-    if before.is_empty() {
+    if before.is_empty() && shore.is_empty() {
         return Batch::default();
     }
 
@@ -201,13 +212,34 @@ fn scan(seeds: &BTreeSet<Pos>, phase: u64, mut read: impl FnMut(Pos) -> Cell) ->
             }
         }
     }
-    let mut after = before.clone();
-    hydraulics::step(&mut after, &open, phase);
-    Batch {
+    let mut batch = Batch {
+        after: before.clone(),
         before,
-        after,
-        waiting: false,
+        ..Batch::default()
+    };
+    hydraulics::step(&mut batch.after, &open, phase);
+    // Two eighths per exposed face cell. Multiple inlets sharing a cell
+    // cannot multiply its rate. Only draw back excess above a full column.
+    for p in shore.intersection(&open) {
+        let above = faces(*p)[5];
+        let amount = batch.after.get(p).copied().unwrap_or_default();
+        if let Some(excess) = batch.after.get(&above).copied() {
+            if amount == 8 {
+                let out = excess.min(2);
+                if out == excess {
+                    batch.after.remove(&above);
+                } else {
+                    batch.after.insert(above, excess - out);
+                }
+                batch.returned += u64::from(out);
+            }
+        } else if amount < 8 {
+            let input = (8 - amount).min(2);
+            batch.after.insert(*p, amount + input);
+            batch.supplied += u64::from(input);
+        }
     }
+    batch
 }
 
 #[cfg(test)]
@@ -215,8 +247,11 @@ mod tests {
     use super::*;
 
     fn apply(world: &mut BTreeMap<Pos, u8>, batch: Batch) {
-        let volume = |map: &BTreeMap<Pos, u8>| map.values().copied().map(u32::from).sum::<u32>();
-        assert_eq!(volume(&batch.before), volume(&batch.after));
+        let volume = |map: &BTreeMap<Pos, u8>| map.values().copied().map(u64::from).sum::<u64>();
+        assert_eq!(
+            volume(&batch.before) + batch.supplied,
+            volume(&batch.after) + batch.returned
+        );
         for (p, old) in batch.before {
             assert_eq!(world.remove(&p), Some(old));
         }
@@ -224,6 +259,104 @@ mod tests {
             assert!((1..=8).contains(&new));
             assert_eq!(world.insert(p, new), None);
         }
+    }
+
+    #[test]
+    fn a_dry_gate_can_open_to_the_ocean_and_close_on_a_finite_pond() {
+        let gate = [1, 62, 0];
+        let pond = [2, 62, 0];
+        let mut sim = Catchment::default();
+        let mut world = BTreeMap::new();
+        let mut incoming = 0;
+        for t in 0..20 {
+            if t == 0 || t == 1 {
+                sim.wake(gate);
+            }
+            let batch = sim.advance(t, |p| match p {
+                [0, 62, 0] => Cell::Ocean,
+                _ if p == gate && t == 0 => Cell::Solid,
+                _ if p == gate || p == pond => {
+                    world.get(&p).copied().map_or(Cell::Air, Cell::Water)
+                }
+                _ => Cell::Solid,
+            });
+            if t == 0 {
+                assert_eq!(batch.supplied, 0);
+            }
+            if t == 1 {
+                assert_eq!(batch.supplied, 2);
+            }
+            incoming += batch.supplied;
+            apply(&mut world, batch);
+        }
+        assert!(world[&pond] >= 7);
+        assert_eq!(
+            incoming,
+            world.values().copied().map(u64::from).sum::<u64>()
+        );
+        // Remove the gate's water independently, then install a solid dam.
+        // A bucket taken inland after closure must not be replenished.
+        world.remove(&gate);
+        world.insert(pond, 3);
+        sim.wake(gate);
+        let closed = sim.advance(20, |p| match p {
+            [0, 62, 0] => Cell::Ocean,
+            _ if p == pond => Cell::Water(3),
+            _ => Cell::Solid,
+        });
+        assert_eq!((closed.supplied, closed.returned), (0, 0));
+        apply(&mut world, closed);
+        assert_eq!(world, BTreeMap::from([(pond, 3)]));
+    }
+
+    #[test]
+    fn the_ocean_only_accepts_excess_from_an_open_full_column() {
+        let mut sim = Catchment::default();
+        let mut world = BTreeMap::from([([1, 62, 0], 8), ([1, 63, 0], 3)]);
+        sim.wake([1, 62, 0]);
+        for (phase, expected) in [2, 1, 0].into_iter().enumerate() {
+            let batch = sim.advance(phase as u64, |p| match p {
+                [0, 62, 0] => Cell::Ocean,
+                [1, 62..=63, 0] => world.get(&p).copied().map_or(Cell::Air, Cell::Water),
+                _ => Cell::Solid,
+            });
+            assert_eq!((batch.supplied, batch.returned), (0, expected));
+            apply(&mut world, batch);
+        }
+        assert_eq!(world, BTreeMap::from([([1, 62, 0], 8)]));
+    }
+
+    #[test]
+    fn a_blocked_or_unloaded_sea_face_has_no_exchange() {
+        for obstruction in [Cell::Solid, Cell::Protected, Cell::Missing] {
+            let mut sim = Catchment::default();
+            sim.wake([1, 62, 0]);
+            let batch = sim.advance(0, |p| match p {
+                [0, 62, 0] => Cell::Ocean,
+                [1, 62, 0] => obstruction,
+                [1, 63, 0] => Cell::Water(5),
+                _ => Cell::Solid,
+            });
+            assert_eq!((batch.supplied, batch.returned), (0, 0));
+            assert_eq!(batch.before, batch.after);
+            assert_eq!(batch.waiting, obstruction == Cell::Missing);
+        }
+    }
+
+    #[test]
+    fn a_bucket_at_sea_level_cannot_create_a_permanent_supply() {
+        let mut sim = Catchment::default();
+        sim.wake([1, 62, 0]);
+        let batch = sim.advance(0, |p| match p {
+            [0, 62, 0] => Cell::Water(8),
+            [1, 62, 0] => Cell::Air,
+            _ => Cell::Solid,
+        });
+        assert_eq!((batch.supplied, batch.returned), (0, 0));
+        assert_eq!(
+            batch.after,
+            BTreeMap::from([([0, 62, 0], 4), ([1, 62, 0], 4)])
+        );
     }
 
     #[test]
