@@ -9,6 +9,26 @@ import time
 from flow_basin import Client, require, setup, sides, volume
 
 
+def working_set(process):
+    """Read the Windows client's current and high-water resident bytes."""
+    import ctypes as ct
+    from ctypes import wintypes as win
+
+    class Counters(ct.Structure):
+        _fields_ = [("cb", win.DWORD), ("PageFaultCount", win.DWORD),
+                    ("PeakWorkingSetSize", ct.c_size_t), ("WorkingSetSize", ct.c_size_t),
+                    ("quotas_and_pagefile", ct.c_size_t * 6)]
+
+    counters = Counters()
+    counters.cb = ct.sizeof(counters)
+    read = ct.WinDLL("psapi", use_last_error=True).GetProcessMemoryInfo
+    read.argtypes = (win.HANDLE, ct.POINTER(Counters), win.DWORD)
+    read.restype = win.BOOL
+    if not read(int(process._handle), ct.byref(counters), counters.cb):
+        raise ct.WinError(ct.get_last_error())
+    return {"resident_bytes": counters.WorkingSetSize, "peak_bytes": counters.PeakWorkingSetSize}
+
+
 def scene(c, mode):
     c.command("weather clear")
     if mode not in ("stock", "empty"):
@@ -81,6 +101,9 @@ def trial(args, mode, run):
                 stats = c.call("bench", args.seconds)
                 result[key] = {k: stats[k] for k in ("frames", "avg_fps", "low_1pct_fps",
                                                      "max_ms", "p50_ms", "p95_ms", "p99_ms", "seconds")}
+            # Sample once after both timers stop, before more controller traffic.
+            if os.name == "nt":
+                result["memory"] = working_set(proc)
             wet = volume(c.blocks())
             result["total"] = sum(wet.values())
             result["sides"] = sides(wet)

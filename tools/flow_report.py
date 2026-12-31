@@ -15,6 +15,11 @@ for scene in ("closed", "opening"):
         if sorted(runs) != list(range(1, 6)):
             raise ValueError(f"{name} needs runs 1 through 5")
         print(name)
+        if scene == "opening" and all("memory" in r for r in runs.values()):
+            for field in ("resident_bytes", "peak_bytes"):
+                mib = [r["memory"][field] / 2**20 for r in runs.values()]
+                print(f"{field:16} mean {statistics.mean(mib):.1f} MiB "
+                      f"range {min(mib):.1f}–{max(mib):.1f} MiB")
         for metric in ("avg_fps", "low_1pct_fps", "p99_ms", "max_ms"):
             items = [runs[i][scene][metric] for i in range(1, 6)]
             diffs = [100 * (x / records["stock"][i][scene][metric] - 1)
