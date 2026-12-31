@@ -8,6 +8,7 @@ pub struct Region {
     pub min: Pos,
     pub max: Pos,
     pub enabled: bool,
+    pub effects: u16,
     // A spring adds up to eight units. An ocean boundary may also take water back.
     pub sources: BTreeMap<Pos, u8>,
 }
@@ -33,6 +34,7 @@ impl Region {
             min,
             max,
             enabled: true,
+            effects: 15,
             sources: BTreeMap::new(),
         })
     }
@@ -45,7 +47,7 @@ impl Region {
         (x0..=x1).flat_map(move |x| (z0..=z1).flat_map(move |z| (y0..=y1).map(move |y| [x, y, z])))
     }
     pub fn encode(&self) -> Vec<u8> {
-        let mut data = vec![1, u8::from(self.enabled)];
+        let mut data = vec![2, u8::from(self.enabled)];
         fn put(data: &mut Vec<u8>, p: Pos) {
             for x in p {
                 data.extend(x.to_le_bytes());
@@ -53,6 +55,7 @@ impl Region {
         }
         put(&mut data, self.min);
         put(&mut data, self.max);
+        data.extend(self.effects.to_le_bytes());
         for (&p, &rate) in &self.sources {
             put(&mut data, p);
             data.push(rate);
@@ -60,10 +63,14 @@ impl Region {
         data
     }
     pub fn decode(data: &[u8]) -> Option<Self> {
-        if !(26..=26 + 13 * 128).contains(&data.len())
-            || data[0] != 1
+        let header = match data.first()? {
+            1 => 26,
+            2 => 28,
+            _ => return None,
+        };
+        if !(header..=header + 13 * 128).contains(&data.len())
             || data[1] > 1
-            || !(data.len() - 26).is_multiple_of(13)
+            || !(data.len() - header).is_multiple_of(13)
         {
             return None;
         }
@@ -72,7 +79,10 @@ impl Region {
         }
         let mut r = Self::new(pos(&data[2..]), pos(&data[14..]))?;
         r.enabled = data[1] != 0;
-        for d in data[26..].chunks_exact(13) {
+        if header == 28 {
+            r.effects = u16::from_le_bytes([data[26], data[27]]);
+        }
+        for d in data[header..].chunks_exact(13) {
             let p = pos(d);
             if !r.contains(p) || d[12] > 8 || r.sources.insert(p, d[12]).is_some() {
                 return None;

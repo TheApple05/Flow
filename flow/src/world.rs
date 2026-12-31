@@ -3,6 +3,7 @@ use super::{
     region::Region,
 };
 use mod_api::*;
+pub const RAIN: u16 = 32;
 use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
@@ -10,6 +11,7 @@ pub struct Simulation {
     pub region: Option<Region>,
     pub ticks: u64,
     pub supplied: u64,
+    pub returned: u64,
     pub last: BTreeMap<Pos, u8>,
     pub waiting: bool,
     pub fault: bool,
@@ -55,11 +57,13 @@ impl Simulation {
             "active"
         };
         format!(
-            "Flow {state} units={} supplied={} springs={} steps={}",
+            "Flow {state} units={} supplied={} springs={} steps={} returned={} effects={}",
             self.last.values().map(|&x| u64::from(x)).sum::<u64>(),
             self.supplied,
             r.sources.len(),
-            self.ticks / 4
+            self.ticks / 4,
+            self.returned,
+            r.effects
         )
     }
     pub fn replace(&mut self, h: &mut dyn ServerHost, next: Region) {
@@ -161,10 +165,47 @@ impl Simulation {
                 return;
             }
         }
+        // Rain must hit an exposed, wet column. Sample one column at a time.
         let mut supply = 0;
+        let mut outflow = 0;
+        if r.effects & RAIN != 0
+            && self.ticks.is_multiple_of(20)
+            && let Some((rain, storm)) = level.weather(h)
+            && rain > 0.1
+        {
+            let span = (r.max[0] - r.min[0] + 1) as u64;
+            let depth = (r.max[2] - r.min[2] + 1) as u64;
+            let i = (self.ticks / 20) % (span * depth);
+            let x = r.min[0] + (i % span) as i32;
+            let z = r.min[2] + (i / span) as i32;
+            if let Some(y) = (r.min[1]..=r.max[1])
+                .rev()
+                .find(|y| water.contains_key(&[x, *y, z]))
+            {
+                let p = [x, y + i32::from(water[&[x, y, z]] == 8), z];
+                if open.contains(&p)
+                    && level.can_see_sky(h, p) == Some(true)
+                    && level.precipitation_at(h, p) == Some(BiomePrecipitation::Rain)
+                {
+                    let n = water.entry(p).or_default();
+                    let added = (8 - *n).min(if storm > 0.5 { 2 } else { 1 });
+                    *n += added;
+                    supply += u64::from(added);
+                }
+            }
+        }
         for (&p, &rate) in &r.sources {
             if !open.contains(&p) {
                 continue;
+            }
+            // Ocean boundaries hold the selected sea level. Exchange only
+            // across this inlet, never drain through an obstruction above it.
+            if rate == 0 {
+                let [x, y, z] = p;
+                let above = [x, y + 1, z];
+                if water.get(&p) == Some(&8) && open.contains(&above) {
+                    outflow += u64::from(water.remove(&above).unwrap_or_default());
+                }
             }
             let n = water.entry(p).or_default();
             let added = (8 - *n).min(if rate == 0 { 8 } else { rate });
@@ -188,7 +229,9 @@ impl Simulation {
             }
             written.push((p, old));
         }
+        crate::forces::apply(h, level, &water, &self.last, r.effects & 31);
         self.supplied += supply;
+        self.returned += outflow;
         self.last = water;
     }
 }

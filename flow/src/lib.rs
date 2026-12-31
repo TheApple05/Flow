@@ -1,5 +1,6 @@
 //! Flow owns only explicitly selected Overworld water. The server's normal
 //! block updates replicate the finite levels to players and store them in saves.
+mod forces;
 mod hydraulics;
 mod region;
 mod surface;
@@ -48,6 +49,28 @@ fn configure(
     match action {
         "enable" => r.enabled = true,
         "disable" => r.enabled = false,
+        "effect" => {
+            let Some(CommandArgumentValue::String(name)) = cmd.argument("name") else {
+                return Err("Missing effect name");
+            };
+            let bit = match name.as_str() {
+                "currents" => forces::CURRENTS,
+                "boats" => forces::BOATS,
+                "float" => forces::FLOAT,
+                "sink" => forces::SINK,
+                "undertow" => forces::UNDERTOW,
+                "rain" => world::RAIN,
+                _ => return Err("Choose currents, boats, float, sink, undertow or rain"),
+            };
+            let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
+                return Err("Use true or false");
+            };
+            if *enabled {
+                r.effects |= bit;
+            } else {
+                r.effects &= !bit;
+            }
+        }
         "spring" | "ocean" | "remove" => {
             let p = point(cmd, "pos")
                 .filter(|&p| r.contains(p))
@@ -156,6 +179,7 @@ impl Hooks for FlowMod {
         for usage in [
             "flow region <min:block_pos> <max:block_pos>",
             "flow status",
+            "flow effect <name:word> <enabled:boolean>",
             "flow enable",
             "flow disable",
             "flow spring <pos:block_pos>",
