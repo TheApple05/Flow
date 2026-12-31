@@ -38,12 +38,13 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(args.package, out / "Flow.hmod")
     docs = ["FLOW-GUIDE.md", "FLOW-ROADMAP.md", "Flow.md", "LICENSE", "tools/flow_basin.py",
-            "tools/flow_bundle.py", "tools/flow_capture.py"]
+            "tools/flow_bundle.py", "tools/flow_capture.py", "tools/flow_auto.py",
+            "tools/flow_living.py", "tools/flow_dam.py"]
     proof = git("ls-tree", "-r", "--name-only", commit, "--", "flow-proof").decode().splitlines()
     with ZipFile(out / "Flow-source.zip", "w") as archive:
         for path in sorted(files + docs + proof):
             archive.writestr(ZipInfo(path), git("show", f"{commit}:{path}"), ZIP_DEFLATED)
-    for path in ["FLOW-GUIDE.md", "flow-proof/basins.png"]:
+    for path in ["FLOW-GUIDE.md", "flow-proof/dam/flood-8.png", "flow-proof/dam/dam.json"]:
         (out / Path(path).name).write_bytes(git("show", f"{commit}:{path}"))
     with (out / "SHA256SUMS.txt").open("w", encoding="ascii", newline="\n") as sums:
         for path in sorted(out.iterdir()):

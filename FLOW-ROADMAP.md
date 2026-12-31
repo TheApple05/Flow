@@ -4,11 +4,11 @@
 
 | Stage | Status | Required proof |
 | --- | --- | --- |
-| 1. Finite water | [Basin and two clients passed](flow-proof/README.md) | Rerun with a published download and capture a matched baseline |
-| 2. Living worlds | Regional prototype | Protected supplies, gate displacement, sea-level exchange and rain. Still need automatic ocean boundaries, groundwater, snowmelt, old saves and long-distance flow |
-| 3. Gameplay and appearance | Partial | Three surface modes and initial impulses. Still need boat tilt, capsizing, extreme waves, TNT coupling, richer optics and unsupported-server tests |
+| 1. Finite water | [Basin and two clients passed](flow-proof/README.md) | Published alpha 1 repeated the gate with a stock and disabled [comparison](flow-proof/performance.md). Still need independent operation by both players |
+| 2. Living worlds | [Regional and automatic tests](flow-proof/dam/README.md) | Spring diversion, fixed ocean, canal isolation, pressure fountain, saved dam, rain and cross-chunk drop passed. Need robust natural supplies and oceans, old-save conversion, bucket tests, freezing and long-distance validation |
+| 3. Gameplay and appearance | Partial | Boat crossed the dam. Three local styles rendered. Need full roll and inversion, extreme waves, live hazard tests, stronger optics, reference comparisons and unsupported-server tests |
 | 4. Performance | Open throughout | Matched stock, disabled and enabled trials including separated clients and pressure under load |
-| 5. Standalone distribution | Launcher-built client and server | Verified public download, clean client and dedicated server, restart, removal and rollback |
+| 5. Standalone distribution | [Standalone prerelease](FLOW-GUIDE.md) | Client, dedicated server save, restart, disable, re-enable, removal and recovery tested on copies. Dedicated two-client and clean-install matrix still open |
 | Future | Deferred | Configurable erosion and damage, disabled by default |
 
 ## Baseline
@@ -20,3 +20,8 @@
 - [First playable implementation](https://github.com/TheApple05/Flow/commit/0abe783e4a) used zero fork-only engine changes. [Entity forces and weather controls](https://github.com/TheApple05/Flow/commit/227afa013d) compiled with the stock SDK. The surface is a local overlay, and simulation covers one explicitly selected volume. See [the test notes](flow-proof/README.md) for limits.
 
 - Upstream client, mod and renderer file splits through `a7f300370f285a5aa0c2f00be90f52b9a212fb78` and `fbc79840a77ce5da368030e4471ab0f0b67fbfe0` integrated at `85b259c60634bf10eee9f6094fb3c6c4bbcad175`. No change in Flow source. [Try the packaged basin](FLOW-GUIDE.md).
+
+- [Alpha 1](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.1) released from `cf556b9ff2ed42b481572b85679b86ca3380475a`. [Download verification and comparison](https://github.com/TheApple05/Flow/commit/59f49d00d2efd1d1a2d39591760ceaba18500904).
+- [Alpha 2 source](https://github.com/TheApple05/Flow/commit/e3a81583c1bd2398f765edf2eb75d9109b130bc6) added event-driven catchments, four-phase sleep, server-owned hydrology reserves, hull motion and pressure fronts. The shader uses local surface samples and a damped wave field. The native test executable passed 40 tests. The launcher built standalone client and dedicated exports. [Gameplay results](flow-proof/dam/README.md).
+- Integrated `44dece07deaeb5ab3f42e49e5b14a8defc1c5c03` at `05913b942b768dec0333ae7a4cab0dbeb569aa53` and `9110e00f5250bd0bbf66026dd92e354e7c4b0091` at `0c4b9c28ae90a3667a744079646d9fd4b28bd534`. Motion and rendering files were split. The new internal motion paths are outside the public API used by Flow. Mod source was unchanged. Runtime evidence uses the signed nightly above.
+- Separate high-end, integrated GPU, other OS and server performance qualification remains open. Capped averages do not establish parity. Full dedicated multiplayer, latency and dispersed players require additional clients. Existing automation may sleep indefinitely at a missing chunk or saturated queue until a new event or explicit wake.
