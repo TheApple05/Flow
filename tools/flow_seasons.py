@@ -1,0 +1,160 @@
+"""Test automatic displacement, ice and a groundwater seep on a disposable Overworld."""
+import argparse
+import json
+from pathlib import Path
+import re
+
+from flow_basin import Client, require, volume
+
+
+def start(c):
+    require(c.call("state")["gamemode"] in ("creative", "spectator"), "use creative")
+    c.command("gamemode spectator @s")
+    c.command("tp @s 0.5 149 5.5")
+    c.call("wait", 10)
+    c.call("wait-for", "loaded", "--timeout", 40)
+    require(c.call("state")["player"]["block_pos"] == [0, 149, 5], "teleport failed")
+    c.command("flow disable")
+    c.command("flow auto false")
+    c.command("weather clear")
+    c.command("time set noon")
+
+
+def reserve(c):
+    # A 1-cell pocket is completely enclosed until the east gate opens.
+    box = (-1, 139, -1, 2, 141, 1)
+    c.command("fill -1 139 -1 2 141 1 bedrock")
+    c.command("flow auto true")
+    c.command("setblock 0 140 0 water")
+    c.call("wait", 12)
+    require(sum(volume(c.blocks(box)).values()) == 8, "water missing")
+    c.command("setblock 0 140 0 stone")
+    c.call("wait", 12)
+    lines = c.command("flow status").get("chat", [])
+    pending = next((int(m[1]) for line in lines if (m := re.search("reserve=([0-9]+)", line))), None)
+    require(pending == 8, f"expected eight held units, got {pending}")
+    c.command("setblock 1 140 0 air")
+    c.call("wait", 16)
+    received = volume(c.blocks(box))
+    require(received == {(1, 140, 0): 8}, f"expected release into empty pocket {received}")
+    # Removing the water into air must not return it to the reservoir.
+    c.command("setblock 1 140 0 air")
+    c.call("wait", 20)
+    require(not volume(c.blocks(box)), "water was recreated after removal")
+    c.command("flow auto false")
+    return {"displaced": pending, "released": 8, "after_removal": 0}
+
+
+def bucket(c):
+    # Actual survival right-clicks. Creating a water block by command cannot
+    # check item use, player pickup, or the regional displacement path.
+    for cmd in ("flow disable", "flow auto false", "fill 3 179 3 5 180 5 stone",
+                "setblock 4 180 4 air", "flow region 4 180 4 4 180 4",
+                "tp @s 4.5 181 3.5", "gamemode survival @s"):
+        c.command(cmd)
+    result = []
+    try:
+        c.call("wait", 8)
+        c.call("give", "minecraft:water_bucket", 1)
+        c.call("wait", 5)
+        c.call("select", "water_bucket")
+        for aim, item, block, units in ((None, "water_bucket", "air", 0),
+                                        (180, "bucket", "water[level=0]", 8),
+                                        (180.5, "water_bucket", "air", 0)):
+            if aim is not None:
+                c.call("look-at", 4.5, aim, 4.5)
+                c.call("wait", 3)
+                c.call("use-item")
+                c.call("wait", 10)
+            held = c.call("inventory")["held"]
+            state = c.call("block", 4, 180, 4)
+            status = c.status()
+            require(held == {"item": "minecraft:" + item, "count": 1}, f"held {held}")
+            require(state["loaded"] and state["state"] == "minecraft:" + block, str(state))
+            require(status["units"] == units and status["supplied"] == status["returned"] == 0,
+                    f"bucket balance {status}")
+            result.append(dict(item=held["item"], block=state["state"], units=units))
+    finally:
+        c.command("gamemode spectator @s")
+    return result
+
+
+def freeze(c):
+    # Same full pool through a warm then cold biome, with weather clear.
+    box = (-1, 146, -1, 1, 146, 1)
+    c.command("fill -2 145 -2 2 146 2 stone")
+    c.command("fill -1 146 -1 1 149 1 air")
+    c.command("fillbiome -9 136 -9 9 155 9 plains")
+    c.command("flow region -1 146 -1 1 147 1")
+    c.command("flow effect freeze true")
+    c.command("fill -1 146 -1 1 146 1 water")
+    c.call("wait", 48)
+    start_state = c.status()
+    require(start_state["units"] == 72 and start_state["frozen"] == 0, "warm water missing")
+    c.command("fillbiome -9 136 -9 9 155 9 snowy_plains")
+    c.call("wait", 65)
+    after = c.status()
+    require(after["frozen"] > 0 and after["units"] + after["frozen"] == 72,
+            f"bad ice conversion {after}")
+    c.command("flow effect freeze false")
+    c.call("wait", 12)
+    cells = c.blocks(box)
+    ice = sum(s == "ice" for s in cells.values())
+    liquid = sum(volume(cells).values())
+    require(ice > 0 and 8*ice + liquid == 72, "conversion absent on client")
+    return {"warm": start_state, "cold": after, "ice_blocks": ice, "liquid": liquid}
+
+
+def seep(c):
+    # One exposed soil column recharges, while a sheltered outlet spends it.
+    c.command("fillbiome -9 136 -9 9 155 9 plains")
+    c.command("fill -2 150 -1 3 153 1 bedrock")
+    c.command("setblock 0 150 0 dirt")
+    c.command("fill 0 151 0 0 153 0 air")
+    c.command("fill 2 151 0 2 152 0 air")
+    c.command("flow region 0 150 0 2 153 0")
+    c.command("flow effect rain true")
+    c.command("flow effect groundwater true")
+    c.command("weather rain")
+    c.call("wait", 180)
+    charged = c.status()
+    require(charged["groundwater"] > 0 and charged["units"] == 0,
+            f"missing recharge {charged}")
+    c.command("flow effect rain false")
+    c.command("weather clear")
+    c.command("flow seep 2 151 0")
+    c.call("wait", 110)
+    released = c.status()
+    require(released["units"] > 0 and released["groundwater"] + released["units"]
+            == charged["groundwater"], f"seep balance {released}")
+    return {"charged": charged, "released": released}
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--ctl", required=True)
+    p.add_argument("--socket", required=True)
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--disposable", action="store_true", required=True,
+                   help="edits blocks, biome, mode, inventory and weather near (0,145,0) through (5,180,5)")
+    p.add_argument("--only", choices=["reserve", "freeze", "seep", "bucket"])
+    args = p.parse_args()
+    c = Client(args.ctl, args.socket)
+    start(c)
+    results = {}
+    with args.out.open("x", encoding="utf-8") as f:
+        for test in (reserve, freeze, seep, bucket):
+            if not args.only or args.only == test.__name__:
+                try:
+                    results[test.__name__] = test(c)
+                except (RuntimeError, KeyError) as exc:
+                    results[test.__name__] = {"error": str(exc)}
+                    c.command("flow auto false")
+                print(test.__name__, results[test.__name__], flush=True)
+        print(json.dumps(results, sort_keys=True), file=f)
+    if any("error" in test for test in results.values()):
+        raise SystemExit(1)
+
+
+if __name__ == "__main__":
+    main()

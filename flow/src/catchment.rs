@@ -45,6 +45,9 @@ struct Work {
 #[derive(Default)]
 pub struct Catchment {
     queue: VecDeque<Pos>,
+    // A subset of the FIFO. Keep an active front moving even while
+    // unrelated natural updates arrive across the rest of the world.
+    moving: VecDeque<Pos>,
     work: BTreeMap<Pos, Work>,
 }
 
@@ -82,6 +85,34 @@ impl Catchment {
         true
     }
 
+    pub fn prioritize(&mut self, p: Pos) {
+        let key = tile(p);
+        if self.work.contains_key(&key) && !self.moving.contains(&key) {
+            self.moving.push_back(key);
+        }
+    }
+
+    /// Four active passes then one oldest-first pass. A five-pass cycle
+    /// samples all four horizontal sweep phases under sustained load.
+    fn next_tile(&mut self, phase: u64) -> Option<Pos> {
+        if !phase.is_multiple_of(5)
+            && let Some(next) = self.moving.pop_front()
+        {
+            let index = self
+                .queue
+                .iter()
+                .position(|&k| k == next)
+                .expect("active tile");
+            self.queue.remove(index)
+        } else {
+            let key = self.queue.pop_front()?;
+            if let Some(index) = self.moving.iter().position(|&k| k == key) {
+                self.moving.remove(index);
+            }
+            Some(key)
+        }
+    }
+
     pub fn positions(&self) -> impl Iterator<Item = Pos> + '_ {
         self.work.values().flat_map(|w| w.seeds.iter().copied())
     }
@@ -90,13 +121,13 @@ impl Catchment {
         self.queue.len()
     }
 
-    /// Run one FIFO tile. Follow connected wet faces, stopping at dry land,
+    /// Run one queued tile. Follow connected wet faces, stopping at dry land,
     /// protected cells, 12 face crossings or 512 unique reads. Up to two
     /// additional dry faces are checked within that budget for a spill.
     /// A cut face is sealed. Changed positions wake their own neighborhoods, so a
     /// stream can travel farther than one scan without loading ahead of it.
     pub fn advance(&mut self, phase: u64, read: impl FnMut(Pos) -> Cell) -> Batch {
-        let Some(key) = self.queue.pop_front() else {
+        let Some(key) = self.next_tile(phase) else {
             return Batch::default();
         };
         let mut work = self.work.remove(&key).expect("queued catchment");
@@ -132,6 +163,7 @@ impl Catchment {
         for p in changes {
             let admitted = self.wake(p);
             debug_assert!(admitted);
+            self.prioritize(p);
         }
         batch
     }
@@ -470,6 +502,40 @@ mod tests {
         assert_eq!(seen.len(), MAX_READS);
         assert_eq!(batch.before, batch.after);
         assert_eq!(sim.pending(), 0);
+    }
+
+    #[test]
+    fn busy_world_keeps_an_open_inlet_and_older_tiles_moving() {
+        let mut sim = Catchment::default();
+        let gate = [1, 62, 0];
+        for x in 0..121 {
+            sim.wake([100 + 8 * x, 62, 0]);
+        }
+        sim.wake(gate);
+        sim.prioritize(gate);
+        sim.prioritize(gate);
+        let mut world = BTreeMap::new();
+        let mut supplied = 0;
+        let mut oldest = false;
+        for phase in 1..=20 {
+            let batch = sim.advance(phase, |p| {
+                oldest |= p == [100, 62, 0];
+                match p {
+                    [0, 62, 0] => Cell::Ocean,
+                    [1..=5, 62, 0] => world.get(&p).copied().map_or(Cell::Air, Cell::Water),
+                    _ => Cell::Solid,
+                }
+            });
+            supplied += batch.supplied;
+            apply(&mut world, batch);
+        }
+        assert!(oldest && sim.pending() < 121);
+        assert!(world.contains_key(&[5, 62, 0]));
+        assert_eq!(
+            world.values().copied().map(u64::from).sum::<u64>(),
+            supplied
+        );
+        assert!(sim.moving.len() <= 2);
     }
 
     #[test]

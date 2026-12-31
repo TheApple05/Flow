@@ -156,6 +156,7 @@ impl FlowMod {
             coast::Coast::set(host, p, *enabled)?;
             if s.automatic {
                 s.catchment.wake(p);
+                s.catchment.prioritize(p);
             }
             return Ok(format!(
                 "Flow coast at {p:?}: {enabled}. Automatic mode: {}",
@@ -170,6 +171,7 @@ impl FlowMod {
             if !s.catchment.wake(p) {
                 return Err("Queue full. Retry shortly");
             }
+            s.catchment.prioritize(p);
             return Ok(s.report());
         }
         let mut automatic = s.automatic;
@@ -341,7 +343,17 @@ impl Hooks for FlowMod {
             && let Ok(mut s) = self.simulation.try_lock()
         {
             let p = [e.pos.x, e.pos.y, e.pos.z];
-            s.touch(p);
+            if s.touch(p)
+                && matches!(
+                    e.cause,
+                    BlockChangeCause::Player { .. }
+                        | BlockChangeCause::Command
+                        | BlockChangeCause::Piston
+                        | BlockChangeCause::Explosion { .. }
+                )
+            {
+                s.catchment.prioritize(p);
+            }
             // Do not re-create bucket pickups, falling columns, frozen
             // water, waterlogged placements or replacement fluids.
             if s.automatic

@@ -1,0 +1,56 @@
+"""Prepare the client-only distribution from the same reviewed renderer."""
+import argparse
+from pathlib import Path
+
+
+def client_files(files):
+    """Map gameplay package paths and bytes to a render-only mod project."""
+    text = files["src/lib.rs"].decode()
+    hooks = text[text.index("    fn register("):text.index("    fn register_commands(")]
+    if "ServerHost" in hooks or "LevelHost" in hooks or "HostSide" in hooks:
+        raise ValueError("server hooks in client module")
+    code = """//! Flow Visuals has no gameplay hooks. Install separately from Flow.
+use mod_api::*;
+mod surface;
+
+#[derive(Default)]
+struct Visuals;
+
+#[mod_api::horizon_mod]
+impl Hooks for Visuals {
+""" + hooks + "}\n"
+    manifest = files["horizon-mod.toml"].decode()
+    manifest = manifest.replace('name = "Flow"', 'name = "Flow Visuals"')
+    manifest = manifest.replace('side = "both"', 'side = "client"')
+    manifest = manifest.replace('Finite water, pressure-driven flow and protected springs for Horizon',
+                                'Client-only water surface effects for servers without Flow')
+    # Retain the same id and shader namespace. Installing both would
+    # otherwise register the same commands and render every surface twice.
+    if 'side = "client"' not in manifest:
+        raise ValueError("unexpected mod manifest")
+    return {
+        "horizon-mod.toml": manifest.encode(),
+        "Cargo.toml": files["Cargo.toml"],
+        "src/lib.rs": code.encode(),
+        "src/surface.rs": files["src/surface.rs"],
+        **{k: v for k, v in files.items() if k.startswith("assets/")},
+    }
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("out", type=Path, help="new directory for cargo horizon-mod build")
+    args = p.parse_args()
+    root = Path(__file__).resolve().parents[1] / "flow"
+    paths = [root / "Cargo.toml", root / "horizon-mod.toml", root / "src/lib.rs",
+             root / "src/surface.rs", *(root / "assets").rglob("*")]
+    files = client_files({f.relative_to(root).as_posix(): f.read_bytes() for f in paths if f.is_file()})
+    args.out.mkdir()
+    for name, data in files.items():
+        path = args.out / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(data)
+
+
+if __name__ == "__main__":
+    main()

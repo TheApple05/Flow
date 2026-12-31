@@ -33,7 +33,7 @@ def reverse(c, g):
     return out
 
 
-def village(c, g):
+def village(c, g, ctl, endpoint):
     g.command("tp @s 9.5 80 119.5")
 
     class Builder(b.Client):
@@ -42,7 +42,7 @@ def village(c, g):
             self.call("wait", 2)
             return result
 
-    d.build(Builder(c.prefix[0], c.prefix[2]))
+    d.build(Builder(ctl, endpoint))
     out = {}
     for stage in ["closed", "open", "reclosed"]:
         if stage == "open":
@@ -89,7 +89,7 @@ def main():
     host = b.Client(args.ctl, args.socket)
     guest = b.Client(args.ctl, args.observer_socket)
     with args.out.open("x", encoding="utf-8") as log:
-        result = {"reverse": reverse(host, guest), "village": village(host, guest)}
+        result = {"reverse": reverse(host, guest), "village": village(host, guest, args.ctl, args.socket)}
         print(json.dumps(result, sort_keys=True), file=log)
 
 
