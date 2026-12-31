@@ -11,6 +11,7 @@ mod region;
 mod reserve;
 mod shore;
 mod showcase;
+mod soundscape;
 mod surf;
 mod surface;
 mod surge;
@@ -321,6 +322,7 @@ impl Hooks for FlowMod {
     ) {
         shore::view::clear();
         terrain::unload();
+        soundscape::unload();
         menu::unload();
         surface::unload();
     }
@@ -335,6 +337,7 @@ impl Hooks for FlowMod {
     fn client_tick_post(&self, h: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         surface::tick(h);
         surface::visibility(h);
+        soundscape::tick(h);
         menu::tick(h);
     }
     fn register_client_commands(
@@ -361,7 +364,11 @@ impl Hooks for FlowMod {
     ) -> Option<bool> {
         menu::click(h, e)
     }
-    fn screen_render_post(&self, h: &dyn ClientHost, e: &mut ScreenRenderPostEvent<'_>) {
+    fn screen_render_background(
+        &self,
+        h: &dyn ClientHost,
+        e: &mut ScreenRenderBackgroundEvent<'_>,
+    ) {
         menu::draw(h, e);
     }
     fn render_fog(&self, _: &dyn ClientHost, e: &mut RenderFogEvent<'_>) {
@@ -475,11 +482,12 @@ impl Hooks for FlowMod {
             && let Ok(mut s) = self.simulation.try_lock()
         {
             let p = [e.pos.x, e.pos.y, e.pos.z];
-            if let Some(shore) = &mut s.shore
-                && shore.contains(p)
-            {
-                shore.touch(p);
-                return;
+            if let Some(shore) = &mut s.shore {
+                shore.invalidate(p);
+                if shore.contains(p) {
+                    shore.touch(p);
+                    return;
+                }
             }
             if s.touch(p)
                 && matches!(

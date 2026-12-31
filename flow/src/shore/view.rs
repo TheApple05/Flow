@@ -43,6 +43,7 @@ impl IPayloadHandler for Receive {
             return Ok(());
         }
         let now = picture(&bytes.0).ok_or_else(fail)?;
+        acoustics(&now);
         crate::menu::observe(
             bytes.0.len(),
             now.cells.iter().filter(|c| c.depth > 0.).count(),
@@ -62,7 +63,55 @@ impl IPayloadHandler for Receive {
         Ok(())
     }
 }
+fn acoustics(p: &Picture) {
+    use crate::soundscape::Emitter;
+    let origin = p.origin.map(f64::from);
+    let world = |v: [f32; 3]| std::array::from_fn(|k| origin[k] + f64::from(v[k]));
+    let mut fall = Emitter::default();
+    let mut spray = Emitter::default();
+    let mut bubbles = Emitter::default();
+    if let Some(mouth) = p.mouth
+        && let Some(last) = p
+            .air
+            .iter()
+            .filter(|d| d.lane != FREE)
+            .max_by_key(|d| d.age)
+    {
+        let h = (mouth[1] - last.pos[1]).max(0.);
+        let power = (h / 100.).sqrt().min(1.);
+        let at = world(last.pos);
+        fall = Emitter { at, power };
+        let air = p.air.iter().filter(|d| d.lane == FREE).count() as f32;
+        spray = Emitter {
+            at,
+            power: (power * air / 260.).min(1.),
+        };
+        bubbles = Emitter {
+            at: [at[0], at[1] - 1., at[2]],
+            power: (power * air / 200.).min(1.),
+        };
+    }
+    // Follow the whitewater centroid in the exposed half of the patch.
+    let mut sum = 0.;
+    let mut center = [0.; 3];
+    for (i, c) in p.cells.iter().enumerate().skip(N / 2) {
+        if c.depth < 0.01 {
+            continue;
+        }
+        let energy = c.foam + 0.08 * c.velocity[0].hypot(c.velocity[1]);
+        sum += energy;
+        center[0] += ((i % W) as f32 + 0.5) * energy;
+        center[1] += c.height * energy;
+        center[2] += ((i / W) as f32 + 0.5) * energy;
+    }
+    let surf = Emitter {
+        at: world(center.map(|a| a / sum.max(0.001))),
+        power: (sum / 76.).min(1.),
+    };
+    crate::soundscape::shore([fall, surf, spray, bubbles]);
+}
 pub fn clear() {
+    crate::soundscape::shore(Default::default());
     if let Ok(mut c) = CLIENT.lock() {
         c.frame = None;
     }
@@ -255,42 +304,70 @@ impl Mesh {
             if let Some(k) = next {
                 let diff = c.height - self.cell[k].height;
                 let steepness = diff * velocity;
-                if steepness > 0.21 && velocity > 0.85 && c.depth < 4.2 {
+                if steepness > 0.32 && velocity > 0.98 && c.depth < 4.2 {
                     let l = vs[dir];
                     let r = vs[(dir + 1) % 4];
                     let forward = [[-1., 0.], [0., 1.], [1., 0.], [0., -1.]][dir];
-                    let lip = steepness.clamp(0.25, 1.15).min(diff * 2.4);
-                    let extend = |mut point: [f32; 3], s: f32, h: f32| {
-                        point[0] += forward[0] * lip * s;
-                        point[2] += forward[1] * lip * s;
-                        point[1] += lip * h;
-                        point
+                    // A solitary breaking tip tapers on both ends. Adjacent
+                    // cells in the same front share the exact same tip length.
+                    let strength = |i: usize, j: usize| {
+                        let s = self.cell[i];
+                        let fall = (s.height - self.cell[j].height).max(0.);
+                        let speed = s.velocity[0] * forward[0] + s.velocity[1] * forward[1];
+                        if s.depth <= 0. || s.depth >= 4.2 || speed < 0.84 {
+                            return 0.;
+                        }
+                        ((fall * speed - 0.24) * 1.32)
+                            .clamp(0., 1.18)
+                            .min(fall * 2.6)
                     };
-                    let mut a = l;
-                    let mut b = r;
+                    let lip = strength(i, k);
+                    if lip < 0.075 {
+                        continue;
+                    }
+                    let offset = [-(W as isize), -1, W as isize, 1][dir];
+                    let adjacent = |offset: isize| {
+                        let (Some(a), Some(b)) =
+                            (i.checked_add_signed(offset), k.checked_add_signed(offset))
+                        else {
+                            return 0.;
+                        };
+                        if a >= N || b >= N || (offset.abs() == 1 && i / W != a / W) {
+                            return 0.;
+                        }
+                        lip.min(strength(a, b))
+                    };
+                    let left = adjacent(offset);
+                    let right = adjacent(-offset);
+                    let ridge = |s: f32, u: f32, v: f32| {
+                        let mut p = mix3(l, r, s);
+                        let scale = lerp(left, right, s)
+                            + (lip - 0.5 * (left + right)) * (4. * s * (1. - s));
+                        p[0] += forward[0] * scale * u;
+                        p[2] += forward[1] * scale * u;
+                        p[1] += scale * v;
+                        p
+                    };
+                    let mut last = [l, mix3(l, r, 0.5), r];
                     for (u, v) in [
-                        (0.28, 0.22),
-                        (0.63, 0.29),
-                        (0.86, 0.16),
-                        (0.9, -0.12),
-                        (0.79, -0.32),
+                        (0.26, 0.23),
+                        (0.57, 0.31),
+                        (0.79, 0.18),
+                        (0.88, -0.1),
+                        (0.73, -0.35),
                     ] {
-                        let d = extend(l, u, v);
-                        let e = extend(r, u, v);
-                        let points = [a, b, e, d];
-                        self.quads.push(mat.quad(
-                            points,
-                            points.map(|p| [p[0], p[2]]),
-                            4,
-                            [
-                                c.foam.max(0.24 + u * 0.58),
-                                pigment[1],
-                                pigment[2],
-                                pigment[3],
-                            ],
-                        ));
-                        a = d;
-                        b = e;
+                        let wave = [0., 0.5, 1.].map(|s| ridge(s, u, v));
+                        let curl = (0.06 + u * 0.42) * lip.sqrt();
+                        for q in 0..2 {
+                            let points = [last[q], last[q + 1], wave[q + 1], wave[q]];
+                            self.quads.push(mat.quad(
+                                points,
+                                points.map(|p| [p[0], p[2]]),
+                                4,
+                                [c.foam.max(curl), pigment[1], pigment[2], pigment[3]],
+                            ));
+                        }
+                        last = wave;
                     }
                 }
             }

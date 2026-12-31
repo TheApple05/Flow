@@ -30,6 +30,7 @@ struct Settings {
     style: u8,
     quality: u8,
     effects: [bool; EFFECTS.len()],
+    volume: [u8; crate::soundscape::NAMES.len()],
 }
 impl Default for Settings {
     fn default() -> Self {
@@ -37,6 +38,7 @@ impl Default for Settings {
             style: 1,
             quality: 0,
             effects: [true; EFFECTS.len()],
+            volume: [60, 55, 45, 30, 40, 25],
         }
     }
 }
@@ -56,6 +58,12 @@ impl Settings {
                     .iter()
                     .position(|&s| s == if value == "medium" { "balanced" } else { value })?
                     as u8
+            }
+            _ if key.starts_with("level.") => {
+                let ix = crate::soundscape::NAMES
+                    .iter()
+                    .position(|&s| s == &key[6..])?;
+                self.volume[ix] = value.parse::<u8>().ok().filter(|&v| v <= 100)?;
             }
             _ => self.effects[EFFECTS.iter().position(|&s| s == key)?] = value.parse().ok()?,
         }
@@ -83,6 +91,9 @@ impl Settings {
         );
         for (name, on) in EFFECTS.into_iter().zip(self.effects) {
             let _ = writeln!(out, "{name}={on}");
+        }
+        for (name, gain) in crate::soundscape::NAMES.into_iter().zip(self.volume) {
+            let _ = writeln!(out, "level.{name}={gain}");
         }
         out
     }
@@ -127,6 +138,7 @@ pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
         "flowstyle quality cinematic",
         "flowstyle effect",
         "flowstyle effect <name:word> <enabled:boolean>",
+        "flowstyle volume <name:word> <percent:integer>",
         "flowstyle status",
         "flowstyle reset",
     ] {
@@ -164,6 +176,20 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
         [_, s] if s == "reset" => {
             options = Settings::default();
             "Restored Flow's default appearance".to_owned()
+        }
+        [_, s] if s == "volume" => {
+            let (Some(CommandArgumentValue::String(name)), Some(CommandArgumentValue::Integer(v))) =
+                (cmd.argument("name"), cmd.argument("percent"))
+            else {
+                return "Choose an audio category and 0–100".into();
+            };
+            if options
+                .set(&format!("level.{name}"), &v.to_string())
+                .is_none()
+            {
+                return "Choose fall, surf, creek, spray, bubbles or rainfall and 0–100".into();
+            }
+            format!("Flow · {name} {v}%")
         }
         [_, s] if s == "effect" => {
             let (Some(CommandArgumentValue::String(name)), Some(CommandArgumentValue::Boolean(on))) =
@@ -220,6 +246,19 @@ pub fn selection() -> (&'static str, &'static str) {
 pub fn change(host: &dyn ClientHost, key: &str, value: &str) -> Option<String> {
     let mut client = CLIENT.try_lock().ok()?;
     let mut s = settings(&mut client, host);
+    if key == "volume" {
+        let ix = crate::soundscape::NAMES
+            .iter()
+            .position(|&name| name == value)?;
+        let next = (s.volume[ix] / 20 + 1) % 6 * 20;
+        s.volume[ix] = next;
+        return Some(store_settings(
+            &mut client,
+            host,
+            s,
+            format!("{value}  {next}%"),
+        ));
+    }
     if key == "toggle" {
         let on = !s.enabled(value);
         s.set(value, if on { "true" } else { "false" })?;
@@ -244,6 +283,17 @@ pub fn change(host: &dyn ClientHost, key: &str, value: &str) -> Option<String> {
             STYLES[s.style as usize], QUALITIES[s.quality as usize]
         ),
     ))
+}
+pub fn volume(key: &str) -> u8 {
+    let s = CLIENT
+        .try_lock()
+        .ok()
+        .and_then(|c| c.settings)
+        .unwrap_or_default();
+    crate::soundscape::NAMES
+        .iter()
+        .position(|&name| name == key)
+        .map_or(0, |i| s.volume[i])
 }
 pub fn effect(key: &str) -> bool {
     CLIENT
@@ -1359,6 +1409,71 @@ fn bed(e: &mut RenderLevelStageEvent<'_>) {
     }
 }
 
+pub fn listener() -> Option<crate::soundscape::Listener> {
+    use crate::soundscape::{Emitter, Listener};
+    if !ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let client = CLIENT.try_lock().ok()?;
+    let s = &client.scene;
+    let level = s.level?;
+    let eye = s.eye;
+    let [x, y, z] = eye;
+    if !eye.iter().all(|n| n.is_finite()) || s.side == 0 || s.style == 0 {
+        return None;
+    }
+    let below = s
+        .sample(x.floor() as i32, z.floor() as i32)
+        .is_some_and(|w| w.y > y && w.y - y < f64::from(w.optics.depth));
+    let mut spring = Emitter::default();
+    let mut rain = Emitter::default();
+    let mut best = 0.;
+    let mut closest = 500.;
+    for (i, w) in s.water.iter().enumerate() {
+        let Some(w) = w else { continue };
+        let a = s.origin[0] + (i % s.side) as i32;
+        let b = s.origin[1] + (i / s.side) as i32;
+        let at = [f64::from(a) + 0.5, w.y, f64::from(b) + 0.5];
+        let dist = ((at[0] - x).powi(2) + (at[2] - z).powi(2) + (w.y - y).powi(2)) as f32;
+        if dist < closest {
+            rain = Emitter { at, power: s.storm };
+            closest = dist;
+        }
+        if dist > 400.
+            || s.shore
+                .is_some_and(|area| area.excludes([a, w.y.floor() as i32, b]))
+        {
+            continue;
+        }
+        let height = w.y.fract();
+        let stream = if height > 0.01 && height < 0.84 {
+            0.33
+        } else {
+            0.
+        };
+        let power = s
+            .waves
+            .get(i)
+            .map_or(stream, |wave| {
+                stream + (wave.foam as f32) * 0.51 + (wave.velocity.abs() as f32) * 1.3
+            })
+            .min(1.);
+        let score = power / (1. + 0.04 * dist);
+        if score > best {
+            best = score;
+            spring = Emitter { at, power };
+        }
+    }
+    Some(Listener {
+        level,
+        eye,
+        below,
+        spring,
+        rain,
+        volumes: s.options.volume,
+        cheap: matches!(s.options.quality, 4 | 1),
+    })
+}
 pub fn fog(e: &mut RenderFogEvent<'_>) {
     if e.fog_type != FogType::Water || !ENABLED.load(Ordering::Relaxed) {
         return;
@@ -1400,6 +1515,7 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
     let Client {
         scene, pipeline, ..
     } = &mut *client;
+    scene.eye = e.view.camera;
     if scene.style == 0
         || (scene.ripples.is_empty() && (scene.patches.is_empty() || pipeline.is_none()))
     {
@@ -1423,7 +1539,6 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
         && free > 0
         && !scene.patches.is_empty()
     {
-        scene.eye = e.view.camera;
         scene.sheets((scene.clock as f64 + f64::from(partial)) * 0.05, partial);
         if !scene.highlights.is_empty() {
             let count = free.min(scene.highlights.len());

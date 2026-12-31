@@ -31,3 +31,17 @@ python tools/flow_cove_run.py --disposable --ctl PATH_TO_HORIZON_CTL --socket EN
 ```
 
 The independent public fork tracks upstream Horizon `33bb472d36d08b6a460b86ec57278cc46434f216` for this pass. The development client ran through the published SDK. No engine patch was required for this trial.
+
+## Follow-up checks
+
+[The independent save reader](../../tools/flow_water_check.py) counted 86,610 airborne and 457,304 displaced units at step 442. The saved file had all 1,280 columns flagged for a rescan after a master switch cycle. The next file closed at step 1,728 with 86,285 airborne units, none held and no pending columns. Both files balance internally. A closed restart is a stricter check because it forbids the edit counter changing.
+
+```sh
+python tools/flow_water_check.py AFTER/shore.bin --sealed-against BEFORE/shore.bin
+```
+
+The next development pass adds upper cliff collisions, body displacement and six positional audio channels. The isolated arithmetic tests intercepted all five jets 63 blocks above the pool, removed the bridge and retained the full volume. A footprint covering four columns raised the surface by 0.07 blocks in each. A larger footprint displaced more than four times as much water. Both scenarios balance after the splash.
+
+Audio is generated locally as continuous mono PCM through Horizon's Ambient mixer. The waveform tests found bounded peaks and reduced high-frequency energy underwater for all six sources. This is a synthesis test. Mixer playback, world occlusion and perceived direction still need verification. Use `/flowmenu` → **Water settings** → **Details** → **Sound** or `/flowstyle volume fall 60`. Categories are `fall`, `surf`, `creek`, `spray`, `bubbles` and `rainfall`. Each accepts 0–100.
+
+The development sources type-check against 66610a2 in both configurations. The gameplay manifest also fits `b7fad5b4222906033b3a3621924169e9256b1eee` according to the SDK compatibility checker. A source check does not test a rebuilt archive or the newer runtime.

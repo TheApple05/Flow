@@ -16,6 +16,7 @@ use mod_api::*;
 mod surface;
 mod terrain;
 mod menu;
+mod soundscape;
 
 #[derive(Default)]
 struct Visuals;
@@ -37,6 +38,8 @@ impl Hooks for Visuals {
         "Cargo.toml": files["Cargo.toml"],
         "src/lib.rs": code.encode(),
         "src/terrain.rs": files["src/terrain.rs"],
+        "src/soundscape.rs": files["src/soundscape.rs"].replace(
+            b"pub fn shore(", b"#[allow(dead_code)]\npub fn shore("),
         "src/menu.rs": files["src/menu.rs"].replace(b"pub fn field(", b"#[allow(dead_code)]\npub fn field(")
             .replace(b"pub fn observe(", b"#[allow(dead_code)]\npub fn observe(")
             .replace(b"pub fn replay(", b"#[allow(dead_code)]\npub fn replay("),
@@ -52,7 +55,7 @@ def main():
     args = p.parse_args()
     root = Path(__file__).resolve().parents[1] / "flow"
     paths = [root / "Cargo.toml", root / "horizon-mod.toml", root / "src/lib.rs",
-             root / "src/surface.rs", root / "src/terrain.rs", root / "src/menu.rs",
+             root / "src/surface.rs", root / "src/terrain.rs", root / "src/menu.rs", root / "src/soundscape.rs",
              *(root / "assets").rglob("*")]
     files = client_files({f.relative_to(root).as_posix(): f.read_bytes() for f in paths if f.is_file()})
     args.out.mkdir()

@@ -22,10 +22,14 @@ pub struct Column {
     pub mud: f32,
     pub wet: f32,
     pub q: [f32; 2],
+    // Body volume is a boundary condition, never water in the ledger.
+    pub occupied: f32,
 }
 impl Column {
     pub fn altitude(self) -> f32 {
-        self.bed as f32 + self.mass as f32 / UNIT as f32
+        self.bed as f32
+            + self.mass as f32 / UNIT as f32
+            + self.occupied.min(self.mass as f32 / UNIT as f32)
     }
     pub fn fresh_fraction(self) -> f32 {
         self.fresh as f32 / self.mass.max(1) as f32
@@ -282,8 +286,51 @@ impl Pool {
             .clamp(-18., 18.);
         }
     }
+    /// Intersect the submerged portion of a hull or body with every wet
+    /// footprint cell. Excluding this space raises head and drives real flow.
+    pub fn occupy(&mut self, lo: [f32; 3], hi: [f32; 3], shape: f32) -> f32 {
+        let mut displaced = 0.;
+        let bounds = |k: usize, end: usize| {
+            let a = (lo[k].floor().max(0.) as usize).min(end);
+            let b = (hi[k].ceil().max(0.) as usize).min(end);
+            a..b
+        };
+        let overlap = |k: usize, a: f32, b: f32| (hi[k].min(b) - lo[k].max(a)).max(0.);
+        for z in bounds(2, H) {
+            for x in bounds(0, W) {
+                let c = &mut self.cell[z * W + x];
+                if c.mass == 0 {
+                    continue;
+                }
+                let floor = c.bed as f32;
+                let depth = c.mass as f32 / UNIT as f32;
+                let height = overlap(1, floor, floor + depth);
+                let surface =
+                    overlap(0, x as f32, (x + 1) as f32) * overlap(2, z as f32, (z + 1) as f32);
+                let moved = (height * surface * shape.clamp(0., 1.))
+                    .min((depth * 0.8 - c.occupied).max(0.));
+                c.occupied += moved;
+                displaced += moved;
+            }
+        }
+        displaced
+    }
+    pub fn impact_spray(&mut self, i: usize, speed: f32, size: f32) {
+        let strength = (speed * size.sqrt()).clamp(0., 1.8);
+        let n = (strength * 12.).round() as usize;
+        for j in 0..n {
+            let dir = self.hash(i * 73 + j) * std::f32::consts::TAU;
+            let kick = (1.6 + strength * 3.4) * (0.55 + 0.66 * self.hash(j));
+            self.launch(
+                i,
+                [0.56 * kick * dir.cos(), kick, 0.56 * kick * dir.sin()],
+                (strength * 11.).round() as i32 + 2,
+            );
+        }
+    }
     fn launch(&mut self, i: usize, v: [f32; 3], n: i32) {
-        if self.air.len() >= MAX_AIR || self.cell[i].mass < n * 2 {
+        let reserve = if self.feed.is_some() { 4 * LANES } else { 0 };
+        if self.air.len() >= MAX_AIR - reserve || self.cell[i].mass < n * 2 {
             return;
         }
         let pos = [
@@ -330,13 +377,14 @@ impl Pool {
     }
 
     // Substep long ballistic trajectories so a drop cannot tunnel through a shelf.
-    fn fly(&mut self) {
+    fn fly(&mut self, mut solid: impl FnMut([i32; 3]) -> bool) {
         let mut count = self.air.len();
         while count > 0 {
             count -= 1;
             let mut d = self.air[count];
-            d.age += 1;
-            let steps = (d.v[1].abs() * DT * 2.).ceil().clamp(1., 12.) as u32;
+            d.age = (d.age + 1).min(255);
+            let speed = d.v.into_iter().map(f32::abs).fold(0., f32::max);
+            let steps = (speed * DT * 2.).ceil().clamp(1., 18.) as u32;
             let dt = DT / steps as f32;
             let mut landed = None;
             for _ in 0..steps {
@@ -352,7 +400,41 @@ impl Pool {
                     }
                 }
                 let i = cell_at(d.pos[0], d.pos[2]).expect("bounded parcel");
-                if d.pos[1] > self.cell[i].altitude() && d.age < 255 {
+                if d.pos[1] >= MAX_BED as f32 {
+                    let p = d.pos.map(|v| v.floor() as i32);
+                    if solid(p) {
+                        // A player can bridge the channel at any elevation.
+                        // Deflect laterally at a wall or fan out across a shelf.
+                        // A trapped droplet stays in storage until it can leave.
+                        let vy = d.v[1];
+                        let top = before[1] >= (p[1] + 1) as f32;
+                        d.pos = before;
+                        if d.lane != FREE {
+                            self.impact = before;
+                            self.flow.impacts += 1;
+                        }
+                        d.lane = FREE;
+                        if top {
+                            let theta = (self.hash(count + i) - 0.5) * 3.1;
+                            let out = (vy.abs() * 0.21).clamp(0.8, 6.);
+                            d.pos[1] = (p[1] + 1) as f32 + 0.003;
+                            d.v = [
+                                (d.v[0] * 0.7 + theta.sin() * out).clamp(-8., 8.),
+                                (vy.abs() * 0.07).min(2.4),
+                                (d.v[2] * 0.7 + theta.cos() * out).clamp(-8., 8.),
+                            ];
+                        } else {
+                            for k in [0, 2] {
+                                if before[k].floor() as i32 != p[k] {
+                                    d.v[k] *= -0.6;
+                                }
+                            }
+                            d.v[1] = vy.clamp(-35., 0.);
+                        }
+                        break;
+                    }
+                }
+                if d.pos[1] > self.cell[i].altitude() {
                     continue;
                 }
                 if self.cell[i].mass < UNIT / 16 && d.age < 212 {
@@ -452,14 +534,18 @@ impl Pool {
             }
         }
     }
+    #[cfg(test)]
     pub fn tick(&mut self) {
+        self.tick_with(|_| false);
+    }
+    pub fn tick_with(&mut self, solid: impl FnMut([i32; 3]) -> bool) {
         self.step = self.step.wrapping_add(1);
         self.release();
         self.edges();
         if self.feed.is_some() && (self.ocean || self.stored() < (N as i64 * UNIT as i64 * 8)) {
             self.fall();
         }
-        self.fly();
+        self.fly(solid);
         self.whitewater();
         if self.rain > 0. || self.evaporation > 0. {
             for i in 0..N {
@@ -536,6 +622,28 @@ mod tests {
         assert!(p.air.is_empty());
     }
     #[test]
+    fn submersion_raises_head_without_crediting_phantom_water() {
+        let mut p = tank(2);
+        let start = p.stored();
+        let lo = [15.5, -0.7, 13.5];
+        let hi = [16.5, 1.2, 14.5];
+        let small = p.occupy(lo, hi, 0.4);
+        assert!((small - 0.28).abs() < 1e-5);
+        let i = 14 * W + 16;
+        let first = p.cell[i].altitude();
+        assert!((first - 0.07).abs() < 1e-5);
+        p.tick();
+        assert!(p.cell[i].mass < 2 * UNIT);
+        for c in &mut p.cell {
+            c.occupied = 0.;
+        }
+        assert!(p.occupy([14., -1., 12.], hi, 0.6) > small * 4.);
+        p.impact_spray(i, 1.1, 1.);
+        assert!(!p.air.is_empty());
+        assert_eq!(p.stored(), start);
+        assert_eq!(p.error(), 0);
+    }
+    #[test]
     fn a_sub_eighth_drop_joins_the_right_pool() {
         let mut p = tank(1);
         p.launch(43, [4., 2., 0.], 11);
@@ -581,6 +689,28 @@ mod tests {
         }
         assert_eq!(p.flow.supplied, after);
         assert_eq!(p.stored(), closed);
+    }
+    #[test]
+    fn high_bridge_splits_curtain_then_releases_the_retained_water() {
+        let mut scene = tank(2);
+        scene.feed = Some([15, 112, 2]);
+        let obstruction =
+            |[x, y, z]: [i32; 3]| (9..22).contains(&x) && y == 62 && (3..12).contains(&z);
+        for _ in 0..81 {
+            scene.tick_with(obstruction);
+        }
+        assert!(scene.impact[1] >= 63.);
+        assert!(scene.air.iter().any(|d| d.lane == FREE && d.pos[1] >= 63.));
+        assert!(!scene.air.iter().any(|d| d.lane != FREE && d.pos[1] < 63.));
+        assert_eq!(scene.error(), 0);
+        scene.feed = None;
+        let stored = scene.stored();
+        for _ in 0..340 {
+            scene.tick();
+        }
+        assert_eq!(scene.stored(), stored);
+        assert_eq!(scene.error(), 0);
+        assert!(scene.air.iter().all(|d| d.pos[1] < 10.));
     }
     #[test]
     fn rock_intercepts_and_splits_the_jet() {

@@ -192,6 +192,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
             bed,
             mass,
             fresh,
+            occupied: 0.,
             foam: r.real(0., 1.001)?,
             mud: r.real(0., 1.001)?,
             wet: r.real(0., 1.001)?,

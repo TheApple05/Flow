@@ -17,6 +17,7 @@ enum Page {
     Experiments,
     Sky,
     Optics,
+    Audio,
     Water,
     Developer,
 }
@@ -219,6 +220,16 @@ const WATER: &[Button] = &[
     ("quality/high", "High"),
     ("quality/cinematic", "Cinematic"),
 ];
+const AUDIO: &[Button] = &[
+    ("volume/fall", "Falls"),
+    ("volume/surf", "Surf"),
+    ("volume/creek", "Creeks"),
+    ("volume/spray", "Spray"),
+    ("volume/bubbles", "Bubbles"),
+    ("volume/rainfall", "Rain"),
+    ("reset", "Reset all"),
+    ("water", "Appearance"),
+];
 const OPTICS: &[Button] = &[
     ("toggle/foam", "Foam"),
     ("toggle/spray", "Spray"),
@@ -241,6 +252,7 @@ impl Page {
             Self::Experiments => "Experiment",
             Self::Sky => "Weather & light",
             Self::Optics => "Water details",
+            Self::Audio => "Sound",
             Self::Water => "Water settings",
             Self::Developer => "Developer",
         }
@@ -252,6 +264,7 @@ impl Page {
             Self::Experiments => EXPERIMENT,
             Self::Sky => SKY,
             Self::Optics => OPTICS,
+            Self::Audio => AUDIO,
             Self::Water => WATER,
             Self::Developer => DEVELOPER,
         }
@@ -264,7 +277,8 @@ impl Page {
         };
         match self {
             Self::Water => [home, ("optics", "Details"), ("exit", "Done")],
-            Self::Optics => [("water", "Water"), ("reset", "Reset"), ("exit", "Done")],
+            Self::Optics => [("water", "Water"), ("audio", "Sound"), ("exit", "Done")],
+            Self::Audio => [home, ("optics", "Details"), ("exit", "Done")],
             Self::Developer => [
                 if world { home } else { ("water", "Water") },
                 ("optics", "Details"),
@@ -288,6 +302,9 @@ pub fn widgets(h: &dyn ClientHost, e: &mut ScreenWidgetsEvent<'_>) {
     for (n, &(id, label)) in g.page.buttons().iter().enumerate() {
         let mut text = label.to_string();
         if let Some((key, value)) = id.split_once('/') {
+            if key == "volume" {
+                text = format!("{label}  {}%", surface::volume(value));
+            }
             if key == "toggle" {
                 text = format!(
                     "{}  {}",
@@ -339,7 +356,7 @@ pub fn click(h: &dyn ClientHost, e: &ScreenWidgetClickEvent<'_>) -> Option<bool>
     g.pending = Some(e.id.to_owned());
     Some(true)
 }
-pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderPostEvent<'_>) {
+pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
     if h.mod_screen() != Some(MOD) {
         return;
     }
@@ -361,6 +378,10 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderPostEvent<'_>) {
             Page::Experiments => "Visit the gate before operating it.".into(),
             Page::Sky => "Changes the showcase for everyone.".into(),
             Page::Developer => "Render interval in milliseconds".into(),
+            Page::Audio => format!(
+                "{} active sources  ·  click to change",
+                crate::soundscape::active()
+            ),
             Page::Water | Page::Optics => {
                 let (s, q) = surface::selection();
                 format!("{s}  /  {q}   ·   Local appearance")
@@ -467,6 +488,7 @@ pub fn tick(h: &mut dyn ClientHost) {
         "experiments" => Some(Page::Experiments),
         "sky" => Some(Page::Sky),
         "optics" => Some(Page::Optics),
+        "audio" => Some(Page::Audio),
         "water" => Some(Page::Water),
         "developer" => Some(Page::Developer),
         _ => None,

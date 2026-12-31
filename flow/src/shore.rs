@@ -7,7 +7,7 @@ pub mod view;
 
 use crate::surf::{Column, H, MAX_BED, MIN_BED, N, Pool, UNIT, W, cell_at};
 use mod_api::*;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
 
 type Pos = [i32; 3];
@@ -29,6 +29,8 @@ pub struct Shore {
     pub pool: Pool,
     enabled: bool,
     dirty: BTreeSet<usize>,
+    // Only cells traced by falling water, rebuilt from loaded blocks on restore.
+    obstacles: BTreeMap<Pos, bool>,
     offset: usize,
     waiting: Option<Pos>,
     fault: bool,
@@ -56,6 +58,7 @@ impl Shore {
             pool,
             enabled: true,
             dirty: BTreeSet::new(),
+            obstacles: BTreeMap::new(),
             waiting: None,
             fault: false,
             writes: 0,
@@ -102,6 +105,11 @@ impl Shore {
     pub fn touch(&mut self, p: Pos) {
         if let Some(i) = self.local(p) {
             self.dirty.insert(i);
+        }
+    }
+    pub fn invalidate(&mut self, p: Pos) {
+        if p[1] >= self.origin[1] + MAX_BED {
+            self.obstacles.remove(&p);
         }
     }
     fn column(
@@ -194,7 +202,7 @@ impl Shore {
             "active"
         };
         format!(
-            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?}",
+            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={}",
             p.step,
             p.stored(),
             f.start,
@@ -220,7 +228,8 @@ impl Shore {
             self.waiting,
             self.dirty.len(),
             p.held.iter().map(|v| i64::from(v.1)).sum::<i64>(),
-            p.impact.map(|v| (v * 100.).round() as i32)
+            p.impact.map(|v| (v * 100.).round() as i32),
+            (p.cell.iter().map(|c| c.occupied).sum::<f32>() * 1_000_000.).round() as u32
         )
     }
     fn write(&self, h: &dyn ServerHost) -> bool {
@@ -475,6 +484,9 @@ impl Shore {
         }
     }
     fn entities(&mut self, h: &mut dyn ServerHost, level: LevelRef) {
+        for c in &mut self.pool.cell {
+            c.occupied = 0.;
+        }
         let [x, y, z] = self.origin.map(f64::from);
         let Some(list) = level.entities_in(h, [x, y - 8., z], [x + W as f64, y + 7., z + H as f64])
         else {
@@ -513,6 +525,23 @@ impl Shore {
             }
             let velocity = c.velocity();
             let area = ((hi[0] - lo[0]) * (hi[2] - lo[2])).clamp(0.05, 6.);
+            let occupants = if boat {
+                e.passengers(h).map_or(0, |v| v.len().min(4))
+            } else {
+                0
+            };
+            let shape = if boat {
+                0.49 + occupants as f32 * 0.085
+            } else if drop {
+                0.29
+            } else {
+                0.39
+            };
+            let local = |p: [f64; 3]| [(p[0] - x) as f32, (p[1] - y) as f32, (p[2] - z) as f32];
+            let moved = self.pool.occupy(local(lo), local(hi), shape);
+            if moved > 0. && v[1] < -0.15 && depth < (hi[1] - lo[1]).max(0.22) {
+                self.pool.impact_spray(i, (-v[1]) as f32, area as f32);
+            }
             let speed = (v[0].hypot(v[2]) + 0.7 * v[1].abs()).min(1.);
             if speed > 0.035 && self.pool.step.is_multiple_of(2) {
                 self.pool.disturb(
@@ -539,7 +568,8 @@ impl Shore {
                         }
                     }
                 }
-                push[1] = (sum * 0.01 - v[1] * 0.14).clamp(-0.028, 0.036);
+                push[1] =
+                    (sum * 0.01 - v[1] * 0.14 - occupants as f64 * 0.002).clamp(-0.028, 0.036);
             } else if drop {
                 if let Some(item) = h.item_entity(e).and_then(|o| o.stack(h)) {
                     let density = crate::forces::density(&item.item().id(h));
@@ -617,8 +647,25 @@ impl Shore {
         } else {
             0.
         };
-        self.pool.tick();
         self.entities(h, level);
+        if self.obstacles.len() > 4096 {
+            self.obstacles.clear();
+        }
+        let obstacles = &mut self.obstacles;
+        self.pool.tick_with(|[x, y, z]| {
+            let pos = [a + x, b + y, c + z];
+            if let Some(solid) = obstacles.get(&pos) {
+                return *solid;
+            }
+            let Some(block) = level.block_state(h, pos) else {
+                return true;
+            };
+            let solid = palette.units(block).is_none()
+                && !palette.air.contains(&block.block())
+                && !palette.plants.contains(&block.block());
+            obstacles.insert(pos, solid);
+            solid
+        });
         if self.pool.error() != 0 {
             self.fault = true;
             return;
