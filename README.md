@@ -1,3 +1,13 @@
+# Flow
+
+Experimental water physics for Horizon, built as a native mod. The goal is a draining reservoir, a working pressure fountain and a waterfall that survives a world restart.
+
+**Development in progress** · [Roadmap and evidence](FLOW-ROADMAP.md) · [Full specification](Flow.md) · [Releases](https://github.com/TheApple05/Flow/releases)
+
+The `flow` branch carries the mod. The `main` branch tracks [upstream Horizon](https://github.com/horizon-rust/horizon). This is an independent Git fork with Horizon history. It is not an official Horizon distribution. The Horizon installation links below cover the base game. Only use Flow packages from this project's releases and test experimental builds on disposable worlds.
+
+---
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/media/readme/title-dark.png">
