@@ -1,0 +1,99 @@
+//! The world already saves each water level. Only the simulation boundary and
+//! intentional sources need a second record. Never guess a spring from a bucket.
+use crate::hydraulics::Pos;
+use std::collections::BTreeMap;
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Region {
+    pub min: Pos,
+    pub max: Pos,
+    pub enabled: bool,
+    // A spring adds up to eight units. An ocean boundary may also take water back.
+    pub sources: BTreeMap<Pos, u8>,
+}
+
+impl Region {
+    pub fn new(a: Pos, b: Pos) -> Option<Self> {
+        let min = std::array::from_fn(|i| a[i].min(b[i]));
+        let max = std::array::from_fn(|i| a[i].max(b[i]));
+        let mut count = 1_i64;
+        for i in 0..3 {
+            if min[i] < -29999984 || max[i] > 29999984 {
+                return None;
+            }
+            count *= i64::from(max[i]) - i64::from(min[i]) + 1;
+            if count > 4096 {
+                return None;
+            }
+        }
+        if min[1] < -64 || max[1] > 319 {
+            return None;
+        }
+        Some(Self {
+            min,
+            max,
+            enabled: true,
+            sources: BTreeMap::new(),
+        })
+    }
+    pub fn contains(&self, p: Pos) -> bool {
+        (0..3).all(|i| (self.min[i]..=self.max[i]).contains(&p[i]))
+    }
+    pub fn cells(&self) -> impl Iterator<Item = Pos> + use<> {
+        let [x0, y0, z0] = self.min;
+        let [x1, y1, z1] = self.max;
+        (x0..=x1).flat_map(move |x| (z0..=z1).flat_map(move |z| (y0..=y1).map(move |y| [x, y, z])))
+    }
+    pub fn encode(&self) -> Vec<u8> {
+        let mut data = vec![1, u8::from(self.enabled)];
+        fn put(data: &mut Vec<u8>, p: Pos) {
+            for x in p {
+                data.extend(x.to_le_bytes());
+            }
+        }
+        put(&mut data, self.min);
+        put(&mut data, self.max);
+        for (&p, &rate) in &self.sources {
+            put(&mut data, p);
+            data.push(rate);
+        }
+        data
+    }
+    pub fn decode(data: &[u8]) -> Option<Self> {
+        if !(26..=26 + 13 * 128).contains(&data.len())
+            || data[0] != 1
+            || data[1] > 1
+            || !(data.len() - 26).is_multiple_of(13)
+        {
+            return None;
+        }
+        fn pos(d: &[u8]) -> Pos {
+            std::array::from_fn(|i| i32::from_le_bytes(d[i * 4..i * 4 + 4].try_into().unwrap()))
+        }
+        let mut r = Self::new(pos(&data[2..]), pos(&data[14..]))?;
+        r.enabled = data[1] != 0;
+        for d in data[26..].chunks_exact(13) {
+            let p = pos(d);
+            if !r.contains(p) || d[12] > 8 || r.sources.insert(p, d[12]).is_some() {
+                return None;
+            }
+        }
+        Some(r)
+    }
+}
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn world_settings_roundtrip_and_invalid_input() {
+        let mut r = Region::new([1, 0, -5], [-1, 2, 8]).unwrap();
+        r.enabled = false;
+        r.sources.insert([1, 1, 0], 3);
+        assert_eq!(r.cells().count(), 126);
+        let d = r.encode();
+        assert_eq!(Region::decode(&d), Some(r));
+        assert_eq!(Region::decode(&d[..d.len() - 1]), None);
+        assert!(Region::new([i32::MIN; 3], [i32::MAX; 3]).is_none());
+        assert!(Region::new([0; 3], [15, 16, 15]).is_none());
+    }
+}
