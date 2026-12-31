@@ -892,6 +892,26 @@ impl WaterScene {
     }
 }
 
+pub fn incoming(pulses: &[([f64; 3], f64)]) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
+    let Ok(mut client) = CLIENT.lock() else {
+        return;
+    };
+    let scene = &mut client.scene;
+    if !scene.options.enabled("ripples") || scene.side == 0 {
+        return;
+    }
+    for &([x, y, z], strength) in pulses {
+        if let Some(wet) = scene.sample(x.floor() as i32, z.floor() as i32)
+            && (wet.y - y).abs() < 0.95
+        {
+            scene.pulse([x, wet.y, z], strength);
+        }
+    }
+}
+
 pub fn tick(host: &mut dyn ClientHost) {
     if !ENABLED.load(Ordering::Relaxed) {
         return;

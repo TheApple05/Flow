@@ -8,6 +8,7 @@ mod forces;
 mod frost;
 mod hydraulics;
 mod menu;
+mod policy;
 mod region;
 mod reserve;
 mod shore;
@@ -16,7 +17,9 @@ mod soundscape;
 mod surf;
 mod surface;
 mod surge;
+mod survey;
 mod terrain;
+mod wakes;
 mod world;
 use hydraulics::Pos;
 use mod_api::*;
@@ -97,7 +100,7 @@ fn configure(
                 r.effects &= !bit;
             }
         }
-        "spring" | "ocean" | "seep" | "remove" => {
+        "spring" | "ocean" | "seep" | "remove" | "rate" => {
             let p = point(cmd, "pos")
                 .filter(|&p| r.contains(p))
                 .ok_or("Position outside region")?;
@@ -111,6 +114,14 @@ fn configure(
                     p,
                     match action {
                         "spring" => 4,
+                        "rate" => match cmd.argument("rate") {
+                            Some(CommandArgumentValue::Integer(n)) if (1..=8).contains(n) => {
+                                *n as u8
+                            }
+                            _ => {
+                                return Err("Use a supply rate of 1 to 8 eighths every four ticks");
+                            }
+                        },
                         "seep" => cycle::SEEP,
                         _ => 0,
                     },
@@ -163,7 +174,21 @@ impl FlowMod {
         if action == "show" {
             return self.showcase.lock().unwrap().run(&mut s, host, cmd);
         }
-        if s.shore.is_some() && s.region.is_none() && !matches!(action, "region" | "auto")
+        if matches!(
+            action,
+            "preview" | "inspect" | "feed" | "keep" | "release" | "kept" | "mode" | "rules"
+        ) {
+            return s.survey(host, cmd, action);
+        }
+        if action == "shore" && point(cmd, "origin").is_some_and(|p| s.policy.blocks_shore(p)) {
+            return Err("Shore overlaps a protected build");
+        }
+        if !s.policy.mode.physical() && !matches!(action, "status" | "apply" | "adopt") {
+            return Err("This world preserves vanilla mechanics. Use /flow mode or /flow adopt");
+        }
+        if s.shore.is_some()
+            && s.region.is_none()
+            && !matches!(action, "region" | "auto" | "adopt" | "apply")
             || matches!(
                 action,
                 "shore" | "unshore" | "surf" | "fall" | "dryfall" | "tide" | "waves" | "splash"
@@ -199,6 +224,9 @@ impl FlowMod {
             let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
                 return Err("Use true or false");
             };
+            if s.policy.protected(p) && *enabled {
+                return Err("This point has vanilla protection");
+            }
             if s.region
                 .as_ref()
                 .is_some_and(|r| r.enabled && r.contains(p))
@@ -217,6 +245,9 @@ impl FlowMod {
         }
         if action == "wake" {
             let p = point(cmd, "pos").ok_or("Missing position")?;
+            if s.policy.protected(p) {
+                return Err("This point has vanilla protection");
+            }
             if !s.automatic {
                 return Err("First use /flow auto true on a disposable world");
             }
@@ -228,11 +259,31 @@ impl FlowMod {
         }
         let mut automatic = s.automatic;
         let mut paused = s.paused;
+        let mut policy = s.policy.clone();
         let next = match action {
+            "apply" => {
+                let (mode, next) = s.apply_mode(cmd)?;
+                automatic = false;
+                paused = false;
+                policy.mode = mode;
+                next
+            }
+            "adopt" => {
+                let (mode, site) = s.adopt(host, cmd)?;
+                automatic = false;
+                paused = false;
+                policy.mode = mode;
+                Some(site)
+            }
             "auto" => {
                 let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
                     return Err("Use true or false");
                 };
+                if *enabled && s.other.is_some() {
+                    return Err(
+                        "Finish the showcase experiments before enabling automatic physics",
+                    );
+                }
                 automatic = *enabled;
                 paused = false;
                 s.region.clone()
@@ -260,7 +311,15 @@ impl FlowMod {
                 "Return to this region and release any sealed displacement before replacing it",
             );
         }
-        if action == "region"
+        if action == "apply" && !policy.mode.physical() && s.basin.pending() {
+            return Err(
+                "Return to the region and release stored displacement before changing physics",
+            );
+        }
+        if next.as_ref().is_some_and(|r| policy.overlaps(r)) {
+            return Err("This area includes a protected build. Choose a separate region");
+        }
+        if matches!(action, "region" | "adopt")
             && s.other
                 .as_ref()
                 .is_some_and(|v| v.basin.pending() || v.region.as_ref().is_some_and(|r| r.enabled))
@@ -269,14 +328,14 @@ impl FlowMod {
                 "The showcase gates have active water. Settle both sites and disable before selecting another region",
             );
         }
-        let mut data = vec![3, u8::from(automatic) | (u8::from(paused) << 1)];
+        if action == "effect" {
+            policy.mode = policy::Mode::Custom;
+        }
+        let data = policy.encode(automatic, paused, next.as_ref());
         if let Some(a) = &s.shore
             && (automatic || next.as_ref().is_some_and(|r| a.overlaps(r)))
         {
             return Err("Choose a separate region or /flow unshore before changing simulations");
-        }
-        if let Some(region) = &next {
-            data.extend(region.encode());
         }
         let previous = if matches!(action, "disable" | "enable")
             && let Some(shore) = &mut s.shore
@@ -300,7 +359,10 @@ impl FlowMod {
         {
             shore.relinquish(host);
         }
-        if action == "region" {
+        s.review = None;
+        s.pending_mode = None;
+        s.policy = policy;
+        if matches!(action, "region" | "adopt") {
             s.other = None;
         }
         if matches!(action, "enable" | "disable")
@@ -414,6 +476,17 @@ impl Hooks for FlowMod {
     fn register_commands(&self, _: &mut dyn ServerHost, e: &mut RegisterCommandsEvent<'_>) {
         for usage in [
             "flow region <min:block_pos> <max:block_pos>",
+            "flow preview <min:block_pos> <max:block_pos>",
+            "flow inspect <index:integer>",
+            "flow adopt <mode:word>",
+            "flow mode <mode:word>",
+            "flow apply <mode:word>",
+            "flow rules",
+            "flow keep",
+            "flow kept <index:integer>",
+            "flow release <pos:block_pos>",
+            "flow feed <index:integer>",
+            "flow rate <pos:block_pos> <rate:integer>",
             "flow status",
             "flow shore <origin:block_pos>",
             "flow show <action:word>",
@@ -472,6 +545,8 @@ impl Hooks for FlowMod {
             Ok(None) => {}
             Ok(Some(shore))
                 if !sim.automatic
+                    && sim.policy.mode.physical()
+                    && !sim.policy.blocks_shore(shore.origin)
                     && !sim.paused
                     && !sim.region.as_ref().is_some_and(|r| shore.overlaps(r)) =>
             {
@@ -542,6 +617,7 @@ impl Hooks for FlowMod {
             // Do not re-create bucket pickups, falling columns, frozen
             // water, waterlogged placements or replacement fluids.
             if s.automatic
+                && !s.policy.protected(p)
                 && !matches!(
                     e.cause,
                     BlockChangeCause::Fluid
@@ -594,6 +670,16 @@ impl Hooks for FlowMod {
             let mut s = self.simulation.lock().unwrap();
             self.showcase.lock().unwrap().tick(&mut s, h, e.level);
             s.update(h, e.level);
+            if !s.fault
+                && (s.policy.mode == policy::Mode::Enhanced
+                    || s.automatic
+                    || s.region.as_ref().is_some_and(|r| r.enabled)
+                    || s.shore.as_ref().is_some_and(|r| r.active()))
+                && let Some(tick) = e.level.game_time(h)
+                && tick.rem_euclid(4) == 0
+            {
+                wakes::share(h, e.level, tick as u64);
+            }
         }
     }
 }

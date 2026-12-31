@@ -30,6 +30,9 @@ impl IPayloadHandler for Receive {
         _: &mut dyn IPayloadContext,
     ) -> Result<(), PayloadHandleError> {
         let fail = || PayloadHandleError::Failed("Invalid Flow shore message".into());
+        if let Some(valid) = crate::wakes::consume(&bytes.0) {
+            return valid.then_some(()).ok_or_else(fail);
+        }
         if bytes.0 == [0] {
             clear();
             return Ok(());

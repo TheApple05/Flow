@@ -135,6 +135,8 @@ impl Showcase {
         }
         if self.initial
             && !s.fault
+            && s.policy.mode.physical()
+            && !s.policy.blocks_shore([-16, 63, -12])
             && s.shore.is_none()
             && s.region.is_none()
             && !s.automatic
@@ -305,6 +307,9 @@ fn operate_gate(
     let panel = h.block_state_id(material).ok_or("Missing gate material")?;
     let palette = Palette::new(h).ok_or("Missing water states")?;
     let mut region = Region::new(min, max).ok_or("Invalid tank")?;
+    if !s.policy.mode.physical() || s.policy.overlaps(&region) {
+        return Err("The current world rules protect this site");
+    }
     if s.automatic || s.paused || s.shore.as_ref().is_some_and(|v| v.overlaps(&region)) {
         return Err("Conflicting simulation. Release that area first");
     }
@@ -372,8 +377,7 @@ fn operate_gate(
         return Err("Full reservoir. No displaced water can fit");
     }
     let flags = BlockUpdateFlags::CLIENTS | BlockUpdateFlags::KNOWN_SHAPE;
-    let mut data = vec![3, 0];
-    data.extend(region.encode());
+    let data = s.policy.encode(false, false, Some(&region));
     let mut applied = 0;
     for &(p, b, new) in &edits {
         if level.block_state(h, p) != Some(b)

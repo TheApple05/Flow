@@ -78,6 +78,8 @@ The numbered links below cover all 41 [design decisions](Flow.md). Each row give
 
 **Protect existing worlds before broad activation.** Start from copies of old generated terrain and player builds. Save a before-and-after source map, expected routes, storage, compatibility choices and rollback instructions. Prove an ambiguous fountain survives the preview unchanged. A depleted pool and a protected stream must be distinguishable after a restart.
 
+Development builds include a [read-only supply preview and local exceptions](flow-proof/cove/supplies.md) and [two independently stored basins](flow-proof/cove/README.md#continuing-a-dam-beyond-the-player). The isolated graph and hydraulics suite passed 15 tests. The live [conversion scenario](tools/flow_review.py), remote chunk lifetime and a real old-world recovery are separate checks. Keep broad automatic physics off on existing builds.
+
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |
 | [11 Persistent supplies](Flow.md#11-protect-the-supply-of-existing-flows) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/coverage.md#water-model) | Test a natural spring, stream, river, cave flow, waterfall and player fountain through drought, diversion, damming, release and reload. Remove one protection independently. Confirm a drained pond stays empty. |

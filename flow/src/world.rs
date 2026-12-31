@@ -11,6 +11,9 @@ use std::collections::{BTreeMap, BTreeSet};
 
 #[derive(Default)]
 pub struct Simulation {
+    pub policy: crate::policy::Policy,
+    pub review: Option<crate::policy::Review>,
+    pub pending_mode: Option<(Option<EntityRef>, crate::policy::Mode)>,
     // The showcase has two independent experiments. Either may be visited
     // while the other continues at a distance, sharing only the server clock.
     pub other: Option<Box<Simulation>>,
@@ -49,7 +52,7 @@ pub struct Palette {
     pub(crate) levels: Vec<BlockState>,
     pub(crate) air: [BlockKey; 2],
     pub(crate) plants: [BlockKey; 4],
-    falling: Vec<BlockState>,
+    pub(crate) falling: Vec<BlockState>,
 }
 impl Palette {
     pub(crate) fn new(host: &dyn ServerHost) -> Option<Self> {
@@ -128,6 +131,7 @@ fn commit(
 
 impl Simulation {
     pub fn decode(data: &[u8]) -> Option<Self> {
+        let (policy, data) = crate::policy::Policy::decode(data)?;
         let (flags, bytes) = match data {
             [3, f @ 0..=2, body @ ..] => (*f, body),
             [1 | 2, ..] => (0, data),
@@ -138,7 +142,14 @@ impl Simulation {
         } else {
             Some(Region::decode(bytes)?)
         };
+        if region.as_ref().is_some_and(|r| policy.overlaps(r))
+            || (!policy.mode.physical()
+                && (flags != 0 || region.as_ref().is_some_and(|r| r.enabled)))
+        {
+            return None;
+        }
         Some(Self {
+            policy,
             region,
             automatic: flags == 1,
             paused: flags == 2,
@@ -162,6 +173,9 @@ impl Simulation {
     }
 
     pub fn touch(&mut self, pos: Pos) -> bool {
+        if self.policy.protected(pos) {
+            return false;
+        }
         if self.other.as_mut().is_some_and(|s| s.touch(pos)) {
             return true;
         }
@@ -294,6 +308,7 @@ impl Simulation {
                 && r.max == next.max
         }) {
             *self = Self {
+                policy: std::mem::take(&mut self.policy),
                 other: self.other.take(),
                 automatic: self.automatic,
                 paused: self.paused,
@@ -362,6 +377,7 @@ impl Simulation {
                 let prior = self.reserve.units();
                 self.reserve.settle(|p, n| {
                     if !(-64..320).contains(&p[1])
+                        || self.policy.protected(p)
                         || self
                             .region
                             .as_ref()
@@ -396,10 +412,11 @@ impl Simulation {
                 if !(-64..320).contains(&p[1]) {
                     return Cell::Solid;
                 }
-                if self
-                    .region
-                    .as_ref()
-                    .is_some_and(|r| r.enabled && r.contains(p))
+                if self.policy.protected(p)
+                    || self
+                        .region
+                        .as_ref()
+                        .is_some_and(|r| r.enabled && r.contains(p))
                 {
                     return Cell::Protected;
                 }
@@ -667,7 +684,11 @@ impl Simulation {
             let (config, saved) =
                 body.split_at_checked(u16::from_le_bytes(len.try_into().ok()?) as usize)?;
             let r = Region::decode(config)?;
-            if !crate::showcase::fixture(&r) || r.min == current.min {
+            if !crate::showcase::fixture(&r)
+                || r.min == current.min
+                || self.policy.overlaps(&r)
+                || !self.policy.mode.physical()
+            {
                 return None;
             }
             let mut other = Box::new(Self {
