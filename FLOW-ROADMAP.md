@@ -1,6 +1,6 @@
 # Flow roadmap
 
-[Specification](Flow.md) · [Upstream](https://github.com/horizon-rust/horizon) · [Flow history](https://github.com/TheApple05/Flow/commits/flow)
+[Specification](Flow.md) · [Detailed acceptance checklist](flow-proof/coverage.md) · [Upstream](https://github.com/horizon-rust/horizon) · [Flow history](https://github.com/TheApple05/Flow/commits/flow)
 
 | Stage | Status | Required proof |
 | --- | --- | --- |
@@ -31,3 +31,4 @@
 
 - [Alpha 3 gameplay source](https://github.com/TheApple05/Flow/commit/403312a2796c0264bc304366f0e7691b93bff6d0) passed 52 automated tests. [Gameplay evidence](flow-proof/alpha3/README.md) covers survival buckets, freezing, recharge, the natural sea, moving a boat, restarting a sealed canal, server export and visual-only support on a stock server. The release retains the signed SDK pin above. The mod packages themselves are unsigned. Source integration through upstream `b55a7229915369cf5f72fa45b8edf10171eeaf15` is separate from the runtime pin.
 - The earlier [renderer benchmark](flow-proof/uncapped.md) used `9ffbf73da5a8fd80e6f331f3a1ffd60838d2b879`. The subsequent change gives active automatic flows priority for four of every five updates. The measured scenes used a selected region with automatic simulation off. The queue is bounded and heavy world activity can still delay updates. No performance parity has been established.
+- [Public alpha 3 release](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3) at `c390d4f57993232934afe0ba56fac251f9b4dbcf`. [Download checks](flow-proof/alpha3/README.md#public-download-verification) passed in two new instances. A stock client reopened a save copy after removal. The [15-run public package comparison](flow-proof/uncapped.md#published-alpha-3) measured a 25.16% average FPS loss closed and 24.49% opening. No universal performance or final release claim.

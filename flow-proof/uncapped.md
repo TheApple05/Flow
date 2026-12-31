@@ -1,6 +1,37 @@
 # Uncapped performance
 
-**The zero-loss target failed on this scene.** [Raw samples](alpha2-uncapped.jsonl) · [Driver](../tools/flow_perf.py) · [Report generator](../tools/flow_report.py) · [Criteria](performance.md)
+**The zero-loss target failed on this scene.** See also the [acceptance checklist](coverage.md).
+
+## Published alpha 3
+
+[15 measurements](alpha3/public-bench.jsonl) · [Stock camera](alpha3/bench-stock.png) · [Flow camera](alpha3/bench-flow.png) · [Test procedure and thresholds](performance.md)
+
+The gameplay package from [the public release](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3) was SHA-256 verified and installed into a fresh instance. The launcher selected the existing matching native group. All three conditions ran on Windows 26.4.1 nightly 66610a2 with the same RTX 3090, Vulkan, 960 × 540 offscreen view, four chunks, four logical processors and unlocked frames. Each of five rounds rotated the three conditions. Each process started from its own disposable world. Six seconds closed and six seconds opening per trial. The disabled build used both `/flow disable` and `/flowstyle off`.
+
+| Scene | Mode | Mean FPS ± sample SD | Mean 1% low | Mean p99 ms | Worst frame ms |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Closed | Stock | 3,556 ± 77 | 1,154 | 0.606 | 2.80 |
+| Closed | Disabled | 2,738 ± 43 | 917 | 0.791 | 9.80 |
+| Closed | Flow | 2,661 ± 76 | 916 | 0.826 | 3.79 |
+| Opening | Stock | 3,531 ± 126 | 1,027 | 0.677 | 8.49 |
+| Opening | Disabled | 2,774 ± 83 | 997 | 0.769 | 4.51 |
+| Opening | Flow | 2,661 ± 120 | 908 | 0.837 | 3.52 |
+
+Average paired FPS differences from stock were **−25.16% closed** (95% t interval −26.09% to −24.23%) and **−24.49% opening** (−31.82% to −17.16%). The disabled build lost 22.96% and 21.35%. Much of the gap is present even with water simulation and shading turned off. See the [empty control](#empty-native-control) for the limits of attribution. These are light-scene measurements, not a prediction for other scenes or devices.
+
+| Process | Mean working set after both timers | Mean peak since startup | Range of peaks |
+| --- | ---: | ---: | ---: |
+| Stock | 471.9 MiB | 583.6 MiB | 545.8–618.2 MiB |
+| Disabled | 515.0 MiB | 573.6 MiB | 560.5–578.0 MiB |
+| Flow | 522.3 MiB | 573.8 MiB | 563.7–581.1 MiB |
+
+Windows working set includes the integrated server. It excludes separate graphics memory and does not isolate allocator overhead. It was sampled after both timers stopped. Every Flow opening had water in the second basin, 800 eighths conserved and zero inflow. The same read on stock and disabled summed to 911 in every trial. The difference in water behavior makes the closed scene the cleaner comparison. A matched server tick and network benchmark is outstanding.
+
+Use the [updated driver](../tools/flow_perf.py) and [report generator](../tools/flow_report.py) on the development branch to capture the memory fields. The older copy in the release archive measures the same frames and volume without the added memory sample.
+
+## Alpha 2
+
+[Raw samples](alpha2-uncapped.jsonl) · [Driver](../tools/flow_perf.py) · [Report generator](../tools/flow_report.py) · [Criteria](performance.md)
 
 The mod is the publicly released alpha 2, commit `bdc937fb9f1c56653301c9f7257956afba901e05`. Both launcher versions use nightly 66610a2. The stock distribution and native SDK can have different compilation settings.
 

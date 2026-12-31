@@ -4,7 +4,7 @@
 
 Flow changes real water blocks in the Overworld. Regional control and automatic simulation are separate options. Both start inactive. With the server stopped, back up the whole save and use a copy. Enclose the selected volume. Ordinary water from outside can refill a leak.
 
-**Performance warning.** The uncapped alpha 2 and early alpha 3 tests failed the zero FPS loss target. Even the control launcher build with an empty mod measured substantially below the stock executable in a light offscreen scene. See the [benchmark report](flow-proof/uncapped.md). Do not assume performance parity on any hardware.
+**Performance warning.** Public alpha 3 measured 25.16% lower average FPS with a closed gate and 24.49% lower during opening in one uncapped Windows test. Even the control launcher build with an empty mod measured substantially below the stock executable in a light offscreen scene. See the [benchmark report](flow-proof/uncapped.md). Do not assume performance parity on any hardware.
 
 ## Install
 
