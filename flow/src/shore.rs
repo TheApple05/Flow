@@ -38,6 +38,8 @@ pub struct Shore {
     bytes: u64,
     last_water: Vec<i32>,
     pub effects: u16,
+    pub(crate) hulls: Vec<crate::api::Body>,
+    pub(crate) requests: u8,
     wake: u64,
     last_sent: u64,
 }
@@ -66,6 +68,8 @@ impl Shore {
             last_water,
             offset: 0,
             effects: 15 | crate::cycle::RAIN,
+            hulls: Vec::new(),
+            requests: 0,
             wake: 0,
             last_sent: 0,
         }
@@ -89,7 +93,7 @@ impl Shore {
         }
         Ok(s)
     }
-    fn local(&self, [x, y, z]: Pos) -> Option<usize> {
+    pub(crate) fn local(&self, [x, y, z]: Pos) -> Option<usize> {
         let [a, b, c] = self.origin;
         if !(b + MIN_BED..=b + MAX_BED).contains(&y) {
             return None;
@@ -101,6 +105,9 @@ impl Shore {
     }
     pub fn contains(&self, p: Pos) -> bool {
         self.active() && self.local(p).is_some()
+    }
+    pub(crate) fn available(&self) -> bool {
+        self.active() && self.waiting.is_none() && self.dirty.is_empty()
     }
     pub fn touch(&mut self, p: Pos) {
         if let Some(i) = self.local(p) {
@@ -616,6 +623,7 @@ impl Shore {
         h: &mut dyn ServerHost,
         level: LevelRef,
         palette: &crate::world::Palette,
+        extensions: bool,
     ) {
         if !self.active() {
             return;
@@ -648,6 +656,12 @@ impl Shore {
             0.
         };
         self.entities(h, level);
+        self.requests = 0;
+        if extensions {
+            crate::integrations::advance(self, h);
+        } else {
+            self.hulls.clear();
+        }
         if self.obstacles.len() > 4096 {
             self.obstacles.clear();
         }

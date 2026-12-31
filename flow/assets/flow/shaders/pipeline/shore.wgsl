@@ -24,7 +24,10 @@ fn swell_slope(p:vec2<f32>,t:f32) -> vec2<f32>{
 fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let bits=vec2<u32>(floor((input.uv+vec2<f32>(8.0))/64.0));
     let local=input.uv-64.0*vec2<f32>(bits);
-    let kind=bits.x>>8u;
+    let kind=(bits.x>>8u)&7u;
+    let controls=vec4<f32>(1.0,0.08,0.5,1.5);
+    let specular_scale=controls[(bits.x>>11u)&3u];
+    let optical_scale=controls[(bits.x>>13u)&3u];
     let effects=(bits.x>>2u)&63u;
     let style=bits.x&3u;
     let cube=style==3u;
@@ -112,7 +115,7 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let under=face.y<0.0;
     let fresnel=0.024+0.976*pow(1.0-cosine,5.0);
     let refraction=1.0-smoothstep(0.58,0.69,cosine);
-    let interfacial=select(fresnel,max(fresnel,refraction),under);
+    let interfacial=clamp(specular_scale*select(fresnel,max(fresnel,refraction),under),0.0,1.0);
     let sky=mix(vec3<f32>(0.17,0.4,0.65),vec3<f32>(0.72,0.87,0.96),horizon);
     let toward=max(0.0,dot(ray,sun));
     let sunset=dawn*pow(toward,3.0);
@@ -124,7 +127,7 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let river=mix(vec3<f32>(0.11,0.59,0.56),vec3<f32>(0.026,0.17,0.25),smoothstep(0.3,11.0,depth));
     let water=mix(mix(salt,river,fresh),vec3<f32>(0.24,0.18,0.085),mud*0.81);
     let path=select(depth,min(depth,0.64),kind==4u);
-    let scattering=1.0-exp(-path*(0.154+0.29*mud-0.04*fresh));
+    let scattering=1.0-exp(-path*(0.154+0.29*mud-0.04*fresh)/optical_scale);
     let shine=max(0.12,dot(sun,n));
     let lightpath=mix(0.48,1.18,shine)*(1.0-storm*0.32);
     let lip=select(0.0,1.0,kind==4u);

@@ -8,7 +8,10 @@ def client_files(files):
     text = files["src/lib.rs"].decode()
     hooks = text[text.index("    fn register("):text.index("    fn register_commands(")]
     # Visuals never registers the gameplay mod's network protocol.
-    hooks = "".join(line for line in hooks.splitlines(keepends=True) if "shore::" not in line)
+    hooks = "".join(
+        line for line in hooks.splitlines(keepends=True)
+        if "shore::" not in line and "integrations::" not in line
+    )
     if "ServerHost" in hooks or "LevelHost" in hooks or "HostSide" in hooks:
         raise ValueError("server hooks in client module")
     code = """//! Flow Visuals has no gameplay hooks. Install separately from Flow.

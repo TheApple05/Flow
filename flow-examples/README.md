@@ -1,0 +1,36 @@
+# Flow API v1
+
+[Contract](../flow/src/api.rs) · [Provider](../flow/src/integrations.rs) · [Build helper](../tools/flow_examples.py) · [Horizon services](../docs/modding/src/concepts/services.md) · [Horizon mod events](../docs/modding/src/concepts/mod-hooks.md)
+
+The full Flow mod declares one server service and two typed events. None of the examples is required to run Flow. The client-only Visuals package has no server connection to these interfaces. An add-on needs the full version. Copy the contract exactly. Changes to unit conventions or wire layout require a new key. Horizon checks the side, service signature and event types at registration.
+
+## Try an example
+
+Start in the repository root. Use Python 3.11 or newer and the matching Horizon SDK. The output folder must be new. Run the build step separately inside each generated project that you want.
+
+```sh
+python tools/flow_examples.py examples-build
+cd examples-build/lockkeeper
+cargo horizon-mod build
+```
+
+The helper copies the shared Rust contract, pins the package and SDK to this Flow version, and declares the dependency on `flow` in each manifest. Install the resulting add-on with Flow using the same supported mod path. Both-side examples belong on the server and compatible clients. Tideglass belongs only on the client. Native code runs with the user's privileges. Review the code of every add-on you install.
+
+| Contract | Example | Check |
+| --- | --- | --- |
+| 1 · Query | [Lockkeeper](lockkeeper/src/lib.rs) | Stand at the Cove shore. Compare `/lockkeeper gauge 0 63 8` with `/flow sample 0 63 8` at a similar step. The core command uses the same service. A dry column and an unavailable site are distinct. |
+| 2 · Interaction | [Lockkeeper](lockkeeper/src/lib.rs) | `/lockkeeper pump 0 63 8 3 63 9 256` is read-only by default. An operator can enable `/flow extensions true` on a disposable world. Repeat with a wet inlet. Read the accepted count. A closed transfer changes no external ledger entry. Turn writes off again with `/flow extensions false`. |
+| 3 · Presentation | [Tideglass](tideglass/src/lib.rs) | Changes fog, foam, clarity and reflections in a managed patch. Wade into the water and check the [optional depth-line shader](tideglass/assets/tideglass/shaders/pipeline/gauge.wgsl). Missing replacement pipelines fall back to Flow. No gameplay writes are needed. |
+| 4 · Simulation | [Estuary](estuary/src/lib.rs) | With extensions enabled, its own surface-film model receives elapsed step and rain, and returns viscosity, density, contact area and shear for a drifting patch. Disable extensions to remove this coupling. The sample owns no permanent water storage. |
+
+## Server authority and units
+
+- Use `WATER.get(host)` in a server handler. An absent or incompatible service yields `None`. Call `WATER.required(registrar)` at registration when the dependency is essential. Instances end with the server session. Reentrant or unavailable samples return `None`. Keep calls outside the simulation callback.
+- Positions are Overworld block coordinates. Samples expose server tick, water surface Y, depth, pressure head in blocks of water, velocity in blocks per second, Horizon biome temperature when loaded, fresh fraction, sediment, aeration, rain, thunder and load state. Temperature is a local climate observation. A basin estimates velocity from open neighboring faces and labels ocean-fed regions as saline. The shoreline transports freshwater explicitly and samples its simulated velocity. Head is hydrostatic relative to the sampled block base.
+- Gameplay calls are only available to installed server code. Flow provides no client-write packet. The operator's per-world switch grants all installed server add-ons access to a loaded, active, clean shoreline. It does not sandbox a native mod or replace the add-on's own checks for user commands. Lockkeeper requires operator level 2. Keep extensions off unless every server add-on is trusted.
+- `transfer` moves up to 4,096 units per request. One unit is 1/4,096 of a cubic block. Two local endpoints debit the donor and carry its freshwater, sediment and foam to the receiving column. One absent endpoint is an external source of fresh water or a sink. Its accepted transfer goes into `edits`. A failed request returns zero. An invalid position cannot stand in for an absent endpoint.
+- `stir` accepts a horizontal impulse of magnitude at most 4. `displace` accepts a hull box up to 24 blocks on each axis, its fractional occupancy and velocity. Submit it once per active tick. The return value is the submerged volume estimate in cubic blocks. An add-on owns its vessel dynamics and can use that displacement for buoyancy. Up to 16 hulls and 64 total service changes are accepted between steps.
+- `PHASES` lets a simulation add-on contribute up to 128 interactions across all listeners per step. It owns its fluid state, properties, time integration and persistence. Return finite relative density (0.01–32), viscosity (0–64), coverage (0–1) and two shear components (−8 to 8). Invalid entries are ignored. This interface exchanges momentum with water. Future fluid modules can keep their own phase volume and rendering separate.
+- `OPTICS` runs locally at a managed shoreline. Only the rendering controls affect Flow. A listener may use its own registered effects, particles and shader resources. The optional replacement receives the same geometry and packed inputs as [the reference shader](../flow/assets/flow/shaders/pipeline/shore.wgsl). The three low bits in each corner byte encode composition and velocity. The upper five hold aeration. Reflection and clarity use four bands. A replacement sees the draw kind in bits 8–10 of the first UV band. Keep auxiliary droplet, curtain and wet-surface geometry in mind when designing a material.
+
+The example sources and the full and client-only mod sources passed SDK type checks. Installation and cross-target interoperability require independent runtime checks.

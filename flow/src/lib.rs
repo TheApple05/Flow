@@ -1,5 +1,6 @@
 //! Flow owns operator-enabled Overworld water. The server's normal
 //! block updates replicate the finite levels to players and store them in saves.
+pub mod api;
 mod basin;
 mod catchment;
 mod coast;
@@ -7,6 +8,7 @@ mod cycle;
 mod forces;
 mod frost;
 mod hydraulics;
+mod integrations;
 mod menu;
 mod policy;
 mod region;
@@ -29,7 +31,7 @@ use world::Simulation;
 
 #[derive(Default)]
 struct FlowMod {
-    simulation: Mutex<Simulation>,
+    simulation: std::sync::Arc<Mutex<Simulation>>,
     showcase: Mutex<showcase::Showcase>,
 }
 
@@ -165,6 +167,30 @@ impl FlowMod {
         if cmd.dimension != DimensionKey::OVERWORLD {
             return Err("Flow simulation currently supports the Overworld");
         }
+        if action == "sample" {
+            let p = point(cmd, "pos").ok_or("Missing point")?;
+            let water = api::WATER
+                .get(host)
+                .ok_or("Flow query service unavailable")?;
+            let t = water
+                .sample(host, p)
+                .ok_or("No managed water sample at this position")?;
+            return Ok(format!(
+                "Flow gauge {p:?} tick={} depth={:.3} surface={:.3} velocity={:.2?} head={:.3} biome={:?} fresh={:.2} sediment={:.2} air={:.2} rain={:.2} thunder={:.2} loaded={}",
+                t.tick,
+                t.depth,
+                t.height,
+                t.velocity,
+                t.head,
+                t.temperature,
+                t.fresh,
+                t.sediment,
+                t.air,
+                t.rain,
+                t.thunder,
+                t.loaded
+            ));
+        }
         let mut s = self.simulation.lock().unwrap();
         if s.fault && action != "status" {
             return Err(
@@ -173,6 +199,26 @@ impl FlowMod {
         }
         if action == "show" {
             return self.showcase.lock().unwrap().run(&mut s, host, cmd);
+        }
+        if action == "extensions" {
+            let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
+                return Err("Use true or false");
+            };
+            let mut policy = s.policy.clone();
+            policy.extensions = *enabled;
+            host.world_data_files()
+                .write(
+                    &settings(),
+                    &policy.encode(s.automatic, s.paused, s.region.as_ref()),
+                )
+                .map_err(|_| "Cannot save the extension policy")?;
+            s.policy = policy;
+            if !*enabled && let Some(shore) = &mut s.shore {
+                shore.hulls.clear();
+            }
+            return Ok(format!(
+                "Flow server extension writes={enabled}. Queries stay read-only"
+            ));
         }
         if matches!(
             action,
@@ -390,6 +436,7 @@ impl Hooks for FlowMod {
         surface::register(r);
         terrain::register(r);
         shore::register(r);
+        integrations::register(r, self.simulation.clone());
     }
     fn add_section_geometry(&self, _: &RegistrationContext, e: &mut AddSectionGeometryEvent<'_>) {
         terrain::geometry(e);
@@ -430,6 +477,7 @@ impl Hooks for FlowMod {
     }
     fn client_tick_post(&self, h: &mut dyn ClientHost, _: &mut ClientTickPostEvent) {
         surface::tick(h);
+        shore::view::extend(h);
         surface::visibility(h);
         soundscape::tick(h);
         menu::tick(h);
@@ -467,6 +515,7 @@ impl Hooks for FlowMod {
     }
     fn render_fog(&self, _: &dyn ClientHost, e: &mut RenderFogEvent<'_>) {
         surface::fog(e);
+        shore::view::fog(e);
     }
     fn render_level_stage(&self, h: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         menu::frame(h, e);
@@ -482,12 +531,14 @@ impl Hooks for FlowMod {
             "flow mode <mode:word>",
             "flow apply <mode:word>",
             "flow rules",
+            "flow extensions <enabled:boolean>",
             "flow keep",
             "flow kept <index:integer>",
             "flow release <pos:block_pos>",
             "flow feed <index:integer>",
             "flow rate <pos:block_pos> <rate:integer>",
             "flow status",
+            "flow sample <pos:block_pos>",
             "flow shore <origin:block_pos>",
             "flow show <action:word>",
             "flow surf",

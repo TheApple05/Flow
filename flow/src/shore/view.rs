@@ -19,6 +19,8 @@ struct Frame {
 struct Client {
     frame: Option<Frame>,
     pipeline: Option<RenderPipelineRef>,
+    replacement: Option<RenderPipelineRef>,
+    optics: Option<crate::api::Optics>,
     mesh: Mesh,
 }
 static CLIENT: LazyLock<Mutex<Client>> = LazyLock::new(|| Mutex::new(Client::default()));
@@ -117,6 +119,8 @@ pub fn clear() {
     crate::soundscape::shore(Default::default());
     if let Ok(mut c) = CLIENT.lock() {
         c.frame = None;
+        c.replacement = None;
+        c.optics = None;
     }
     let _ = crate::surface::shoreline(None);
 }
@@ -138,6 +142,87 @@ pub fn resolve(host: &dyn ClientHost) {
     let id = Identifier::parse(ID).expect("Flow shore id");
     if let Ok(mut c) = CLIENT.lock() {
         c.pipeline = host.render_assets().render_pipeline(&id).ok();
+        c.replacement = None;
+        c.optics = None;
+    }
+}
+
+pub fn extend(h: &mut dyn ClientHost) {
+    use crate::api::{OPTICS, Optics};
+    let Ok(mut client) = CLIENT.try_lock() else {
+        return;
+    };
+    client.optics = None;
+    client.replacement = None;
+    if !OPTICS.listened(h) {
+        return;
+    }
+    let Some(frame) = &client.frame else { return };
+    if frame.at.elapsed().as_secs_f32() > 4. {
+        return;
+    }
+    let Some(p) = h.local_player().and_then(|p| p.entity().position(h)) else {
+        return;
+    };
+    let [a, b, c] = frame.now.origin;
+    let Some(i) = crate::surf::cell_at((p[0] - f64::from(a)) as f32, (p[2] - f64::from(c)) as f32)
+    else {
+        return;
+    };
+    let col = frame.now.cells[i];
+    let mut input = Optics {
+        pipeline: String::new(),
+        center: p,
+        wet: col.depth > 0. && p[1] < f64::from(b) + f64::from(col.height),
+        fresh: col.fresh,
+        air: col.foam,
+        sediment: col.mud,
+        reflection: 1.,
+        clarity: 1.,
+        foam: 1.,
+        tint: [1.; 3],
+        fog_distance: 1.,
+    };
+    drop(client);
+    if OPTICS.post(h, &mut input).is_err() {
+        return;
+    }
+    if ![
+        input.reflection,
+        input.clarity,
+        input.foam,
+        input.fog_distance,
+    ]
+    .into_iter()
+    .chain(input.tint)
+    .all(f32::is_finite)
+    {
+        return;
+    }
+    input.fog_distance = input.fog_distance.clamp(0.25, 3.);
+    input.foam = input.foam.clamp(0., 2.);
+    let mut replacement = None;
+    if !input.pipeline.is_empty()
+        && input.pipeline.len() <= 128
+        && let Ok(id) = Identifier::parse(&input.pipeline)
+    {
+        replacement = h.render_assets().render_pipeline(&id).ok();
+    }
+    if let Ok(mut c) = CLIENT.try_lock() {
+        c.replacement = replacement;
+        c.optics = Some(input);
+    }
+}
+pub fn fog(e: &mut RenderFogEvent<'_>) {
+    if e.fog_type == FogType::Water
+        && let Ok(c) = CLIENT.try_lock()
+        && let Some(v) = &c.optics
+    {
+        for (dst, src) in e.fog.color.iter_mut().zip(v.tint) {
+            *dst = (*dst * src.clamp(0., 2.)).clamp(0., 1.);
+        }
+        e.fog.environmental_start *= v.fog_distance;
+        e.fog.environmental_end *= v.fog_distance;
     }
 }
 
@@ -158,6 +243,8 @@ struct Material {
     effects: u8,
     sun: f32,
     storm: f32,
+    foam: f32,
+    flags: usize,
 }
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
@@ -180,7 +267,8 @@ impl Material {
         let [a, b, c, d] = params.map(shade);
         let color = (a << 24) | (b << 16) | (c << 8) | d;
         let vertex = corners.map(|p| std::array::from_fn(|k| self.origin[k] + f64::from(p[k])));
-        let flags = self.style as usize + 4 * self.effects as usize + 256 * kind;
+        let flags =
+            self.style as usize + 4 * self.effects as usize + 256 * kind + 2048 * self.flags;
         let time = (self.sun * 1023.).round() + 1024. * (self.storm * 7.).round();
         let tex = uv.map(|[u, v]| [u + 64. * flags as f32, v + 64. * time]);
         PipelineQuad::new(vertex, tex, color)
@@ -213,6 +301,7 @@ impl Mesh {
                     }
                 }
             }
+            c.foam = (c.foam * mat.foam).min(1.);
             self.cell.push(c);
         }
         self.grid.reserve(CORNERS);
@@ -570,9 +659,11 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
     let Client {
         frame,
         pipeline,
+        optics,
+        replacement,
         mesh,
     } = &mut *c;
-    let (Some(f), Some(handle)) = (frame.as_ref(), *pipeline) else {
+    let (Some(f), Some(handle)) = (frame.as_ref(), replacement.or(*pipeline)) else {
         return;
     };
     let [x, y, z] = f.now.origin;
@@ -602,6 +693,21 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
     }
     let mat = Material {
         origin: f.now.origin.map(f64::from),
+        foam: optics.as_ref().map_or(1., |m| m.foam),
+        flags: optics.as_ref().map_or(0, |m| {
+            let code = |f: f32| {
+                if f < 0.25 {
+                    1
+                } else if f < 0.75 {
+                    2
+                } else if f > 1.25 {
+                    3
+                } else {
+                    0
+                }
+            };
+            code(m.reflection) + 4 * code(m.clarity)
+        }),
         eye,
         style,
         quality,
@@ -649,6 +755,8 @@ mod tests {
             effects: 63,
             sun: 0.24,
             storm: 0.,
+            foam: 1.,
+            flags: 0,
         };
         let mut mesh = Mesh::default();
         mesh.assemble(&f, mat, 0.5);

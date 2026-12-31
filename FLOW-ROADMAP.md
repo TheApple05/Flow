@@ -179,9 +179,9 @@ Start building these interfaces during M1. Use the release candidate to demonstr
 
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |
-| [34 Developer integrations](Flow.md#34-developer-customization) | Open | Load an external shader or environmental extension through documented hooks without modifying Flow. Remove it and repeat the full Cove scene with Flow alone. |
-| [35 Flow API](Flow.md#35-flow-api) | Open | Publish versioned documentation and runnable examples for querying, physical interaction, presentation and new fluid algorithms. Exercise a custom hull or ballast, density layering and denial of unauthorized writes. |
-| [36 Module boundaries](Flow.md#36-core-and-future-work) | Open | Run complete water physics with all optional modules absent. Prove a third-party extension can use the shared foundation. Track optional products separately. |
+| [34 Developer integrations](Flow.md#34-developer-customization) | [Partial](flow-examples/tideglass/src/lib.rs) | Load an external shader or environmental extension through documented hooks without modifying Flow. Remove it and repeat the full Cove scene with Flow alone. |
+| [35 Flow API](Flow.md#35-flow-api) | [Partial](flow-examples/README.md) | Publish versioned documentation and runnable examples for querying, physical interaction, presentation and new fluid algorithms. Exercise a custom hull or ballast, density layering and denial of unauthorized writes. |
+| [36 Module boundaries](Flow.md#36-core-and-future-work) | [Partial](flow/src/api.rs) | Run complete water physics with all optional modules absent. Prove a third-party extension can use the shared foundation. Track optional products separately. |
 | [38 Connected world](Flow.md#38-one-connected-world) | [Partial](flow-proof/cove/README.md#showcase-survey) | Visit all eight named locations in one save. Restore each initial state and repeat its camera, weather, interaction and benchmark route. Recheck the same mechanics in ordinary worlds. |
 | [40 Public showcase](Flow.md#40-a-separate-public-download) | Open | Download the separate world. Run Explore, Cinematic, Experiment, Benchmark and Developer. Confirm the camera sequence is generated live. Start a normal world without the download. |
 

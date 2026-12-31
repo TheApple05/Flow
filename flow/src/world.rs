@@ -345,7 +345,7 @@ impl Simulation {
                 self.palette = Palette::new(h);
             }
             if let Some(palette) = &self.palette {
-                shore.update(h, level, palette);
+                shore.update(h, level, palette, self.policy.extensions);
             } else {
                 self.fault = true;
             }

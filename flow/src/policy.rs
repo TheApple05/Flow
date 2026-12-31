@@ -85,6 +85,7 @@ impl Mode {
 #[derive(Clone, Debug, PartialEq, Eq, Default)]
 pub struct Policy {
     pub mode: Mode,
+    pub extensions: bool,
     keep: Vec<Region>,
 }
 pub fn intersects(a: &Region, b: &Region) -> bool {
@@ -110,7 +111,11 @@ impl Policy {
         })
     }
     pub fn encode(&self, automatic: bool, paused: bool, r: Option<&Region>) -> Vec<u8> {
-        let mut out = vec![4, self.mode as u8, self.keep.len() as u8];
+        let mut out = vec![
+            4,
+            self.mode as u8 | (u8::from(self.extensions) << 7),
+            self.keep.len() as u8,
+        ];
         for region in &self.keep {
             for coord in region.min.into_iter().chain(region.max) {
                 out.extend(coord.to_le_bytes());
@@ -132,6 +137,7 @@ impl Policy {
         if *count as usize > MAX_KEEP {
             return None;
         }
+        let extensions = mode & 128 != 0;
         let mode = *[
             Mode::Visual,
             Mode::Enhanced,
@@ -140,13 +146,14 @@ impl Policy {
             Mode::Simulation,
             Mode::Custom,
         ]
-        .get(*mode as usize)?;
+        .get((mode & 127) as usize)?;
         let (ranges, rest) = body.split_at_checked(*count as usize * 24)?;
         if rest.first() != Some(&3) {
             return None;
         }
         let mut policy = Self {
             mode,
+            extensions,
             ..Default::default()
         };
         for b in ranges.chunks_exact(24) {
@@ -367,10 +374,11 @@ impl Simulation {
                 ))
             }
             "rules" => Ok(format!(
-                "Flow {:?}. {}. {} protected areas. /flow kept 1",
+                "Flow {:?}. {}. {} protected areas. Extensions={}. /flow kept 1",
                 self.policy.mode,
                 self.policy.mode.describe(),
-                self.policy.keep.len()
+                self.policy.keep.len(),
+                self.policy.extensions
             )),
             "kept" => {
                 let site = self
@@ -485,6 +493,7 @@ mod tests {
     fn a_saved_protection_cannot_be_dropped_or_extended_by_bad_lengths() {
         let p = Policy {
             mode: Mode::Simulation,
+            extensions: true,
             keep: vec![Region::new([0, 0, 0], [2, 1, 2]).unwrap()],
         };
         let r = Region::new([12, 0, 0], [13, 2, 1]).unwrap();

@@ -130,6 +130,39 @@ impl Pool {
             + self.air.iter().map(|d| i64::from(d.mass)).sum::<i64>()
             + self.held.iter().map(|r| i64::from(r.1)).sum::<i64>()
     }
+    /// An absent end means a deliberate external source or sink. A pump
+    /// moving water within the patch is a closed transfer with no edit.
+    pub fn pump(&mut self, from: Option<usize>, to: Option<usize>, requested: u32) -> u32 {
+        if from == to || from.is_some_and(|i| i >= N) || to.is_some_and(|i| i >= N) {
+            return 0;
+        }
+        let room = to.map_or(UNIT, |i| {
+            let c = self.cell[i];
+            ((MAX_BED - c.bed) * UNIT)
+                .min(MAX_DEPTH)
+                .saturating_sub(c.mass)
+                .max(0)
+        });
+        let n = (requested.min(UNIT as u32) as i32)
+            .min(room)
+            .min(from.map_or(UNIT, |i| self.cell[i].mass));
+        if n <= 0 {
+            return 0;
+        }
+        let (fresh, foam, mud) = if let Some(i) = from {
+            let c = &mut self.cell[i];
+            (c.take(n), c.foam, c.mud)
+        } else {
+            self.flow.edits += i64::from(n);
+            (n, 0., 0.)
+        };
+        if let Some(i) = to {
+            self.cell[i].add(n, fresh, foam, mud);
+        } else {
+            self.flow.edits -= i64::from(n);
+        }
+        n as u32
+    }
     pub fn error(&self) -> i64 {
         let f = &self.flow;
         self.stored()
@@ -578,6 +611,25 @@ pub fn around(i: usize) -> impl Iterator<Item = usize> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pump_preserves_tracers_and_charges_only_the_open_endpoint() {
+        let mut pool = Pool::new(vec![Column::default(); N]);
+        assert_eq!(pool.pump(None, Some(0), 8192), 4096);
+        pool.cell[0].fresh = 2000;
+        assert_eq!(pool.pump(Some(0), Some(1), 2048), 2048);
+        assert_eq!(pool.cell[0].fresh, 1000);
+        assert_eq!(pool.cell[1].fresh, 1000);
+        assert_eq!(pool.flow.edits, 4096);
+        assert_eq!(pool.pump(Some(1), Some(N), 1), 0);
+        assert_eq!(pool.pump(Some(1), Some(1), 1), 0);
+        assert_eq!(pool.pump(Some(1), None, 3000), 2048);
+        assert_eq!(pool.error(), 0);
+        pool.set_bed(1, MAX_BED);
+        assert_eq!(pool.pump(Some(0), Some(1), 10), 0);
+        assert_eq!(pool.stored(), 2048);
+        assert_eq!(pool.error(), 0);
+    }
     fn tank(depth: i32) -> Pool {
         let mut p = Pool::new(vec![
             Column {
