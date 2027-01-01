@@ -1,0 +1,221 @@
+{
+  "baseline": false,
+  "ok": true,
+  "approach": {
+    "view": [
+      "smooth",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1665,
+    "candidates": 802,
+    "unknown": 0,
+    "reopened": 12,
+    "atlas": 1,
+    "inland": 81,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "above": {
+    "view": [
+      "smooth",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1855,
+    "candidates": 863,
+    "unknown": 0,
+    "reopened": 14,
+    "atlas": 1,
+    "inland": 741,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "edge": {
+    "view": [
+      "smooth",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1884,
+    "candidates": 902,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 73,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "realistic": {
+    "view": [
+      "realistic",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1901,
+    "candidates": 909,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 73,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "voxel": {
+    "view": [
+      "voxel",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1923,
+    "candidates": 920,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 73,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "potato": {
+    "view": [
+      "smooth",
+      "potato",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1938,
+    "candidates": 925,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 0,
+    "simple": 37,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "original": {
+    "view": [
+      "off",
+      "potato",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1938,
+    "candidates": 926,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 0,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "return": {
+    "view": [
+      "smooth",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 2968,
+    "candidates": 1093,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 73,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "red": {
+    "view": [
+      "realistic",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 2986,
+    "candidates": 1097,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 73,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "blue": {
+    "view": [
+      "realistic",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 2993,
+    "candidates": 1104,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 73,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "red_again": {
+    "view": [
+      "realistic",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 3000,
+    "candidates": 1106,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 73,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "reflection": {
+    "pixels": 22797,
+    "rows": 149,
+    "responsive": 6861,
+    "missed_rows": 87,
+    "mean_red_minus_blue_change": 5.4111,
+    "mean_repeat_difference": 0.0513
+  }
+}

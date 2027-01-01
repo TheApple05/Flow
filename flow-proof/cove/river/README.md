@@ -287,6 +287,34 @@ The [unmodified 0632bb9 client](install-a57eccc.json) and [flight log](ridge60.j
 
 The server sent 13 distant updates totaling 55,959 bytes in 131 steps. The client returned to the local stream. The world saved at step 654 and resumed with a balanced supply at 773 and 829. The wide view also shows two defects. The planted slopes end abruptly where the authored terrain meets the surrounding world. The nearby sea changes color along a straight edge as coarse water gives way to rendered chunks. Terrain blending and the distant water material need separate checks.
 
+### Shaping the headlands
+
+The [stock terrain survey](relief.json) records 278,528 ground heights from 1,088 chunks of seed 743712 in Horizon `0632bb9`. The [expanded map](https://github.com/TheApple05/Flow/commit/4326a09d1d4888bdd76c819d87a09caf8c644b85) uses the surrounding terrain to extend the two headlands and blend them into the world. The central mountain, lake and inlet are still authored. The [comparison](headlands.json) verified the same decompressed data in 288 protected chunks, a 198-block mountain above sea level, a 112-block main fall and no obstructions in 832 camera samples.
+
+| Perimeter | Original 440 chunks | Expanded 960 chunks |
+| --- | ---: | ---: |
+| Checked boundary faces | 1,344 | 1,984 |
+| Boundary heights differing from the stock survey at that column | 1,342 | 0 |
+| Average absolute height difference to the next outside column | 56.81 | 0.73 |
+| Height differences over four blocks | 1,295 | 60 |
+| Largest neighboring difference | 185 | 32 |
+
+The remaining height differences are present in the surveyed terrain. The perimeter moved outward, so these columns differ between versions. The [repeat flight](ridge71.json) used the same stock client, alpha.26, seven-chunk view and 48-chunk distant terrain setting. It drew 657 quads in the first high sample. The simulation saved at step 568 and continued through 678 and 734 with a balanced water ledger.
+
+| From the sea | Original | Extended |
+| --- | --- | --- |
+| Z 259 | ![Original inlet](edge60.png) | ![Extended headlands](edge71.png) |
+| Z 340 | ![Original cliff edge](high60.png) | ![Extended ridge view](high71.png) |
+
+The steep square end to the forest has receded. There are still straight changes in water color, both in the foreground and along the sides. Isolate authored biome colors and Horizon's distant water from local rendering in the next comparison.
+
+Reproduce from the repository root using the [survey grid](relief.i16.gz) beside its JSON record. These inputs contain ground heights only. The player download remains separate. The reference is [the original Cove zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/CascadeCove.zip), saved as `reference.zip`.
+
+```sh
+python tools/flow_showcase.py --package headlands.zip --relief flow-proof/cove/river/relief.i16.gz
+python tools/flow_headlands.py --reference reference.zip --candidate headlands.zip --relief flow-proof/cove/river/relief.i16.gz --output comparison.json
+```
+
 ## Banks, atmosphere and the waterline
 
 All these gameplay samples use [alpha.26](install-a57eccc.json). [254 SDK checks passed](../unit-c12e52f.txt) for the separate alpha.27 source. The standalone mesh benchmark was skipped.
@@ -305,6 +333,15 @@ All these gameplay samples use [alpha.26](install-a57eccc.json). [254 SDK checks
 A reflected ray previously sampled at nine increasingly separated distances. It could jump from open water over a single-block bank. Alpha.31 tries [Amanatides and Woo's grid traversal](https://www.eecs.yorku.ca/~amana/research/grid.pdf#page=2) in two dimensions. [The inland shader](../../../flow/assets/flow/shaders/pipeline/inland.wgsl) checks the ray's height interval in each visited column and advances both axes on a corner hit. It stops at the survey boundary, 23 blocks or 28 visited columns. This remains an approximation using the block color, light and canopy samples available to the mod.
 
 Run [the pool test](../../../tools/flow_banks.py) with `--mirror`. Use an unchanged camera and floor, switch the far wall from red to blue and back to red, then compare only the central 16% of the width and from 47.5% to 75% down the frame. A responsive pixel's red-minus-blue difference must exceed the same-color repeat drift by more than two levels in both comparisons. Report the number of completely unresponsive rows. Review the full image as well as the numbers.
+
+Both clients ran stock Horizon `0632bb9` at 960 × 540. The two sets below are independent installs, each with the same black concrete and sandstone floor. Each sample area contains 22,797 water pixels in 149 rows. Read across from left to right to check reversibility.
+
+| Build | Red concrete | Blue concrete | Red again | Responsive | Rows missed |
+| --- | --- | --- | --- | --- | --- |
+| [Alpha.26](wall26-build.json) · [Readings](wall26.json) | ![Red control](wall26-red.png) | ![Blue control](wall26-blue.png) | ![Control repeat](wall26-red-again.png) | 6,861 (30.10%) | 87 |
+| [Alpha.31](wall31-build.json) · [Readings](wall31.json) | ![Red bank](wall31-red.png) | ![Blue bank](wall31-blue.png) | ![Bank repeat](wall31-red-again.png) | 19,871 (87.16%) | 1 |
+
+The mean color response rose from 5.41 to 12.20 red-minus-blue levels. The mean difference between the two red views was 0.051 and 0.053 levels respectively. The one missed row in the later build was Y 401, counting from zero at the top. In a second view with a short white section between taller orange and wood sections, the [three broken bands](wall26-realistic.png) gave way to [three vertical shapes](wall31-realistic.png). The sections share an approximate tint. This test does not measure exact silhouettes, reflections of moving entities or the shader's frame cost.
 
 ### A moving berth
 

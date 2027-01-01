@@ -1,0 +1,24 @@
+{
+  "stock": "5a43e1bce66bbbbc4b0fec07c0883328f50316e6d1728d1b679bf16fe0830568",
+  "revision": "0632bb989214233e82dcd837950a521c15d97d02",
+  "seed": 743712,
+  "region": [
+    -16,
+    -20,
+    16,
+    14
+  ],
+  "shape": [
+    544,
+    512
+  ],
+  "format": "signed little-endian 16-bit Y over ground, rows Z then columns X",
+  "bounds": [
+    20,
+    119
+  ],
+  "columns": 278528,
+  "chunks": 1088,
+  "sea_or_lower": 243104,
+  "sha256": "cc03e94656dbd7da1d832c9885f6a688474cee323a6560e1336870a7339c4a7f"
+}

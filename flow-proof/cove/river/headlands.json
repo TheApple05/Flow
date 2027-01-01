@@ -1,0 +1,47 @@
+{
+  "reference": "823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196",
+  "candidate": "508e5bb5ae84c9173e49e4e0446dbcece68cce465a15ac0fecb1de74dd479d2a",
+  "before": {
+    "chunks": 440,
+    "faces": 1344,
+    "worst_jump": 185,
+    "steep_jumps": 1295,
+    "mean_jump": 56.8073,
+    "changed_from_natural": 1342
+  },
+  "after": {
+    "chunks": 960,
+    "faces": 1984,
+    "worst_jump": 32,
+    "steep_jumps": 60,
+    "mean_jump": 0.7324,
+    "changed_from_natural": 0
+  },
+  "protected_chunks": 288,
+  "core_sha256": "e642941581b2139ad590fa5ad5081e5ef626a3517516d5d9efbd81ffd4224399",
+  "survey": {
+    "chunks": 960,
+    "mountain_sample": [
+      20,
+      261,
+      -180
+    ],
+    "relief": 198,
+    "views": {
+      "cove": "air",
+      "creek": "air",
+      "lake": "air",
+      "abyss": "water",
+      "storm": "air",
+      "caverns": "air",
+      "dam": "air",
+      "lab": "air",
+      "lagoon": "air"
+    },
+    "camera_ticks": 832,
+    "underwater": 73,
+    "drop_blocks": 112,
+    "blocked_frames": 0,
+    "obstructions": []
+  }
+}
