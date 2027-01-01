@@ -468,3 +468,13 @@ The two flanks contained 4,723 strongly cyan pixels before the change and zero a
 The [tracking trial](heel29.json) on alpha.29 used the [same four charges](https://github.com/TheApple05/Flow/blob/cc6ac706a156ac9217e80f1edb2003aa16d55d02/tools/flow_boats.py), 212,992 units in total. The last rapid charge crossed 1,035 per thousand of the capsize threshold. The server registered a rider when the hull first inverted and none by step 20. Both clients reported 180° roll and boarding closed. A mount command left the rider count at zero.
 
 **Righting failed.** The boat sat at (1.738, 60, 12.398) while the observer camera still faced (0.5, 63.2, 11). The empty-hand attempt left the boat inverted. A reported angle alone does not establish that either person could see or reach it. [Follow the hull underwater](../../../tools/flow_boats.py), record the eye and hand at the click, capture the immediate result and check that a rider can board after recovery. This test forces a wave and cannot establish a natural capsize frequency.
+
+## When a rock splits the waterfall
+
+In the [Symplect3D garden waterfall study](https://github.com/tuzuminami/symplect3d/blob/main/prompts/recipes.md#11-garden-waterfall), splitting a stream tests whether its landings stay distinct. [Waterfall Simulation with Spray Cloud in Different Environments](https://www.jstage.jst.go.jp/article/artsci/15/3/15_111/_article) examines how the area in front of the fall affects its spray. For the Cove, look for mist where the upper shelf intercepts the flow, then look for the rest of the fall reaching the lower pool.
+
+Starting with alpha.49 the server records the strongest collision in each of the five lanes every step, including strikes against a solid. Force varies with the mass and vertical speed of the arriving water. These observations carry no volume and do not survive a reload. An optional header adds five bytes and seven per landing, up to 40 bytes per near update. With insufficient packet space or a distant view the original single cloud remains available.
+
+The [renderer](../../../flow/src/shore/mist.rs) groups adjacent contacts at similar heights, assigns the existing eight layers between them and samples sunlight and wind. Potato and Low share three layers across the strongest zones. The mist is a visual approximation. It does not solve three-dimensional airflow around each obstacle.
+
+Run [the shelf check](../../../tools/flow_coast_views.py) with `--split` on the public Cove. It requires at least two plumes separated vertically by more than 45 blocks. Hide the mist while keeping the impacts active, remove the shelf and check the resulting fall, spring rate and balance. Gameplay verification of this change is pending.

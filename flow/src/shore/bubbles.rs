@@ -247,6 +247,7 @@ mod tests {
     use super::*;
     fn tank() -> Picture {
         Picture {
+            landings: None,
             airflow: None,
             hanging: Vec::new(),
             sea: None,

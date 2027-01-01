@@ -22,6 +22,7 @@ const WIRE_CREST: &[u8] = b"FCV\x09";
 const WIRE_VAPOR: &[u8] = b"FCV\x0a";
 const WIRE_SEA: &[u8] = b"FCV\x0b";
 const WIRE_HANGING: &[u8] = b"FCV\x0c";
+const WIRE_LANDINGS: &[u8] = b"FCV\x0e";
 const WIRE_AIRFLOW: &[u8] = b"FCV\x0d";
 pub(super) const SHADE: u8 = 0x10;
 pub(super) const COLD: u8 = 0x20;
@@ -460,6 +461,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
         evaporation,
         held,
         impact,
+        landings: [None; LANES],
     };
     let mut s = Shore::new(origin, pool);
     if remote > s.pool.step {
@@ -954,6 +956,9 @@ pub(super) struct Airflow {
 }
 
 impl Airflow {
+    pub fn over(&self, x: f32, z: f32) -> [f32; 2] {
+        self.at((z as usize).min(H - 1) / TILE * (W / TILE) + (x as usize).min(W - 1) / TILE)
+    }
     pub fn at(&self, k: usize) -> [f32; 2] {
         let scale = f32::from(self.exposure[k]) / 255.;
         self.base.map(|v| v * scale)
@@ -1009,7 +1014,66 @@ fn read_airflow(bytes: &[u8]) -> Option<(&[u8], Option<Airflow>)> {
     ))
 }
 
+// Mask in lane order, then a seven-byte observation for each active impact.
+// No extra packets and no saved render history. If a busy scene has no
+// space the receiver can still place the original single plume.
+fn encode_landings(p: &Pool, bytes: &mut Vec<u8>) {
+    if p.feed.is_none() || p.flow.impacts == 0 {
+        return;
+    }
+    let mut mask = 0u8;
+    for (i, hit) in p.landings.iter().enumerate() {
+        if hit.is_some() {
+            mask |= 1 << i;
+        }
+    }
+    let len = 5 + 7 * mask.count_ones() as usize;
+    if bytes.len() + len >= 18_000 {
+        return;
+    }
+    bytes.extend_from_slice(WIRE_LANDINGS);
+    bytes.push(mask);
+    for hit in p.landings.iter().flatten() {
+        for x in hit.pos {
+            put!(bytes, (x * 128.).round() as i16);
+        }
+        bytes.push(hit.force | ((hit.rock as u8) << 7));
+    }
+    bytes.rotate_right(len);
+}
+fn read_landings(bytes: &[u8]) -> Option<(&[u8], Option<crate::surf::Landings>)> {
+    let Some(data) = bytes.strip_prefix(WIRE_LANDINGS) else {
+        return Some((bytes, None));
+    };
+    if bytes.len() >= 18_000 {
+        return None;
+    }
+    let mut r = Read(data);
+    let mask = r.u8()?;
+    if mask >> LANES != 0 {
+        return None;
+    }
+    let mut hits = [None; LANES];
+    for (lane, entry) in hits.iter_mut().enumerate() {
+        if mask & (1 << lane) == 0 {
+            continue;
+        }
+        let pos = read_vector(&mut r)?;
+        let v = r.u8()?;
+        if v & 127 == 0 {
+            return None;
+        }
+        *entry = Some(crate::surf::Landing {
+            pos,
+            force: v & 127,
+            rock: v & 128 != 0,
+        });
+    }
+    Some((r.0, Some(hits)))
+}
+
 pub(super) struct Picture {
+    pub landings: Option<crate::surf::Landings>,
     pub airflow: Option<Airflow>,
     pub hanging: Vec<Pendant>,
     pub sea: Option<crate::forcing::Sea>,
@@ -1330,6 +1394,7 @@ pub(super) fn observation(s: &Shore) -> Vec<u8> {
     }
     airflow(p, &mut bytes);
     pendants(s, &mut bytes);
+    encode_landings(p, &mut bytes);
     bytes
 }
 
@@ -1337,6 +1402,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     if let Some(data) = bytes.strip_prefix(ridge::WIRE) {
         return ridge::decode(data);
     }
+    let (bytes, landings) = read_landings(bytes)?;
     let (bytes, hanging) = read_pendants(bytes)?;
     let (bytes, airflow) = read_airflow(bytes)?;
     let (bytes, sea) = if let Some(trailer) = bytes.strip_prefix(WIRE_SEA) {
@@ -1394,6 +1460,9 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         discharge,
         impact,
     } = read_source(&mut r, jets, old)?;
+    if landings.is_some() && impact.is_none() {
+        return None;
+    }
     let mut cells = Vec::with_capacity(N);
     for _ in 0..N {
         let height = r.i16()? as f32 / 512.;
@@ -1547,6 +1616,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         [0; SWATCHES]
     };
     Some(Picture {
+        landings,
         airflow,
         hanging,
         sea,
@@ -1575,6 +1645,46 @@ impl Read<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn simultaneous_impacts_travel_separately_within_the_shore_budget() {
+        use crate::surf::Landing;
+        let mut s = Shore::new([-16, 63, -12], Pool::new(vec![Column::default(); N]));
+        s.pool.feed = Some([16, 112, 1]);
+        s.pool.flow.impacts = 2;
+        s.pool.impact = [17.5, 0., 12.];
+        s.pool.landings[0] = Some(Landing {
+            pos: [15., 21.25, 7.],
+            force: 28,
+            rock: true,
+        });
+        s.pool.landings[4] = Some(Landing {
+            pos: s.pool.impact,
+            force: 71,
+            rock: false,
+        });
+        let old = snapshot(&s);
+        let data = observation(&s);
+        assert_eq!(data.len(), old.len() + 19);
+        assert_eq!(picture(&data).unwrap().landings, Some(s.pool.landings));
+        assert!(picture(&old).unwrap().landings.is_none());
+        for i in 0..19 {
+            assert!(picture(&data[..i]).is_none());
+        }
+        for (i, v) in [(4, 0x80), (11, 128), (18, 0), (6, 0xfe)] {
+            let mut bad = data.clone();
+            bad[i] = v;
+            assert!(picture(&bad).is_none());
+        }
+        let mut busy = vec![0; 18_000 - 19];
+        encode_landings(&s.pool, &mut busy);
+        assert_eq!(busy.len(), 18_000 - 19);
+        s.pool.landings = [None; LANES];
+        assert_eq!(
+            picture(&observation(&s)).unwrap().landings,
+            Some([None; LANES])
+        );
+    }
 
     #[test]
     fn wind_tiles_represent_only_water_and_fit_around_older_messages() {

@@ -88,6 +88,17 @@ pub struct Drop {
 pub const FREE: u8 = 255;
 pub const LANES: usize = 5;
 
+/// A transient observation of a real collision. Separate lanes can land
+/// on a shelf and in the pool during the same step. The water itself
+/// stays in the regular column, shelf and droplet accounts.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Landing {
+    pub pos: [f32; 3],
+    pub force: u8,
+    pub rock: bool,
+}
+pub type Landings = [Option<Landing>; LANES];
+
 #[derive(Default, Debug, Clone)]
 pub struct Ledger {
     pub start: i64,
@@ -119,6 +130,7 @@ pub struct Pool {
     pub evaporation: f32,
     pub held: Vec<(usize, i32, i32, Blend)>,
     pub impact: [f32; 3],
+    pub landings: Landings,
 }
 
 pub fn cell_at(x: f32, z: f32) -> Option<usize> {
@@ -155,6 +167,7 @@ impl Pool {
             evaporation: 0.,
             held: Vec::new(),
             impact: [0.; 3],
+            landings: [None; LANES],
         }
     }
     pub fn stored(&self) -> i64 {
@@ -554,8 +567,26 @@ impl Pool {
         }
     }
 
+    fn record_landing(&mut self, d: &Drop, pos: [f32; 3], rock: bool) {
+        let Some(slot) = self.landings.get_mut(d.lane as usize) else {
+            return;
+        };
+        self.impact = pos;
+        self.flow.impacts += 1;
+        // Square root of vertical kinetic energy relative to the default
+        // 885-unit discharge falling 100 blocks. Ignore horizontal glancing
+        // motion. Multiple arrivals in a lane keep the strongest contact.
+        let force = ((-d.v[1]).max(0.) * (d.mass as f32 / (885. * 1962.)).sqrt() * 80.)
+            .round()
+            .clamp(1., 127.) as u8;
+        if slot.is_none_or(|p| p.force < force) {
+            *slot = Some(Landing { pos, force, rock });
+        }
+    }
+
     // Substep long ballistic trajectories so a drop cannot tunnel through a shelf.
     fn fly(&mut self, mut solid: impl FnMut([i32; 3]) -> bool, breeze: &Wind) {
+        self.landings = [None; LANES];
         let mut count = self.air.len();
         'drops: while count > 0 {
             count -= 1;
@@ -612,10 +643,7 @@ impl Pool {
                         // pins rebounding drops to the same horizontal spot.
                         let hit = d.pos;
                         d.pos = before;
-                        if (d.lane as usize) < LANES {
-                            self.impact = before;
-                            self.flow.impacts += 1;
-                        }
+                        self.record_landing(&d, before, true);
                         d.lane = FREE;
                         if top {
                             self.catch_on_ledge(landing, &mut d);
@@ -698,10 +726,7 @@ impl Pool {
             }
             self.flow.landed += 1;
             self.disturb(i, energy, [d.v[0] * 0.3, d.v[2] * 0.3]);
-            if (d.lane as usize) < LANES {
-                self.impact = d.pos;
-                self.flow.impacts += 1;
-            }
+            self.record_landing(&d, d.pos, false);
             if d.v[1] < -5. && d.mass >= 12 && d.age < 190 {
                 for b in 0..2 {
                     let theta = self.hash(i + count + b) * std::f32::consts::TAU;
@@ -842,6 +867,33 @@ mod tests {
         p.ocean = false;
         p
     }
+    #[test]
+    fn two_arrivals_one_step_one_water_balance() {
+        let mut p = tank(2);
+        for (lane, x, y) in [(1, 6.5, 24.09), (3, 8.5, 0.09)] {
+            p.air.push(Drop {
+                pos: [x, y, 7.5],
+                v: [0., -16., 0.],
+                mass: 110,
+                fresh: 110,
+                mix: Blend::spring(),
+                age: 20,
+                lane,
+            });
+            p.flow.supplied += 110;
+        }
+        let wind = Wind::over(&p.cell, [0.; 2], p.step, p.rain);
+        p.fly(|block| block == [6, 23, 7], &wind);
+        let a = p.landings[1].unwrap();
+        let b = p.landings[3].unwrap();
+        assert!(a.rock && a.pos[1] >= 24. && !b.rock && b.pos[1] <= 0.1);
+        assert_eq!(p.flow.impacts, 2);
+        assert_eq!(p.error(), 0);
+        p.fly(|block| block == [6, 23, 7], &wind);
+        assert_eq!(p.landings, [None; LANES]);
+        assert_eq!(p.error(), 0);
+    }
+
     #[test]
     fn rooted_grass_slows_both_directions_and_yields_to_the_current() {
         let face = |roots: [u8; 2], depth: i32, speed: f32| {

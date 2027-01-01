@@ -129,6 +129,60 @@ def study(c, output, result):
     require(not changed, f"changed geometry after returning to Smooth: {changed}")
 
 
+def split(c, output, result):
+    """Intercept part of the feed in a disposable copy of Cascade Cove."""
+    for command in ("gamemode spectator @s", "weather clear 12000", "time set noon",
+                    "flowstyle realistic", "flowstyle quality high", "flow waves 0",
+                    "flow tide false", "flow shoreeffect rain false",
+                    "flow shoreeffect evaporation false", "tp @s 6.5 126 7.5"):
+        c.command(command)
+    c.call("wait-for", "loaded", "--timeout", 60)
+    c.call("look-at", -0.5, 126.5, -7)
+    c.call("key", "f1", "tap")
+    c.call("wait", 145)
+    frames = result["frames"] = []
+
+    def capture(label):
+        water = status(c)
+        marker = c.call("events", "--limit", 1)["last"]
+        settings(c)
+        lines = " ".join(row["text"] for row in c.call("events", "--since", marker)["events"]
+                         if row["event"] == "chat")
+        fields = {name: int(n) for name, n in re.findall(
+            r"\b(contacts|drop_cm|plumes|mist_quads)=(\d+)", lines)}
+        frames.append(dict(label=label, water=water, render=fields))
+        c.call("screenshot", output / (label + ".png"))
+        require(len(fields) == 4 and fields["mist_quads"] <= 8, lines)
+        return fields
+
+    shelf = "-5 125 -10 -1 125 -2"
+    before = capture("open")
+    require(before["contacts"] > 0 and before["drop_cm"] < 3000, before)
+    c.command("fill " + shelf + " gold_block keep")
+    try:
+        c.call("wait", 134)
+        high = capture("shelf")
+        require(high["drop_cm"] > 4500 and high["plumes"] >= 2 and high["mist_quads"], high)
+        c.command("tp @s 6.5 65 7.5")
+        c.call("wait", 12)
+        c.call("look-at", 1, 63.6, -3)
+        c.call("wait", 10)
+        low = capture("pool")
+        require(low["drop_cm"] > 4500 and low["plumes"] >= 2 and low["mist_quads"], low)
+        c.command("flowstyle effect mist false")
+        c.call("wait", 22)
+        off = capture("without-mist")
+        require(off["contacts"] and not off["mist_quads"] and not off["plumes"], off)
+        c.command("flowstyle effect mist true")
+    finally:
+        c.command("fill " + shelf + " air replace gold_block")
+    c.call("wait", 144)
+    after = capture("released")
+    require(after["contacts"] > 0 and after["drop_cm"] < 3000 and after["mist_quads"], after)
+    result["continuous_steps"] = sum(discharge(a["water"], b["water"])
+                                     for a, b in zip(frames, frames[1:]))
+
+
 def offshore(c, output, result):
     """Test the incident field, a full-width obstruction and camera crossing."""
     for command in ("gamemode spectator @s", "weather clear 12000", "time set noon",
@@ -278,6 +332,7 @@ def main():
     test = p.add_mutually_exclusive_group()
     test.add_argument("--matched", action="store_true", help="compare styles on a held water packet")
     test.add_argument("--offshore", action="store_true", help="interrupt incident waves in a disposable save")
+    test.add_argument("--split", action="store_true", help="intercept half a fall on a shelf")
     test.add_argument("--study", action="store_true", help="five close comparisons and a strict return check")
     p.add_argument("--transect", action="store_true", help="check both faces of a held swell")
     a = p.parse_args()
@@ -293,7 +348,9 @@ def main():
     with (a.output / "coast.json").open("x", encoding="utf8") as out:
         try:
             with instance(a, "coast", PLAYERS[0]) as c:
-                if a.study:
+                if a.split:
+                    split(c, a.output, result)
+                elif a.study:
                     study(c, a.output, result)
                 elif a.offshore:
                     offshore(c, a.output, result)

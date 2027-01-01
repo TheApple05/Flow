@@ -19,6 +19,8 @@ mod crests;
 mod frustum;
 #[path = "haze.rs"]
 mod haze;
+#[path = "mist.rs"]
+mod mist;
 #[path = "pendant.rs"]
 mod pendant;
 use crate::surface::visibility::Frustum;
@@ -266,7 +268,20 @@ pub fn status() -> String {
         "pending"
     };
     let (drift, held, rings) = c.mesh.drift.counts();
-    let motion = super::travel::display();
+    let hits = f.now.landings.map_or(0, |v| v.iter().flatten().count());
+    let (mut low, mut high) = (i32::MAX, i32::MIN);
+    for hit in f.now.landings.iter().flatten().flatten() {
+        let height = (hit.pos[1] * 100.).round() as i32;
+        low = low.min(height);
+        high = high.max(height);
+    }
+    let span = if hits > 0 { high - low } else { 0 };
+    let motion = format!(
+        "{} contacts={hits} drop_cm={span} plumes={} mist_quads={}",
+        super::travel::display(),
+        c.mesh.clouds,
+        c.mesh.mist_quads
+    );
     let coverage = c
         .terrain
         .filter(|_| f.now.distant)
@@ -784,6 +799,8 @@ struct Mesh {
     drift: drift::Drift,
     veil: haze::Veil,
     luminous: usize,
+    clouds: u8,
+    mist_quads: u8,
     hanging: [usize; 2],
     banks: banks::Banks,
     sheet: usize,
@@ -828,7 +845,7 @@ struct Material {
     effects: u8,
     lighting: Lighting,
     foam: f32,
-    lit_mist: bool,
+    lit_mist: u8,
     flags: usize,
 }
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -1917,53 +1934,70 @@ impl Mesh {
             }
         }
         let spray = !mat.optics || mat.effects & 2 != 0;
-        // A bridge can catch the whole sheet above the height field.
-        // Track the real collision there even without a pool underneath.
-        if mat.optics
-            && crate::surface::effect("mist")
-            && now.discharge >= 2
-            && let Some([x, y, z]) = plume.or(now.impact)
-        {
-            // Keep the cloud at the actual impact, including when a dam
-            // diverts it. The denser layers fade out toward either bank.
-            let dx = mat.eye[0] - mat.origin[0] - f64::from(x);
-            let dz = mat.eye[2] - mat.origin[2] - f64::from(z);
-            let norm = dx.hypot(dz).max(0.001);
-            let fall = now.mouth.map_or(0., |p| (p[1] - y).max(0.));
-            let force = (fall / 100.).sqrt().min(1.23) * if now.discharge == 2 { 0.54 } else { 1. };
-            let drift = now.mouth.map_or(0., |p| (x - p[0]) * 0.15).clamp(-1.5, 1.5);
-            for k in 0..if matches!(mat.quality, 1 | 4) { 3 } else { 8 } {
-                let f = k as f32;
-                let side = (f * 1.62).sin();
-                let time = (now.step % 24000) as f32 * 0.05;
-                let phase = time * 0.47 + f * 2.54;
-                let px = x + side * 3.45 * force + drift * (1.15 + 0.55 * phase.sin());
-                let pz = z + ((f * 2.54).cos() * 1.9 + 1.4 + 0.21 * phase.cos()) * force;
-                let py = y + (0.93 + 0.57 * (f * 2.).sin() + 0.21 * phase.sin()) * force;
-                let r = (1.63 + 0.27 * (f * 0.96).cos()) * force.max(0.28);
-                let a = (dz / norm) as f32 * r * 1.64;
-                let b = (dx / norm) as f32 * r * 1.64;
-                let h = r * 1.15;
-                let mist = [
-                    [px - a, py + h, pz + b],
-                    [px - a, py - h, pz + b],
-                    [px + a, py - h, pz - b],
-                    [px + a, py + h, pz - b],
-                ];
-                if self.hidden(&mist) {
+        self.clouds = 0;
+        self.mist_quads = 0;
+        if mat.optics && crate::surface::effect("mist") && now.discharge >= 2 {
+            let low = matches!(mat.quality, 1 | 4);
+            let time = phase * crate::surf::DT;
+            for cloud in mist::locate(now, plume, low) {
+                if cloud.layers == 0 || cloud.force < 0.035 {
                     continue;
                 }
-                self.quads.push(mat.quad(
-                    mist,
-                    [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
-                    5,
-                    [
-                        f / 8.,
-                        if mat.lit_mist { 1. } else { 0. },
-                        force.min(1.),
-                        1.,
-                    ],
-                ));
+                self.clouds += 1;
+                let [x, y, z] = cloud.at;
+                let dx = mat.eye[0] - mat.origin[0] - f64::from(x);
+                let dz = mat.eye[2] - mat.origin[2] - f64::from(z);
+                let norm = dx.hypot(dz).max(0.001);
+                let force = cloud.force;
+                let drift = now.mouth.map_or(0., |p| (x - p[0]) * 0.15).clamp(-1.5, 1.5);
+                let wind = now.airflow.as_ref().map_or([0.; 2], |w| w.over(x, z));
+                for k in 0..cloud.layers {
+                    let f = k as f32 + cloud.lane as f32 * 0.17;
+                    let phase = time * 0.47 + f * 2.54;
+                    // Rock sends a tighter plume upwards. As the haze
+                    // rises, crosswind carries the upper wisps farther.
+                    let lift = 0.93 + 0.57 * (f * 2.).sin() + 0.21 * phase.sin();
+                    let age = lift * 0.15 * force;
+                    let width = if cloud.rock { 0.72 } else { 1. };
+                    let radius = force.sqrt() * width;
+                    let px = x
+                        + (f * 1.62).sin() * 3.45 * radius
+                        + drift * (1.15 + 0.55 * phase.sin()) * force
+                        + wind[0] * age;
+                    let pz = z
+                        + ((f * 2.54).cos() * 1.9 + 1.4 + 0.21 * phase.cos()) * radius
+                        + wind[1] * age;
+                    let py = y + lift * force / width;
+                    let r = (1.63 + 0.27 * (f * 0.96).cos()) * radius.max(0.23);
+                    let a = (dz / norm) as f32 * r * 1.64;
+                    let b = (dx / norm) as f32 * r * 1.64;
+                    let h = r * 1.15;
+                    let strip = [
+                        [px - a, py + h, pz + b],
+                        [px - a, py - h, pz + b],
+                        [px + a, py - h, pz - b],
+                        [px + a, py + h, pz - b],
+                    ];
+                    if self.hidden(&strip) {
+                        continue;
+                    }
+                    self.mist_quads += 1;
+                    self.quads.push(mat.quad(
+                        strip,
+                        [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
+                        5,
+                        [
+                            f / 8.,
+                            if mat.lit_mist & (1 << cloud.lane) != 0 {
+                                1.
+                            } else {
+                                0.
+                            },
+                            force.min(1.),
+                            1.,
+                        ],
+                    ));
+                }
             }
         }
         let skip = match mat.quality {
@@ -2101,10 +2135,16 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         builtin: replacement.is_none(),
         origin: f.now.origin.map(f64::from),
         foam: optics.as_ref().map_or(1., |m| m.foam),
-        lit_mist: f
-            .now
-            .impact
-            .is_some_and(|[x, y, z]| light.sunlit([x, y + 1.25, z], sun)),
+        lit_mist: {
+            let lit = |[x, y, z]: [f32; 3]| light.sunlit([x, y + 1.25, z], sun);
+            if let Some(hits) = f.now.landings {
+                hits.iter().enumerate().fold(0u8, |m, (k, hit)| {
+                    m | (u8::from(hit.is_some_and(|v| lit(v.pos))) << k)
+                })
+            } else {
+                u8::from(f.now.impact.is_some_and(lit))
+            }
+        },
         flags: optics.as_ref().map_or(0, |m| {
             let code = |f: f32| {
                 if f < 0.25 {
@@ -2250,6 +2290,7 @@ mod tests {
     #[test]
     fn diving_through_a_plume_shortens_visibility_only_within_water() {
         let mut p = Picture {
+            landings: None,
             airflow: None,
             hanging: Vec::new(),
             sea: None,
@@ -2496,6 +2537,7 @@ mod tests {
 
     pub(super) fn water_scene() -> (Frame, Material) {
         let make = |y: f32| Picture {
+            landings: None,
             airflow: None,
             hanging: Vec::new(),
             sea: None,
@@ -2539,7 +2581,7 @@ mod tests {
             lighting: Lighting::new(0.24, 0.),
             foam: 1.,
             flags: 0,
-            lit_mist: false,
+            lit_mist: 0,
         };
         (f, mat)
     }
