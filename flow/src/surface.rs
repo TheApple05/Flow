@@ -452,6 +452,41 @@ struct Water {
     optics: Optics,
 }
 
+impl Water {
+    // Linear shallow-water characteristic speed squared, in blocks
+    // per game tick squared. Cap the participating depth at eight
+    // blocks. Max Courant number sqrt(9.81 * 8) / 20 = 0.443.
+    // An unknown bed uses the old open-water estimate, not zero depth.
+    fn travel2(self) -> f32 {
+        if self.optics.depth > 0. {
+            (9.81 / 400.) * self.optics.depth.clamp(0.25, 8.)
+        } else {
+            0.1156
+        }
+    }
+
+    fn coupling(self, other: Self) -> f32 {
+        let (a, b) = (self.travel2(), other.travel2());
+        // One face flux for both cells. A thin flooded shelf limits
+        // transport even when the adjacent cell has a deep bed.
+        2. * a * b / (a + b)
+    }
+
+    fn friction(self) -> f32 {
+        let shallow = if self.optics.depth > 0. {
+            1. / (1. + self.optics.depth * 1.8)
+        } else {
+            0.
+        };
+        let marsh = if self.motion.reach == motion::Reach::Swamp {
+            0.09
+        } else {
+            0.
+        };
+        shallow * (0.066 + marsh + 0.030 * self.optics.turbidity)
+    }
+}
+
 // Colours in this cache are sRGB bytes. Horizon converts the pipeline's
 // vertex colour to linear light before shading.
 #[derive(Clone, Copy, Default)]
@@ -538,7 +573,9 @@ fn slot(origin: [i32; 2], side: usize, x: i32, z: i32) -> Option<usize> {
 struct Link {
     cell: usize,
     neighbors: [usize; 4],
-    absorption: f32,
+    coupling: [f32; 4],
+    retention: f32,
+    current: [f32; 2],
 }
 
 struct Patch {
@@ -936,37 +973,50 @@ impl WaterScene {
     }
 
     fn advance(&mut self) {
-        // Damped 2-D wave equation. One block per cell, one game tick per
-        // step. Courant number 0.34 is below the five-point grid limit 1/sqrt(2).
+        // No change in the local disturbance field. Wind and swell still
+        // animate from their independent phases in sheets().
+        if self
+            .waves
+            .iter()
+            .all(|w| w.height == 0. && w.previous == 0. && w.velocity == 0. && w.foam == 0.)
+        {
+            return;
+        }
         for link in &self.links {
             let w = self.waves[link.cell];
-            let mut laplacian = 0.0;
-            let mut foam = 0.0;
-            for n in link.neighbors {
+            let mut laplacian = 0.;
+            let mut pressure = 0.;
+            let mut foam = 0.;
+            for (n, coefficient) in link.neighbors.into_iter().zip(link.coupling) {
                 let near = self.waves[n];
-                laplacian += near.height - w.height;
+                let difference = near.height - w.height;
+                laplacian += difference;
+                pressure += difference * coefficient;
                 foam += near.foam;
             }
-            // Carry part of the existing foam down the measured grade.
-            // A missing inflow points to this cell, so it cannot cross a bank.
-            let current = self.water[link.cell].map_or([0.; 2], |w| w.motion.current);
-            let mut carried = w.foam;
-            for (axis, drift) in current.into_iter().enumerate() {
+            // Upwind transport of the displacement AND its material
+            // derivative. Using the total change in place of velocity
+            // would add the drift to the next step a second time.
+            let mut carried = w;
+            for (axis, drift) in link.current.into_iter().enumerate() {
                 if drift != 0. {
-                    let up = link.neighbors[axis * 2 + usize::from(drift > 0.)];
-                    carried += (self.waves[up].foam - w.foam) * drift.abs() * 0.23;
+                    let up = self.waves[link.neighbors[axis * 2 + usize::from(drift > 0.)]];
+                    let t = drift.abs() * 0.23;
+                    carried.height += (up.height - w.height) * t;
+                    carried.velocity += (up.velocity - w.velocity) * t;
+                    carried.foam += (up.foam - w.foam) * t;
                 }
             }
-            let v = (w.velocity + 0.1156 * laplacian - 0.018 * w.height) * (0.95 - link.absorption);
-            let height = (w.height + v).clamp(-0.21, 0.32);
+            let v = (carried.velocity + pressure - 0.018 * carried.height) * link.retention;
+            let height = (carried.height + v).clamp(-0.21, 0.32);
             // Concentrate foam along steep, collapsing crests. Eddy foam
             // spreads to immediate wet neighbors and decays independently.
             let breaking = ((-laplacian - 0.072) * 2.5 + v.abs() * 0.45).clamp(0.0, 1.0);
             self.scratch[link.cell] = Wave {
                 height,
                 previous: w.height,
-                velocity: height - w.height,
-                foam: (carried * 0.79 + foam * 0.036).max(breaking).min(1.0),
+                velocity: height - carried.height,
+                foam: (carried.foam * 0.79 + foam * 0.036).max(breaking).min(1.0),
             };
         }
         std::mem::swap(&mut self.waves, &mut self.scratch);
@@ -1343,7 +1393,15 @@ impl WaterScene {
             self.links.push(Link {
                 cell,
                 neighbors,
-                absorption: 0.32 * (1.0 - fade),
+                coupling: neighbors.map(|n| {
+                    if n == cell {
+                        0.
+                    } else {
+                        w.coupling(self.water[n].unwrap())
+                    }
+                }),
+                retention: 0.95 - 0.32 * (1.0 - fade) - w.friction(),
+                current: w.motion.current,
             });
             if fade <= 0.0 {
                 continue;
@@ -1740,19 +1798,24 @@ impl WaterScene {
         let (sin, cos) = step.sin_cos();
         for ring in &self.ripples {
             let [x, y, z] = ring.center;
-            if self
+            let Some(source) = self
                 .sample(x.floor() as i32, z.floor() as i32)
-                .is_none_or(|w| (w.y - y).abs() >= 0.26)
-            {
+                .filter(|w| (w.y - y).abs() < 0.26)
+            else {
                 continue;
-            }
+            };
             let age = self.clock.saturating_sub(ring.born) as f64 + f64::from(partial);
             let life = if ring.strength < 0.2 { 9.0 } else { 20.0 };
             if age >= life {
                 continue;
             }
             let decay = 1.0 - age / life;
-            let radius = (0.07 + age * 0.105) * ring.strength.sqrt();
+            // The bright contact ring marks the trailing part of the
+            // disturbance. Move its centre while retaining the original
+            // impact in the visibility test, so it cannot hop a bank.
+            let [dx, dz] = source.motion.current.map(|v| f64::from(v) * 0.23 * age);
+            let rate = 0.105 * (f64::from(source.travel2()).sqrt() / 0.34);
+            let radius = (0.07 + age * rate) * ring.strength.sqrt();
             let width = (0.016 + 0.082 * ring.strength) * decay.sqrt();
             let mut a = (if self.style == 3 {
                 std::f64::consts::FRAC_PI_4
@@ -1762,15 +1825,16 @@ impl WaterScene {
             .sin_cos();
             for _ in 0..angular_steps {
                 let b = (a.0 * cos + a.1 * sin, a.1 * cos - a.0 * sin);
-                let mid_x = x + radius * (a.0 + b.0) * 0.5;
-                let mid_z = z + radius * (a.1 + b.1) * 0.5;
+                let mid_x = x + dx + radius * (a.0 + b.0) * 0.5;
+                let mid_z = z + dz + radius * (a.1 + b.1) * 0.5;
                 if let Some(w) = self.sample(mid_x.floor() as i32, mid_z.floor() as i32)
                     && (w.y - y).abs() < 0.18
                 {
                     let alpha =
                         (decay * ring.strength.sqrt() * (24.0 + f64::from(w.light) * 9.5)) as u32;
                     let level = w.y + 0.012 + width * 0.45;
-                    let point = |(dx, dz): (f64, f64), r: f64| [x + r * dx, level, z + r * dz];
+                    let point =
+                        |(ux, uz): (f64, f64), r: f64| [x + dx + r * ux, level, z + dz + r * uz];
                     let corners = [
                         point(a, radius),
                         point(a, radius + width),
@@ -2195,6 +2259,64 @@ mod tests {
                 s.advance();
             }
             assert_eq!(s.waves[index(3 * direction)].foam, 0.);
+        }
+    }
+
+    #[test]
+    fn a_pulse_crosses_the_deep_channel_first_and_loses_energy_in_a_marsh() {
+        fn trial(depth: f32, biome: &str) -> (usize, f32) {
+            let mut s = pond();
+            for w in s.water.iter_mut().flatten() {
+                w.motion = motion::Motion::site(biome, 0, false);
+                w.optics.depth = depth;
+            }
+            s.survey_motion();
+            s.cache_patches();
+            let far = slot(s.origin, s.side, 3, 0).unwrap();
+            let source = slot(s.origin, s.side, 0, 0).unwrap();
+            s.waves[source].velocity = 0.025;
+            let mut first = usize::MAX;
+            let mut energy = 0.;
+            for t in 0..90 {
+                s.advance();
+                if s.waves[far].height.abs() > 0.0004 {
+                    first = first.min(t);
+                }
+                energy += s.waves[far].height.powi(2);
+            }
+            assert!(first < 90);
+            (first, energy)
+        }
+        let (slow, clear) = trial(1.35, "minecraft:plains");
+        let (fast, _) = trial(7., "minecraft:plains");
+        let (_, bog) = trial(1.35, "minecraft:swamp");
+        assert!(slow > fast + 3, "shallow={slow}, deep={fast}");
+        assert!(bog < clear * 0.82, "marsh={bog}, pond={clear}");
+    }
+
+    #[test]
+    fn reversing_a_current_reverses_the_wake_without_lifting_the_whole_pool() {
+        for sign in [-1, 1] {
+            let mut s = pond();
+            let at = |x| slot([-8, -8], 17, x, 0).unwrap();
+            for i in 0..s.water.len() {
+                let (x, z) = s.columns[i];
+                let w = s.water[i].as_mut().unwrap();
+                w.motion = motion::Motion::site("minecraft:river", 0, true);
+                w.y -= f64::from(sign * x) / 5.;
+                w.optics.depth = if z > 0 { 0.28 } else { 12. };
+            }
+            s.survey_motion();
+            s.cache_patches();
+            s.waves[at(0)].velocity = 0.06;
+            s.advance();
+            assert!(s.waves[at(sign)].height > 0.01);
+            assert_eq!(s.waves[at(-sign)].height, 0.);
+            for _ in 0..360 {
+                s.advance();
+                assert!(s.waves.iter().all(|w| w.height.abs() < 0.2));
+            }
+            assert!(s.waves.iter().all(|w| w.height.abs() < 0.001));
         }
     }
 

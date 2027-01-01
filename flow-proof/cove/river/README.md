@@ -240,6 +240,15 @@ The [remote three-day trial](away58.json) delivered the expected supply across 7
 
 The game saved at step 73,116. It resumed, continued and stopped at 73,283 with 64,855,455 units supplied. The independent reader accounted for all 13,974,254 remaining units. This test exercises the loaded site and the return from disk. The distant run separately checks that the unloaded site produces no block writes or packets.
 
+[The trip 1,500 blocks away](distant26.json) passed as well. The unloaded interval lasted 72,500 water steps, including 60 sprints of 1,200 ticks. The cumulative block count held at 7,924 and the packet tally at 1,176,275 bytes throughout. After return the shelf still intercepted the jet at 63.26 blocks. Removing it delivered all 146,910 units due over the next 166 steps. The restarted world reached 73,292 ticks, 64,863,420 units supplied and 14,127,580 remaining, with a balanced ledger.
+
+| After the shelf came down | Looking up from the same spot |
+| --- | --- |
+| Pool stayed loaded | [Return to the pool](release-near26.png) |
+| Player travelled away | [Return from the distant site](release-away26.png) |
+
+Both views show bright cyan rims along the canopy. The final records contain 381 and 396 elevated wet cells. Those images are a rendering regression case. No direct camera comparison of color is valid across different weather histories.
+
 ## Swells outside the inlet
 
 The alpha.27 candidate carries the same incident tide, wind surge, amplitude, wave limit and gravity used at the open face in an optional 24-byte header. It leaves the on-disk format alone. Surface packets stay below 18,000 bytes. A full packet can omit the extension. Closed water, distant observations and earlier versions keep their original surfaces.
@@ -300,3 +309,11 @@ Run [the pool test](../../../tools/flow_banks.py) with `--mirror`. Use an unchan
 The [alpha.26 dedicated session](hull-position26.json) advanced by exactly 6, 12, 18 and 24 steps during slow delivery. On restart the rapid delivery hit 1, 2, 3 and 4. The water did not advance in either frozen interval. Each wave added 212,992 units. The chest boat carried 3,072 units across the restart, emptied them back into the pool and surfaced unoccupied from Y60 to Y62.68.
 
 **Capsize still failed.** The centers of the two berths differed by nearly three blocks along Z. The second pulse was still aimed at Z11 while the boat was at Z13.51. The passenger left but the hull remained upright. The [next test](../../../tools/flow_boats.py) aims once at the measured stations, keeps a fixed source during each wave and records the exact brush footprint. Inversion, observer agreement, righting and reboarding remain required.
+
+### A ripple travelling over a shelf
+
+Alpha.32 changes the local disturbance field on ordinary Horizon water. The previous solver used a single speed of 0.34 block per tick, regardless of depth. The [new calculation](../../../flow/src/surface.rs) uses the [linear shallow-water speed](https://www.clawpack.org/riemann_book/html/Shallow_water.html) for a measured bed and a [harmonic mean at each shared face](https://hplgit.github.io/fdm-book/doc/pub/wave/html/._wave-solarized003.html). The model assumes one block per metre, 20 ticks per second and an effective depth between 0.25 and 8 blocks. These limits bound the simulation. Missing beds keep the original speed.
+
+A shallow, muddy bottom damps the wave. The measured current carries the disturbance and its velocity, along with the foam. Dry neighbours and separate surface levels stop the exchange. The contact ring follows the source flow and retains its path check against intervening walls. Wind and long swells keep their own timing when the disturbance field rests.
+
+Test the same impact in shallow water, a deep channel and marsh water. Reverse a grade, repeat the impact, then watch it settle. These local effects never move the server's water or replace its volume ledger.
