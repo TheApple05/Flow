@@ -17,3 +17,59 @@ The [Windows probe](rounding.txt) returned 1 for `0.49999997.round()` on this to
 The [landing test](../../../flow/src/shore/codec.rs) verifies the sea header, lane mask, unchanged underlying payload, both landed positions and a bounded fallback for a full message. The shader receives the landing elevation only on the built-in Realistic curtain. Missing observations use the reserved code 255. The [material](../../../flow/assets/flow/shaders/pipeline/shore.wgsl) derives breakup from fall speed and height above that contact.
 
 For this checkpoint the map stays at the original public hash. In the [960-chunk geography experiment](../river/README.md#what-changed-at-long-distance), the revised approach camera showed the cliff and the saved water balanced. The view from 340 blocks out still showed large dark steps in the bay.
+
+## Installed from the mod archive
+
+The [gameplay package](native.json) contains 82 entries. All 80 source, manifest and asset files correspond to revision [2db58b4](https://github.com/TheApple05/Flow/tree/2db58b4887908c043017a7fe4754ba65f7d5a4e7/flow). The SDK generated the usage and layout files. The separate [client-only archive](visuals.json) passed its package check with 24 entries. The example add-ons stayed out of both.
+
+* Native `Flow.hmod` · 436,926 bytes · SHA-256 `5a255e8251df3dc15dac675efae2e345cda35ad74285915f917cd734e727d961`
+* [Stock launcher build](install.json) · Launcher 0.2.178 compiled the reviewed, extracted mod into a fresh instance on `nightly-2027-01-01-0632bb9`, then exported a separate server. Both native manifests named only Flow 0.2.0-alpha.50, with identical source hashes and no skipped mods. The launcher already had the prebuilt game and toolchain available.
+* The archive hash verifies the download. The launcher's source hash identifies the inputs after extraction. They cover different bytes.
+
+These game runs use the offscreen renderer and disposable worlds. The launcher reported missing optional language and sound assets. Audio output is disabled during these checks. See the [earlier stereo evidence](../river/README.md#sound-behind-a-wall-and-under-leaves) for what was measured on alpha.26.
+
+## From the channel
+
+| [Alpha.36](previous.png) | [Alpha.50](realistic.png) |
+| --- | --- |
+| ![Straight silver streaks below the rock face](previous.png) | ![Clearer openings in a broken curtain above the pool](realistic.png) |
+
+The same eye looks upstream in [the earlier build](../river/matched36.json) and [this run](views.json). Different launches reached different water steps. The bright, almost parallel threads give way to broader openings through which the cliff is visible. Realistic still looks close to Smooth from the channel.
+
+| [Smooth](smooth.png) | [Voxel](voxel.png) | [Geometry](geometry.png) |
+| --- | --- | --- |
+| ![Smooth curtain](smooth.png) | ![Blocky curtain](voxel.png) | ![Unshaded geometry](geometry.png) |
+
+### Five camera returns
+
+On a fresh world, run [the camera route](../../../tools/flow_coast_views.py) with `--study`. Each row holds one server state and one received water packet through all five changes. The counts below refer to local shore quads. Check the [last Smooth view](channel-smooth-return.png) against the first.
+
+| Camera | Server step | Client packet | Smooth | Realistic | Voxel | Geometry | Smooth again |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| [curtain](curtain-realistic.png) | 202 | 202 | 2,236 | 2,414 | 2,235 | 1,902 | 2,236 |
+| [channel](realistic.png) | 335 | 334 | 2,381 | 2,559 | 2,383 | 1,920 | 2,381 |
+| [crest](crest-realistic.png) | 467 | 466 | 2,318 | 2,496 | 2,318 | 1,871 | 2,318 |
+| [estuary](estuary-realistic.png) | 599 | 598 | 2,233 | 2,411 | 2,234 | 1,999 | 2,233 |
+| [window](window-realistic.png) | 730 | 730 | 2,166 | 2,344 | 2,165 | 1,943 | 2,166 |
+
+The initial and final Smooth counts agreed in all five cases. Server values stayed unchanged through each style cycle. The spring then supplied water for 28 measured steps per camera with zero balance error. The stopped save independently decoded at step 759 with 13,649,369 units. The clients' effect clocks keep running during a hold, so equal counts do not guarantee identical pixels.
+
+Two visible limits remain in the [view up through the pool](window-realistic.png). A few purple squares cross the water and a broad turquoise band covers the lower field. This run does not identify the owner of the squares.
+
+## Putting a shelf under half the fall
+
+| [Shelf at Y 125](split-shelf.png) | [After removal, from the pool](split-released.png) |
+| --- | --- |
+| ![Part of the fall strikes the gold shelf while the rest continues down the cliff](split-shelf.png) | ![The full width reaches the pool again](split-released.png) |
+
+The [split test](split.json) starts with a clean copy, normal gravity, waves and tide disabled and precipitation and evaporation paused. Use `--split` on the [camera route](../../../tools/flow_coast_views.py). A temporary gold shelf extends from (−5, 125, −10) to (−1, 125, −2). The same five lanes report contacts throughout.
+
+| Step | View | Vertical span of contacts in blocks | Plume groups | Visible mist quads |
+| ---: | --- | ---: | ---: | ---: |
+| 190 | From above, before the shelf | 0.94 | 1 | 0 |
+| 334 | On the shelf | 63.92 | 2 | 3 |
+| 367 | [Lower pool](split-pool.png) | 63.45 | 2 | 5 |
+| 398 | [Mist turned off](split-without-mist.png) | 62.98 | 0 | 0 |
+| 553 | Shelf removed, mist restored | 0.47 | 1 | 8 |
+
+The upper plume lies on the new surface. The second group remains at the pool and can be outside the camera frustum. Turning the effect off left both physical landings in place. Over 363 steps the spring added exactly 321255 units, or 885 per step. The reported balance error stayed at zero. This is a live check of the waterfall, without a frame-rate claim.
