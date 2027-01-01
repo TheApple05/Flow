@@ -8,6 +8,29 @@ use std::sync::{Arc, Mutex, OnceLock};
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static AREA: Mutex<Option<Area>> = Mutex::new(None);
 static KEYS: OnceLock<Keys> = OnceLock::new();
+static WINDOWS: OnceLock<std::collections::HashSet<BlockKey>> = OnceLock::new();
+
+#[derive(Clone, Copy, PartialEq)]
+enum Boundary {
+    Hidden,
+    Air,
+    Window,
+}
+
+impl Boundary {
+    // Keep faces away from coplanar glass. Move the entire face along
+    // the inward normal, never along the waterline or across a section.
+    fn inset(self, mut quad: [[f32; 3]; 4], normal: [i32; 3]) -> [[f32; 3]; 4] {
+        if self == Self::Window {
+            for p in &mut quad {
+                for k in 0..3 {
+                    p[k] -= normal[k] as f32 / 1024.;
+                }
+            }
+        }
+        quad
+    }
+}
 
 #[derive(Clone, Copy)]
 struct Keys {
@@ -31,6 +54,21 @@ impl Keys {
             || b == self.stem
             || b == self.kelp
             || b == self.bubbles
+    }
+
+    fn boundary(self, level: &dyn BlockAndTintGetter, at: [i32; 3]) -> Boundary {
+        let key = level.block_state(at).block();
+        if self.wet(key) {
+            Boundary::Hidden
+        } else if self.air.contains(&key) {
+            Boundary::Air
+        } else if WINDOWS.get().is_some_and(|set| set.contains(&key))
+            && !level.fluid_state(at).is_some_and(|f| f.amount > 0)
+        {
+            Boundary::Window
+        } else {
+            Boundary::Hidden
+        }
     }
 
     fn vegetation(
@@ -181,6 +219,29 @@ pub fn register(r: &mut dyn Registrar) {
         stem: r.block_key("minecraft:kelp_plant"),
         bubbles: r.block_key("minecraft:bubble_column"),
     };
+    // SectionGeometry has no host metadata for an arbitrary neighbor.
+    // Resolve these keys once. Transparent blocks are still solid to the
+    // solver. A waterlogged pane must not create a second internal wall.
+    WINDOWS.get_or_init(|| {
+        let mut blocks = std::collections::HashSet::from([
+            r.block_key("minecraft:barrier"),
+            r.block_key("minecraft:glass"),
+            r.block_key("minecraft:glass_pane"),
+            r.block_key("minecraft:tinted_glass"),
+            r.block_key("minecraft:ice"),
+            r.block_key("minecraft:frosted_ice"),
+            r.block_key("minecraft:honey_block"),
+            r.block_key("minecraft:slime_block"),
+        ]);
+        for dye in [
+            "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
+            "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+        ] {
+            blocks.insert(r.block_key(&format!("minecraft:{dye}_stained_glass")));
+            blocks.insert(r.block_key(&format!("minecraft:{dye}_stained_glass_pane")));
+        }
+        blocks
+    });
     let _ = KEYS.set(keys);
     for key in [
         water,
@@ -335,14 +396,9 @@ impl SectionGeometry for Water {
                     let [wx, wy, wz] = p;
                     let above = [wx, wy + 1, wz];
                     let top = !keys.wet(level.block_state(above).block());
-                    let sides = SIDES.map(|[i, k]| {
-                        keys.air
-                            .contains(&level.block_state([wx + i, wy, wz + k]).block())
-                    });
-                    let bottom = keys
-                        .air
-                        .contains(&level.block_state([wx, wy - 1, wz]).block());
-                    if !top && !bottom && !sides.iter().any(|&v| v) {
+                    let sides = SIDES.map(|[i, k]| keys.boundary(level, [wx + i, wy, wz + k]));
+                    let bottom = keys.boundary(level, [wx, wy - 1, wz]);
+                    if !top && bottom == Boundary::Hidden && sides == [Boundary::Hidden; 4] {
                         continue;
                     }
                     let h = if top { height(level, keys, p) } else { 1. };
@@ -367,16 +423,22 @@ impl SectionGeometry for Water {
                     if top && !tile(cx, cap, tint(biome, depth as u32, false), light) {
                         return;
                     }
-                    for (i, visible) in sides.into_iter().enumerate() {
+                    for (i, edge) in sides.into_iter().enumerate() {
+                        if edge == Boundary::Hidden {
+                            continue;
+                        }
                         let j = (i + 1) % 4;
-                        if visible
-                            && !tile(cx, [cap[i], base[i], base[j], cap[j]], tint_side, light)
-                        {
+                        let [dx, dz] = SIDES[i];
+                        let side = edge.inset([cap[i], base[i], base[j], cap[j]], [dx, 0, dz]);
+                        if !tile(cx, side, tint_side, light) {
                             return;
                         }
                     }
-                    if bottom && !tile(cx, [base[3], base[2], base[1], base[0]], tint_side, light) {
-                        return;
+                    if bottom != Boundary::Hidden {
+                        let underside = bottom.inset([base[3], base[2], base[1], base[0]], [0, -1, 0]);
+                        if !tile(cx, underside, tint_side, light) {
+                            return;
+                        }
                     }
                 }
             }
@@ -387,6 +449,25 @@ impl SectionGeometry for Water {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_window_moves_the_water_face_inward_without_opening_a_horizontal_crack() {
+        for [dx, dz] in SIDES {
+            let side = [dx, 0, dz];
+            let edge = if dx + dz > 0 { 16. } else { 0. };
+            let axis = usize::from(dz != 0) * 2;
+            let mut far = [[0., 13., 0.], [0., 12., 0.], [1., 12., 1.], [1., 13., 1.]];
+            for p in &mut far {
+                p[axis] = edge;
+            }
+            assert_eq!(Boundary::Air.inset(far, side), far);
+            for (before, after) in far.into_iter().zip(Boundary::Window.inset(far, side)) {
+                assert!(after[axis] > 0. && after[axis] < 16.);
+                assert_eq!(before[1], after[1]);
+                assert_eq!(before[2-axis], after[2-axis]);
+            }
+        }
+    }
+
     #[test]
     fn fronds_keep_their_sprite_on_both_sides_and_stay_in_the_section() {
         for (plant, planes) in [

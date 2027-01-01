@@ -1,6 +1,7 @@
 //! Visuals read only the local client's loaded chunks. Works without a Flow server.
 pub(crate) mod controls;
 mod inland;
+mod motion;
 use mod_api::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -411,6 +412,7 @@ pub fn command(h: &mut dyn ClientHost, e: &mut CommandEvent<'_>) -> Flow {
 
 #[derive(Clone, Copy)]
 struct Water {
+    motion: motion::Motion,
     y: f64,
     light: u8,
     optics: Optics,
@@ -520,6 +522,9 @@ struct Vertex {
     cell: usize,
     a: (f64, f64),
     b: (f64, f64),
+    ocean: (f64, f64),
+    chop: f64,
+    swell: f64,
     previous: f64,
     delta: f64,
 }
@@ -795,6 +800,7 @@ impl WaterScene {
                                 .map_or(0x3f76e4, |effects| effects.water)
                         });
                         Some(Water {
+                            motion: motion::Motion::site(&c.biome, c.sky_light, n > 0),
                             y,
                             optics: Optics::new(
                                 self.options,
@@ -821,6 +827,7 @@ impl WaterScene {
             self.banks.clear();
         }
         self.recenter(origin, side, next);
+        self.survey_motion();
         self.cache_patches();
         // A higher neighbouring surface is a waterfall only when the water
         // actually reaches this elevation. Reject pools separated by a wall.
@@ -888,6 +895,16 @@ impl WaterScene {
                 laplacian += near.height - w.height;
                 foam += near.foam;
             }
+            // Carry part of the existing foam down the measured grade.
+            // A missing inflow points to this cell, so it cannot cross a bank.
+            let current = self.water[link.cell].map_or([0.; 2], |w| w.motion.current);
+            let mut carried = w.foam;
+            for (axis, drift) in current.into_iter().enumerate() {
+                if drift != 0. {
+                    let up = link.neighbors[axis * 2 + usize::from(drift > 0.)];
+                    carried += (self.waves[up].foam - w.foam) * drift.abs() * 0.23;
+                }
+            }
             let v = (w.velocity + 0.1156 * laplacian - 0.018 * w.height) * (0.95 - link.absorption);
             let height = (w.height + v).clamp(-0.21, 0.32);
             // Concentrate foam along steep, collapsing crests. Eddy foam
@@ -897,7 +914,7 @@ impl WaterScene {
                 height,
                 previous: w.height,
                 velocity: height - w.height,
-                foam: (w.foam * 0.79 + foam * 0.036).max(breaking).min(1.0),
+                foam: (carried * 0.79 + foam * 0.036).max(breaking).min(1.0),
             };
         }
         std::mem::swap(&mut self.waves, &mut self.scratch);
@@ -1272,8 +1289,19 @@ impl WaterScene {
             for (point, index) in points {
                 if self.lift[index].is_nan() {
                     let [px, _, pz] = point;
+                    let mut chop = 0.;
+                    let mut swell = 0.;
+                    for k in [index, index - 1, index - self.side, index - self.side - 1] {
+                        if let Some(wet) = self.water[k] {
+                            chop += f64::from(wet.motion.chop) * 0.25;
+                            swell += f64::from(wet.motion.swell) * 0.25;
+                        }
+                    }
                     self.vertices.push(Vertex {
                         cell: index,
+                        chop,
+                        swell,
+                        ocean: (0.27 * px - 0.39 * pz).sin_cos(),
                         a: (0.86 * px + 0.31 * pz).sin_cos(),
                         b: (1.44 * pz - 0.53 * px).sin_cos(),
                         previous: 0.0,
@@ -1295,10 +1323,10 @@ impl WaterScene {
                     + 64 * u8::from(self.style == 3)
                     + 128 * u8::from(!optics),
             );
-            if caustics && w.light >= 8 && o.bed.is_some() && (0.15..7.0).contains(&o.depth) {
+            if caustics && w.motion.grain() > 0.04 && w.light >= 8 && o.bed.is_some() && (0.15..7.0).contains(&o.depth) {
                 let floor = (w.y - f64::from(o.depth)).round() + 0.005;
                 let l =
-                    fade * (1.0 - o.turbidity) * (1.0 - o.depth / 7.0) * (1.0 - self.storm * 0.65);
+                    fade * w.motion.grain().sqrt() * (1.0 - o.turbidity) * (1.0 - o.depth / 7.0) * (1.0 - self.storm * 0.65);
                 let tile = PipelineQuad::new(
                     points.map(|([x, _, z], _)| [x, floor, z]),
                     uv.map(|[u, v]| [u, v + 512.0 * (flags + 2.0)]),
@@ -1423,10 +1451,14 @@ impl WaterScene {
             } else {
                 16.0
             };
+            // The lower five bits retain the original foam switch and
+            // magnitude. Four higher bits tell both shaders how rough the
+            // local surface is. The render pipeline and buffers do not grow.
+            let tag = foam + 32. * (15. - (15. * w.motion.grain()).round());
             let color = patch.tint | u32::from_be_bytes([0, r, g, b]);
             self.highlights.push(PipelineQuad::new(
                 patch.corners,
-                patch.uv.map(|[u, v]| [u + 512.0 * foam, v]),
+                patch.uv.map(|[u, v]| [u + 512.0 * tag, v]),
                 color,
             ));
         }
@@ -1448,16 +1480,19 @@ impl WaterScene {
             }
             self.material_eye = Some(self.eye);
         }
-        // sin(space - time) uses two shared time phases per frame.
+        // Three time phases per frame, shared by every active vertex.
         let (sa, ca) = (time * 2.63).sin_cos();
         let (sb, cb) = (time * 3.35).sin_cos();
+        let (sc, cc) = (time * 1.31).sin_cos();
         let amplitude = if self.style == 2 { 0.089 } else { 0.032 };
         let height = amplitude * (1.0 + 1.55 * f64::from(self.storm));
         for v in &self.vertices {
             let a = 0.5 + 0.5 * (v.a.0 * ca - v.a.1 * sa);
             let b = 0.5 + 0.5 * (v.b.0 * cb - v.b.1 * sb);
             let h = v.previous + f64::from(partial) * v.delta;
-            let y = (height * (a * a + 0.42 * b * b) + h).clamp(0.0, 0.38);
+            let sea = 0.5 + 0.5 * (v.ocean.0 * cc - v.ocean.1 * sc);
+            let roughness = v.chop * (a * a + 0.42 * b * b) + v.swell * 1.67 * sea * sea;
+            let y = (height * roughness + h).clamp(0.0, 0.38);
             self.lift[v.cell] = if self.style == 3 {
                 (y * 16.0).round() / 16.0
             } else {
@@ -1836,6 +1871,7 @@ mod tests {
             side,
             vec![
                 Some(Water {
+                    motion: motion::Motion::exposed(),
                     y: 0.89,
                     light: 15,
                     optics: Optics::default()
@@ -1844,6 +1880,65 @@ mod tests {
             ],
         );
         scene
+    }
+
+    #[test]
+    fn foam_moves_down_the_visible_grade_and_stops_at_a_gap() {
+        for direction in [-1, 1] {
+            let mut s = pond();
+            let index = |x| slot([-8, -8], 17, x, 0).unwrap();
+            for x in -8..=8 {
+                let column = s.water[index(x)].as_mut().unwrap();
+                column.y -= f64::from(direction * x) / 9.;
+                column.motion = motion::Motion::site("minecraft:river", 0, true);
+            }
+            s.water[index(2 * direction)] = None;
+            s.survey_motion();
+            s.cache_patches();
+            s.waves[index(0)].foam = 1.;
+            s.advance();
+            let along = s.waves[index(direction)].foam;
+            let across = s.waves[index(-direction)].foam;
+            assert!(along > 2. * across && across > 0.);
+            for _ in 0..2 {
+                s.advance();
+            }
+            assert_eq!(s.waves[index(3 * direction)].foam, 0.);
+        }
+    }
+
+    #[test]
+    fn a_sheltered_pool_is_completely_still_until_disturbed() {
+        let mut s = pond();
+        for i in 0..s.water.len() {
+            let (x, z) = s.columns[i];
+            if x.abs() > 1 || z.abs() > 1 {
+                s.water[i] = None;
+            } else {
+                let w = s.water[i].as_mut().unwrap();
+                w.motion = motion::Motion::site("minecraft:plains", 0, false);
+                w.optics.depth = 1.89;
+                w.optics.bed = Some([145, 123, 85]);
+            }
+        }
+        s.storm = 1.;
+        s.survey_motion();
+        s.cache_patches();
+        assert!(s.caustics.is_empty());
+        s.sheets(0., 0.);
+        let flat: Vec<_> = s.highlights.iter().map(|q| q.corners).collect();
+        assert_eq!(flat.len(), 9);
+        assert_eq!((s.highlights[0].uv[0][0] / 512.) as u32 >> 5, 15);
+        s.sheets(18.3, 0.7);
+        assert!(s.highlights.iter().zip(&flat).all(|(q, a)| q.corners == *a));
+        s.pulse([0.5, 0.89, 0.5], 1.4);
+        s.advance();
+        s.sheets(18.4, 1.);
+        assert!(s.highlights.iter().zip(&flat).any(|(q, a)| q.corners != *a));
+        for _ in 0..600 { s.advance(); }
+        s.sheets(50., 1.);
+        assert!(s.highlights.iter().zip(&flat).all(|(q, a)|
+            q.corners.iter().zip(a).all(|(p, r)| (p[1] - r[1]).abs() < 0.00001)));
     }
 
     #[test]
@@ -2002,6 +2097,7 @@ mod tests {
             33,
             vec![
                 Some(Water {
+                    motion: motion::Motion::exposed(),
                     y: 0.89,
                     light: 15,
                     optics: Optics::default()

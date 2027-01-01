@@ -62,7 +62,11 @@ impl Hooks for Visuals {
         "src/lib.rs": code.encode(),
         "src/terrain.rs": files["src/terrain.rs"],
         "src/surface/inland.rs": files["src/surface/inland.rs"],
-        **{p: files[p] for p in ("src/surface/controls.rs",) if p in files},
+        **{
+            p: files[p]
+            for p in ("src/surface/controls.rs", "src/surface/motion.rs")
+            if p in files
+        },
         "src/soundscape.rs": files["src/soundscape.rs"].replace(
             b"pub fn shore(", b"#[allow(dead_code)]\npub fn shore("),
         "src/menu.rs": files["src/menu.rs"].replace(b"pub fn field(", b"#[allow(dead_code)]\npub fn field(")
@@ -85,7 +89,8 @@ def main():
     args = p.parse_args()
     root = Path(__file__).resolve().parents[1] / "flow"
     paths = [root / "Cargo.toml", root / "horizon-mod.toml", root / "src/lib.rs",
-             root / "src/surface.rs", root / "src/surface/inland.rs", root / "src/surface/controls.rs", root / "src/terrain.rs", root / "src/menu.rs", root / "src/soundscape.rs",
+             root / "src/surface.rs", root / "src/surface/inland.rs", root / "src/surface/controls.rs",
+             root / "src/surface/motion.rs", root / "src/terrain.rs", root / "src/menu.rs", root / "src/soundscape.rs",
              *(root / "assets").rglob("*")]
     files = client_files({f.relative_to(root).as_posix(): f.read_bytes() for f in paths if f.is_file()})
     args.out.mkdir()

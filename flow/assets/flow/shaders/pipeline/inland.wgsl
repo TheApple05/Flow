@@ -60,14 +60,17 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let depth=surface.z;
     let turbidity=clamp(surface.w,0.0,1.0);
     let open=smoothstep(0.5,7.0,depth);
-    let impact=select(0.0,tags.x/15.0,tags.x<16.0);
+    let encoded_flow=u32(tags.x);
+    let roughness=1.0-f32((encoded_flow>>5u)&15u)/15.0;
+    let foam_enabled=(encoded_flow&31u)<16u;
+    let impact=select(0.0,f32(encoded_flow&15u)/15.0,foam_enabled);
     let drift=dot(p,vec2<f32>(35.0,13.0))-t*2.63;
     let wind=dot(p,vec2<f32>(-22.0,59.0))-t*3.35;
     let shear=sin(dot(p,vec2<f32>(175.0,191.0))+1.61*sin(drift)-t*4.1);
     let bow=cos(dot(p,vec2<f32>(257.0,-113.0))+1.17*cos(wind)-t*3.3);
     let ripple=sin(dot(p,vec2<f32>(-510.0,357.0))+1.6*bow+t*5.22);
     let micro=vec2<f32>(0.7*shear+0.53*ripple+cos(drift),0.78*bow+0.49*ripple+sin(wind));
-    let agitation=0.014+0.022*open+0.035*thunder+0.11*impact;
+    let agitation=roughness*(0.014+0.022*open+0.035*thunder)+0.11*impact;
     let normal=normalize(up+vec3<f32>(micro.x,0.0,micro.y)*agitation*detail*banks[1].w);
     let cosine=clamp(abs(dot(normal,eye)),0.0,1.0);
     let reflected=reflect(-eye,normal);
@@ -95,9 +98,9 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
         let total=1.0-smoothstep(0.62,0.72,cosine);
         color=mix(0.66*sky*weather,water*0.67+0.11*daylight,total);
     }
-    let crest=smoothstep(0.10,0.25,length(up.xz))*smoothstep(0.16,0.86,cos(drift)+0.38*sin(wind));
+    let crest=max(roughness,impact)*smoothstep(0.10,0.25,length(up.xz))*smoothstep(0.16,0.86,cos(drift)+0.38*sin(wind));
     let lace=0.17*shear+0.11*bow+0.12*ripple+0.078*sin(wind*11.0+3.12*bow);
-    let foam=select(0.0,smoothstep(0.52,1.06,0.94*impact+0.68*crest+lace*detail),tags.x<16.0);
+    let foam=select(0.0,smoothstep(0.52,1.06,0.94*impact+0.68*crest+lace*detail*max(roughness,impact)),foam_enabled);
     color=mix(color,vec3<f32>(0.76,0.91,0.95)*(daylight+glow),foam);
     let alpha=clamp(0.36+0.46*open+0.42*silver+0.44*foam+0.36*turbidity,0.0,1.0);
     return vec4<f32>(color,alpha*input.color.a);

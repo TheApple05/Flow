@@ -180,6 +180,7 @@ mod tests {
         let ground = [65., color([40, 90, 130]), 0.7, 0.04];
         let crown = [75., color([35, 90, 22])];
         let w = Water {
+            motion: Default::default(),
             y: 64.875,
             light: 10,
             optics: Optics {

@@ -7,8 +7,10 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
     let grid = input.uv - flags * 512.0;
     let uv = select(grid, (floor(grid * 16.0) + vec2<f32>(0.5)) / 16.0, voxel);
     let realistic = f32(bits & 1u);
-    let foam_enabled = flags.x < 16.0;
-    let impact = select(0.0, flags.x / 15.0, foam_enabled);
+    let encoded_flow = u32(flags.x);
+    let roughness = 1.0 - f32((encoded_flow >> 5u) & 15u) / 15.0;
+    let foam_enabled = (encoded_flow & 31u) < 16u;
+    let impact = select(0.0, f32(encoded_flow & 15u) / 15.0, foam_enabled);
     let light = pow(f32((bits >> 2u) & 15u) / 15.0, 2.2);
     let p = uv * (6.2831853 / 256.0);
     let t = select(frame.time, floor(frame.time * 10.0) * 0.1, voxel);
@@ -38,7 +40,7 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
         return vec4<f32>(input.color.rgb * light, input.color.a * focus * detail);
     }
     let ripples = vec2<f32>(cos(a) + 0.52*eddy, cos(b) + 0.73*chop);
-    let steepness = 0.04 + 0.036*realistic + 0.09*impact;
+    let steepness = (0.04 + 0.036*realistic)*roughness + 0.09*impact;
     let n = normalize(up + vec3<f32>(ripples.x, 0.03, ripples.y) * steepness * detail);
     let ray = reflect(-eye, n);
     let facing = clamp(abs(dot(n, eye)), 0.0, 1.0);
@@ -46,7 +48,7 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
     let sky = mix(vec3<f32>(0.70,0.86,0.95), vec3<f32>(0.13,0.37,0.65),
                   smoothstep(0.0, 0.92, ray.y));
     let glint = pow(clamp(dot(ray, vec3<f32>(0.409, 0.709, 0.574)), 0.0, 1.0), 106.0) * detail;
-    let crest = smoothstep(0.71, 1.32, sin(a) + 0.42*sin(b));
+    let crest = max(roughness, impact)*smoothstep(0.71, 1.32, sin(a) + 0.42*sin(b));
     let shallows = input.color.rgb * (0.67 + crest*0.73);
     let sheen = mix(shallows, sky, clamp(0.08 + fresnel,0.0,1.0));
 
