@@ -81,11 +81,24 @@ def intercept(c, report):
         rock = report["rock"] = status(c)
         require(rock["impact_y_cm"] > 6200, "fall passed through the shelf")
         require(rock["impacts"] > before["impacts"], "no new impacts")
+        if "shelves" in rock:
+            require(rock["perched"] > 0 and rock["shelves"] > 1, "dry shelf")
+            report["upper_gauge"] = feedback(c, "sample 0 126 -6", "Flow gauge")
+            report["lower_gauge"] = feedback(c, "sample 0 63 -6", "Flow gauge")
+            require(
+                "surface=126." in report["upper_gauge"]
+                and "surface=126." not in report["lower_gauge"],
+                "merged surfaces",
+            )
     finally:
         c.command("fill " + box + " air replace stone")
     c.call("wait", 142)
     after = report["restored"] = status(c)
     require(not c.blocks(SHELF), "shelf still present")
+    if "shelves" in rock:
+        require(
+            after["perched"] == before["perched"] == 0, "water held without support"
+        )
     require(
         abs(after["impact_y_cm"]) < 500 and after["impacts"] > rock["impacts"],
         "water did not return to pool level",

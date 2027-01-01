@@ -10,6 +10,7 @@ from flow_basin import require, volume
 from flow_cove_sites import DAM, TANK
 from flow_review import feedback
 from flow_showcase import FILES, World
+from flow_water_check import read as read_shore
 
 
 def install(source: Path, world: Path):
@@ -127,6 +128,74 @@ def authority(c, g):
     }
 
 
+# The generator leaves these 198 cells empty. At full width the tray
+# holds 63 blocks. The rim keeps its supply separate from the sea.
+TRAY = (-5, 125, -10, 5, 126, -2)
+
+
+def tray(players, expected):
+    for c in players:
+        cells = c.blocks(TRAY)
+        require(
+            len(cells) == expected and set(cells.values()) <= {"stone"},
+            "unexpected blocks at the waterfall",
+        )
+
+
+def hold_water(c, g, out):
+    c.command("gamemode spectator @s")
+    tray((c, g), 0)
+    for action in (
+        "tide false",
+        "waves 0",
+        "shoreeffect rain false",
+        "shoreeffect evaporation false",
+    ):
+        c.command("flow " + action)
+    c.command("fill -5 125 -10 5 125 -2 stone keep")
+    for edge in [
+        "-5 126 -10 5 126 -10",
+        "-5 126 -2 5 126 -2",
+        "-5 126 -9 -5 126 -3",
+        "5 126 -9 5 126 -3",
+    ]:
+        c.command("fill " + edge + " stone keep")
+    c.call("wait", 50)
+    tray((c, g), 135)
+    g.command("flow dryfall")
+    g.call("wait", 160)
+    a, b = out["settled"] = [run.status(p) for p in (c, g)]
+    require(a["stored"] == b["stored"] and a["feed"] == b["feed"], "open boundary")
+    require(a["perched"] == b["perched"] > 4096, "empty or leaking tray")
+    out["gauges"] = [feedback(p, "sample 0 126 -6", "Flow gauge") for p in (c, g)]
+    require(
+        all("surface=126." in s and "loaded=true" in s for s in out["gauges"]),
+        "high gauge",
+    )
+    out["below"] = feedback(c, "sample 0 63 -6", "Flow gauge")
+    require("surface=126." not in out["below"], "lower water moved to shelf")
+
+
+def check_tray(c, g, out):
+    tray((c, g), 135)
+    before = out["settled"][0]
+    for reading in (out["disk"], run.status(c), run.status(g)):
+        for k in ("feed", "stored", "perched", "in", "out", "edits", "rain", "evap"):
+            require(reading[k] == before[k], "changed sealed " + k)
+    g.command("fill -5 125 -10 5 126 -2 air replace stone")
+    c.call("wait", 135)
+    tray((c, g), 0)
+    out["released"] = [run.status(p) for p in (c, g)]
+    for r in out["released"]:
+        require(
+            r["stored"] == before["stored"] and r["perched"] == 0, "lost shelf water"
+        )
+    for action in ("tide true", "waves 100", "shoreeffect rain true", "fall 0 175 -11"):
+        c.command("flow " + action)
+    c.call("wait", 20)
+    require(run.status(c)["feed"] > before["feed"], "feed did not restart")
+
+
 def exercise(args, report, instance, connected):
     report["world_sha256"] = install(args.showcase, args.output / "session/world")
     with instance(args, "cove", "server"):
@@ -157,8 +226,15 @@ def exercise(args, report, instance, connected):
             print("Two gate sites and distant observations", report["away"], flush=True)
         with connected(args, "return") as (c, g):
             resumed(c, g, report.setdefault("rejoined", {}))
+            if "shelves" in report["host"]:
+                hold_water(c, g, report.setdefault("tray", {}))
+    if "tray" in report:
+        path = args.output / "session/world/horizon-mod-data/flow/shore.bin"
+        report["tray"]["disk"] = read_shore(path.read_bytes())
     with instance(args, "disk", "server"), connected(args, "reload") as (c, g):
         resumed(c, g, report.setdefault("restarted", {}))
+        if "tray" in report:
+            check_tray(c, g, report["tray"])
         require(
             report["restarted"]["shore"]["step"] >= report["rejoined"]["shore"]["step"],
             "lost shoreline state on restart",
