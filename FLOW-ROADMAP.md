@@ -16,6 +16,8 @@ Alpha 3 moves real water on stock Horizon. Its [dedicated two-player retest](flo
 
 [Evidence](#current-evidence) · [Five milestones](#delivery-plan) · [Performance](#m4-performance-throughout-development) · [Release checks](#m5-standalone-release) · [Future work](#future-work) · [Engine dependencies](#engine-dependencies) · [Revisions](#revision-history)
 
+The next development build [preserves cutout plants inside the water](https://github.com/TheApple05/Flow/blob/f86858c2af4270b122593735e776efb1f992e25c/flow-proof/cove/vegetation.md) and [registers local preferences with Horizon](https://github.com/TheApple05/Flow/blob/97cbad27ca27c46d79d39e2ad0551eded29a0eaf/flow/src/surface/controls.rs). Terrain tests passed. The settings for gameplay and Visuals passed a type check. Repeat the dive, preset, slider and menu tests in the installed client.
+
 ## Next playable goal
 
 Start with one rock shelf, one section of the main fall, a tide pool and the exposed and sheltered sides of the same outcrop. Keep the old basin and village fixtures as controls.
@@ -244,7 +246,7 @@ Keep a working stock path and an isolated experiment for every missing capabilit
 
 ### Source and runtime snapshot
 
-The [client and dedicated server](flow-proof/cove/recovery/README.md) use the official SDK `66610a21ef0f07dd79a9c333f58d96a10c3b4186`. All three candidates passed the [API compatibility check](flow-proof/cove/recovery/compatibility.md) for `b7fad5b4222906033b3a3621924169e9256b1eee`. Upstream history through [the handling of incomplete chunks](https://github.com/horizon-rust/horizon/commit/b1b763bc1c28a4b1a23fdce0ff253679d57b72b4) is present in the source tree. See [the release review](flow-proof/cove/review.md) for unverified checks.
+The [client and dedicated server](flow-proof/cove/recovery/README.md) use the official SDK `66610a21ef0f07dd79a9c333f58d96a10c3b4186`. All three candidates passed the [API compatibility check](flow-proof/cove/recovery/compatibility.md) for `b7fad5b4222906033b3a3621924169e9256b1eee`. Upstream history through [the updated vanilla test fixtures](https://github.com/horizon-rust/horizon/commit/b647058a64d120e2b6793a299c50863cb6d1c433) is present in the source tree. See [the release review](flow-proof/cove/review.md) for unverified checks.
 
 The table below records the **31 December 2026 planning baseline**. See the [live upstream integration record](flow-proof/cove/upstream.md) for subsequent changes and the [archive identities](flow-proof/cove/packages.json) for the exact runtime pin.
 
