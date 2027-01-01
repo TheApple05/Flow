@@ -16,7 +16,7 @@ Alpha 3 moves real water on stock Horizon. Its [dedicated two-player retest](flo
 
 [Evidence](#current-evidence) · [Five milestones](#delivery-plan) · [Performance](#m4-performance-throughout-development) · [Release checks](#m5-standalone-release) · [Future work](#future-work) · [Engine dependencies](#engine-dependencies) · [Revisions](#revision-history)
 
-The next development build [preserves cutout plants inside the water](https://github.com/TheApple05/Flow/blob/f86858c2af4270b122593735e776efb1f992e25c/flow-proof/cove/vegetation.md) and [registers local preferences with Horizon](https://github.com/TheApple05/Flow/blob/97cbad27ca27c46d79d39e2ad0551eded29a0eaf/flow/src/surface/controls.rs). Terrain tests passed. The settings for gameplay and Visuals passed a type check. Repeat the dive, preset, slider and menu tests in the installed client.
+The next development build [preserves cutout plants inside the water](https://github.com/TheApple05/Flow/blob/f86858c2af4270b122593735e776efb1f992e25c/flow-proof/cove/vegetation.md) and [registers local preferences with Horizon](https://github.com/TheApple05/Flow/blob/97cbad27ca27c46d79d39e2ad0551eded29a0eaf/flow/src/surface/controls.rs). The [integrated gameplay source](https://github.com/TheApple05/Flow/tree/97cbad27ca27c46d79d39e2ad0551eded29a0eaf/flow) passed [169 tests](flow-proof/cove/unit-97cbad2.txt) with warnings treated as errors on official SDK `66610a2`. These include plant faces, panel layout and preset validation. Visuals passed a type check. Repeat the dive, preset, slider and menu tests in the installed client.
 
 ## Next playable goal
 
