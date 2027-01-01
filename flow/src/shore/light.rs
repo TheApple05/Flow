@@ -9,7 +9,7 @@ const ID: &str = "flow:lagoon";
 const SIDE: usize = 64;
 const ROWS: usize = 8;
 const BODIES: usize = 8;
-const HEADER: usize = 4 + BODIES * 2;
+const HEADER: usize = 5 + BODIES * 2;
 const MATERIALS: usize = HEADER + SIDE * SIDE;
 const ROW_BYTES: usize = 16 * SIDE;
 const SLOPES: usize = MATERIALS + N + super::codec::SWATCHES;
@@ -107,8 +107,23 @@ pub fn pipelines(e: &mut RegisterRenderPipelinesEvent<'_>) {
     );
 }
 
+// Horizon stores its fog colour in display space. The water shader
+// returns linear radiance and Horizon encodes it on the way out. Blend
+// in linear light, then convert once at the fog boundary. Retain the
+// engine's adaptation and blackout for a blind or darkened view.
+pub(super) fn water_color(base: [f32; 3], body: [f32; 3]) -> [f32; 3] {
+    let light = (base.into_iter().fold(0f32, f32::max) * 4.).clamp(0., 1.);
+    std::array::from_fn(|i| {
+        let background = base[i].max(0.).powf(2.2);
+        (0.23 * background + 0.77 * body[i] * light)
+            .max(0.)
+            .powf(1. / 2.2)
+    })
+}
+
 #[derive(Default)]
 pub struct Field {
+    medium: Option<([f64; 3], Vec4)>,
     pipeline: Option<RenderPipelineRef>,
     origin: Option<[i32; 3]>,
     row: usize,
@@ -135,7 +150,23 @@ impl Field {
             .ok();
         self.clear();
     }
+    // Water colour is linear, FogData is display encoded. Only the
+    // view whose fog was resolved may use it to shade the water ceiling.
+    pub(super) fn immersed(&mut self, eye: [f64; 3], fog: [f32; 4], end: f32) {
+        let [r, g, b, _] = fog;
+        self.medium = Some((
+            eye,
+            [r.powf(2.2), g.powf(2.2), b.powf(2.2), end.max(1.).recip()],
+        ));
+    }
+    fn medium_at(&mut self, eye: [f64; 3]) -> Vec4 {
+        self.medium
+            .take()
+            .filter(|(origin, _)| *origin == eye)
+            .map_or([0.; 4], |(_, v)| v)
+    }
     pub fn clear(&mut self) {
+        self.medium = None;
         self.origin = None;
         self.last = None;
         self.filled = false;
@@ -382,6 +413,7 @@ impl Field {
             &mut header,
             frame.mouth.map_or([0.; 4], |[x, y, z]| [x, y, z, 1.]),
         );
+        encode(&mut header, self.medium_at(e.view.camera));
         for pair in &self.actors {
             for &p in pair {
                 encode(&mut header, p);
@@ -556,15 +588,33 @@ mod tests {
     }
 
     #[test]
+    fn a_dive_and_a_turn_above_water_do_not_share_the_same_fog() {
+        let mut field = Field::default();
+        let eye = [1., 62.5, 17.];
+        let clear = [0.014, 0.125, 0.205];
+        let [r, g, b] = water_color(clear.map(|v: f32| v.powf(1. / 2.2)), clear);
+        field.immersed(eye, [r, g, b, 1.], 32.);
+        let result = field.medium_at(eye);
+        for (a, b) in result.into_iter().zip(clear) {
+            assert!((a - b).abs() < 1e-6);
+        }
+        assert_eq!(result[3], 1. / 32.);
+        assert_eq!(field.medium_at(eye), [0.; 4]);
+        field.immersed(eye, [r, g, b, 1.], 32.);
+        assert_eq!(field.medium_at([1., 64., 17.]), [0.; 4]);
+        assert_eq!(water_color([0.; 3], clear), [0.; 3]);
+    }
+
+    #[test]
     fn rows_and_tracer_planes_have_separate_aligned_writes() {
-        assert_eq!(HEADER, 20);
-        assert_eq!(MATERIALS, 4116);
-        assert_eq!(MATERIALS + crate::surf::N, 5396);
-        assert_eq!(SLOPES, 5476);
-        assert_eq!(CONTACTS, 6756);
-        assert_eq!(BREEZE, 6900);
-        assert_eq!(EMISSION, 6921);
-        assert_eq!(BYTES, 115856);
+        assert_eq!(HEADER, 21);
+        assert_eq!(MATERIALS, 4117);
+        assert_eq!(MATERIALS + crate::surf::N, 5397);
+        assert_eq!(SLOPES, 5477);
+        assert_eq!(CONTACTS, 6757);
+        assert_eq!(BREEZE, 6901);
+        assert_eq!(EMISSION, 6922);
+        assert_eq!(BYTES, 115872);
         assert_eq!(SIDE / ROWS, u8::BITS as usize);
         assert_eq!(ROW_BYTES * SIDE + HEADER * 16, MATERIALS * 16);
         let mut row = Vec::new();

@@ -718,7 +718,7 @@ pub fn fog(e: &mut RenderFogEvent<'_>) -> bool {
     let Some(effects) = crate::surface::water_effects().filter(|x| x.underwater) else {
         return false;
     };
-    let Ok(client) = CLIENT.try_lock() else {
+    let Ok(mut client) = CLIENT.try_lock() else {
         return false;
     };
     let Some(frame) = client.frame.as_ref().filter(|f| f.fresh()) else {
@@ -728,12 +728,8 @@ pub fn fog(e: &mut RenderFogEvent<'_>) -> bool {
     let Some((color, mut range)) = underwater(&frame.now, e.camera, effects, top) else {
         return false;
     };
-    // Keep the engine's lighting adaptation so a night dive stays dark.
-    let daylight = e.fog.color.iter().take(3).copied().fold(0f32, f32::max);
-    let light = (daylight * 4.).clamp(0.12, 1.);
-    for (dst, src) in e.fog.color.iter_mut().zip(color) {
-        *dst = lerp(*dst, src * light, 0.77);
-    }
+    let [r, g, b, _] = e.fog.color;
+    e.fog.color[..3].copy_from_slice(&super::light::water_color([r, g, b], color));
     if let Some(v) = &client.optics {
         for (dst, src) in e.fog.color.iter_mut().zip(v.tint) {
             *dst = (*dst * src.clamp(0., 2.)).clamp(0., 1.);
@@ -742,6 +738,9 @@ pub fn fog(e: &mut RenderFogEvent<'_>) -> bool {
     }
     e.fog.environmental_start *= range;
     e.fog.environmental_end *= range;
+    client
+        .light
+        .immersed(e.camera, e.fog.color, e.fog.environmental_end);
     true
 }
 

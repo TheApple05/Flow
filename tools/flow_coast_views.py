@@ -270,6 +270,30 @@ def scan_horizon(path):
                 adjacent_peak=max(jumps[8:11]), other_peak=max(jumps[:8]+jumps[11:]))
 
 
+def scan_ceiling(path):
+    """At the low eye, measure the strongest vertical change between the
+    underside and open water. Stay inside the channel to miss both banks."""
+    from statistics import median
+
+    from PIL import Image
+
+    with Image.open(path) as im:
+        require(im.size == (1024, 576), "unexpected viewport")
+        p = im.convert("RGB")
+    deltas = []
+    for x in range(354, 670):
+        rows = [p.getpixel((x, y)) for y in range(259, 349)]
+        deltas.append(
+            max(abs(sum(rows[k + 4]) - sum(rows[k])) / 3 for k in range(len(rows) - 4))
+        )
+    return {
+        "columns": len(deltas),
+        "median": round(median(deltas), 2),
+        "above_31": sum(v >= 32 for v in deltas),
+        "water": [p.getpixel((512, y)) for y in (252, 384)],
+    }
+
+
 def scan_inlet(path):
     """Follow the pale port-side wedge at the fixed high eye in the Cove.
 
@@ -350,6 +374,8 @@ def transect(c, output, result):
                                            outside=outside, scan=scan_horizon(path)))
                 if name == "high":
                     group["poses"][-1]["inlet"] = scan_inlet(path)
+                elif name == "under":
+                    group["poses"][-1]["ceiling"] = scan_ceiling(path)
                 require(status(c) == frozen, "style changed water during transect")
     finally:
         c.call("camera", "off")
