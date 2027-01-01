@@ -47,3 +47,9 @@ The [alpha.27](https://github.com/TheApple05/Flow/commit/c12e52f3209de6ae90639f8
 | 480 | −23.60 ± 16.32% | −30.43 ± 13.22% | −32.58 ± 14.81% |
 
 Negative changes mean less CPU time. The margins are 95% half-widths in percentage points calculated over the five pairs. With reuse, the means fell from 251 to 160, 230 to 159 and 260 to 170 µs. Rebuilding every frame at step 408 remains inconclusive. These measurements exclude client validation, draw submission, transfer and shaders. [Full game results through alpha.26](river/README.md) still miss the target.
+
+## Lighting and color packing
+
+The Windows native test binary for alpha.31 contains two calls to `roundf` inside `Material::packed` for the weather and sun code. Alpha.46 computes that code once per draw. For colors, each channel is nonnegative after clamping. Doubling gives an exact half-step index before truncation. Add one to the integer and shift it right once. This rounds a tie upward and keeps the representable value immediately below a tie on its original side.
+
+The [renderer tests](../../../flow/src/shore/view.rs) compare the previous packing rule at the half steps and adjacent floats, all 65,536 sampled input levels, signed motion and exceptional inputs. The next comparison uses the alpha.45 mesh as its baseline. Require equal counts and geometry digests across all samples before assessing speed. No frame-rate improvement has been established for this change.

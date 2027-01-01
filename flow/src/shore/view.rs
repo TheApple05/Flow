@@ -789,6 +789,24 @@ struct Mesh {
     shelf: Vec<Rim>,
     connected: Vec<bool>,
 }
+// This UV field is constant through the entire draw, including the
+// distant sheet, caustic receivers and each strand of the fall.
+#[derive(Clone, Copy, PartialEq)]
+struct Lighting {
+    sun: f32,
+    storm: f32,
+    code: f32,
+}
+impl Lighting {
+    fn new(sun: f32, storm: f32) -> Self {
+        Self {
+            sun,
+            storm,
+            code: (sun * 1023.).round() + 1024. * (storm * 7.).round(),
+        }
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 struct Material {
     optics: bool,
@@ -799,8 +817,7 @@ struct Material {
     style: u8,
     quality: u8,
     effects: u8,
-    sun: f32,
-    storm: f32,
+    lighting: Lighting,
     foam: f32,
     lit_mist: bool,
     flags: usize,
@@ -811,8 +828,18 @@ fn lerp(a: f32, b: f32, t: f32) -> f32 {
 fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
     std::array::from_fn(|i| lerp(a[i], b[i], t))
 }
+// The buffers store only small, unsigned channels. Truncation after an
+// exact power-of-two scale preserves which side of a half step we are on.
+// Adding 0.5 directly would round the predecessor of 0.5 up to one.
+#[inline]
+fn quantize(value: f32, max: u32) -> u32 {
+    let halves = (value.clamp(0., max as f32) * 2.) as u32;
+    (halves + 1) >> 1
+}
+
+#[inline]
 fn shade(v: f32) -> u32 {
-    (v.clamp(0., 1.) * 255.).round() as u32
+    quantize(v * 255., 255)
 }
 
 // Four shared air readings occupy the high five bits per corner.
@@ -820,8 +847,8 @@ fn shade(v: f32) -> u32 {
 fn water_color(air: [f32; 4], fresh: f32, mud: f32, velocity: [f32; 2]) -> u32 {
     let extra = [fresh * 7., mud * 7., velocity[0] + 3., velocity[1] + 3.];
     u32::from_be_bytes(std::array::from_fn(|k| {
-        let foam = (air[k].clamp(0., 1.) * 31.).round() as u8;
-        (foam << 3) | extra[k].round().clamp(0., 7.) as u8
+        let foam = quantize(air[k] * 31., 31);
+        ((foam << 3) | quantize(extra[k], 7)) as u8
     }))
 }
 
@@ -857,9 +884,7 @@ impl Material {
             } else {
                 0
             };
-        let time = (self.sun * 1023.).round()
-            + 1024. * (self.storm * 7.).round()
-            + if self.depth_guard { 8192. } else { 0. };
+        let time = self.lighting.code + if self.depth_guard { 8192. } else { 0. };
         let tex = uv.map(|[u, v]| [u + 64. * flags as f32, v + 64. * time]);
         PipelineQuad::new(vertex, tex, color)
     }
@@ -1280,8 +1305,8 @@ impl Mesh {
             && mat.optics
             && mat.effects & 16 != 0
             && !matches!(mat.quality, 1 | 4)
-            && (0.014..0.486).contains(&mat.sun)
-            && mat.storm < 0.92;
+            && (0.014..0.486).contains(&mat.lighting.sun)
+            && mat.lighting.storm < 0.92;
         // The caustic receivers are tied to this observation's fixed
         // bed and view. Interpolated water and the skirts are not. Strip
         // any skirts appended by close_seams before reusing the bed.
@@ -2089,8 +2114,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         style,
         quality,
         effects,
-        sun,
-        storm,
+        lighting: Lighting::new(sun, storm),
     };
     let dt = f.prev.as_ref().map_or(1, |p| f.now.step - p.step);
     mesh.frustum = if replacement.is_none() && !f.now.distant {
@@ -2503,8 +2527,7 @@ mod tests {
             style: 1,
             quality: 0,
             effects: 63,
-            sun: 0.24,
-            storm: 0.,
+            lighting: Lighting::new(0.24, 0.),
             foam: 1.,
             flags: 0,
             lit_mist: false,
@@ -2841,13 +2864,45 @@ mod tests {
     }
 
     #[test]
+    fn channel_codes_match_rounding_at_every_encoding_boundary() {
+        for max in [7u32, 31, 255] {
+            for n in 0..=max {
+                let half = n as f32 + 0.5;
+                for value in [half.next_down(), half, half.next_up(), n as f32, -half] {
+                    assert_eq!(
+                        quantize(value, max),
+                        value.round().clamp(0., max as f32) as u32
+                    );
+                }
+            }
+            for value in [f32::NEG_INFINITY, -0., 0., f32::INFINITY, f32::NAN] {
+                assert_eq!(
+                    quantize(value, max),
+                    value.round().clamp(0., max as f32) as u32
+                );
+            }
+        }
+        for n in 0..=65535 {
+            let v = n as f32 / 65535.;
+            assert_eq!(shade(v), (v * 255.).round() as u32);
+            let air = [v, 1. - v, v * 0.25, v * 1.1];
+            let velocity = [v * 12. - 6., 6. - v * 12.];
+            let old = u32::from_be_bytes(std::array::from_fn(|i| {
+                let foam = (air[i].clamp(0., 1.) * 31.).round() as u8;
+                let extra = [v * 7., (1. - v) * 7., velocity[0] + 3., velocity[1] + 3.][i];
+                foam << 3 | extra.round().clamp(0., 7.) as u8
+            }));
+            assert_eq!(water_color(air, v, 1. - v, velocity), old);
+        }
+    }
+
+    #[test]
     fn retained_tile_and_guard_do_not_alias_negative_cells_or_weather() {
         assert_eq!(retained_cell((-1, -1), 0), ((-1, -1, 0), 255));
         assert_eq!(retained_cell((-33, 31), 1), ((-2, 0, 1), 255));
         assert_eq!(retained_cell((256, -256), 4), ((1, -1, 4), 0));
         let (_, mut mat) = water_scene();
-        mat.sun = 1.;
-        mat.storm = 1.;
+        mat.lighting = Lighting::new(1., 1.);
         let packet = |m: Material| m.packed([[0.; 3]; 4], [[1., 3.]; 4], 0, 0).uv[0][1] as u32;
         let base = packet(mat);
         mat.depth_guard = true;
@@ -3026,8 +3081,7 @@ mod tests {
         );
         let mut m = Mesh::default();
         mat.flags = 15;
-        mat.storm = 1.;
-        mat.sun = 1.;
+        mat.lighting = Lighting::new(1., 1.);
         m.ledges(&frame, mat, 1., true);
         assert_eq!(m.quads.len(), 5);
         let y = |v: f32| v - ((v + 8.) / 64.).floor() * 64.;
@@ -3158,7 +3212,14 @@ mod tests {
         assert!(mesh.floor.is_empty());
         mesh.assemble(&f, Material { quality: 4, ..mat }, 0.5);
         assert!(mesh.floor.is_empty());
-        mesh.assemble(&f, Material { sun: 0.75, ..mat }, 0.5);
+        mesh.assemble(
+            &f,
+            Material {
+                lighting: Lighting::new(0.75, mat.lighting.storm),
+                ..mat
+            },
+            0.5,
+        );
         assert!(mesh.floor.is_empty());
         mesh.assemble(&f, mat, 0.5);
         let q = &mesh.quads[15];

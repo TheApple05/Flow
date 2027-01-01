@@ -97,7 +97,7 @@ impl Mesh {
         mat: Material,
         time: f32,
     ) {
-        let air = Air::new(mat.sun, mat.storm);
+        let air = Air::new(mat.lighting.sun, mat.lighting.storm);
         let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
         let usage = e.draw.usage();
         let cap = usage.quad_capacity.saturating_sub(usage.quads) as usize;
@@ -111,7 +111,7 @@ impl Mesh {
             _ => 1,
         };
         let u = if mat.style == 3 { 12. } else { 8. };
-        let v = 4. * ((mat.sun * 1023.).round() + 1024. * (mat.storm * 7.).round());
+        let v = 4. * mat.lighting.code;
         let count = now.vapor.len();
         for n in (0..count).step_by(stride) {
             if self.veil.cards.len() == cap {
