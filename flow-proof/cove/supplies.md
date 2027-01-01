@@ -27,6 +27,8 @@ The scanner flags incomplete borders, multiple or missing supplies, possible oce
 | `/flow keep` | Save this previewed box as a vanilla exception. Up to 32 separate sites can be protected. The automatic solver cannot move water through a protected cell. |
 | `/flow kept 1` | Show the first saved exception. |
 | `/flow release 8 229 0` | Remove the exception containing the point. This does not select a new simulation. |
+| `/flow proposal 2` | Read the second proposed feed and estimated rate without changing anything. |
+| `/flow adoptfeeds balanced` | After checking each proposal, protect multiple inlets in the same connected body. The only warning must be multiple feeds. |
 | `/flow adopt balanced` | Start a finite region with the reviewed feeds, currents, buoyancy, rocking and impact surges. Automatic physics outside it turns off. |
 | `/flow adopt custom` | Explicitly accept the selected bounds, including warnings. Start with no inferred supplies. Add the desired individual feeds. |
 | `/flow feed 1` | Inspect the first active supply and its rate. |
@@ -37,6 +39,14 @@ The scanner flags incomplete borders, multiple or missing supplies, possible oce
 | `/flow mode realistic` then `/flow apply realistic` | Review consequences, then change the selected basin. Use the same operator for both commands. |
 
 Visual and enhanced modes preserve vanilla mechanics. Enhanced also sends nearby visible bodies' wake impulses to other players. Balanced keeps survival risks off. Realistic adds weather, groundwater, freezing and undertow. Simulation also enables capsize, drowning and pressure. Custom retains individual settings. Use `/flow effect` to change a rule independently. The dedicated showcase sites use their own bounded physics and switches.
+
+## Where two streams meet
+
+The survey follows surface height and flow strength downstream from each plausible head. A spring in a cave can sit below the mountain spring feeding the same river. The full surface of a pool under a fall counts as a receiving pool even if it has an outlet. A branch running into the river without a visible head, a cut through the water at any face or a nearby mechanism blocks automatic conversion.
+
+Use `/flow proposal 1`, `/flow proposal 2` and so on. Compare each location in the world. A common pool can also connect unrelated builds. When uncertain, use `/flow keep`. On a backup, `/flow adoptfeeds balanced` accepts a reviewed multi-feed plan with up to 128 supplies and no other warnings. Realistic and Simulation can also use this command. A fresh survey must match the original plan. Use `/flow feed 1` to check the active springs and `/flow remove <pos>` to release an individual one. The removed supply stays off until an owner adds it again or chooses a new survey.
+
+The [two-tributary replay](../../tools/flow_tributaries.py) builds two vanilla falls on opposite sides of a valley. Run it on a new creative world, restart the same copy and pass `--resume`. It checks the two source locations, an edit during review, a redstone warning, persistence after removing the upper feed and water balance after shutting the lower one. This fixture changes terrain. A naturally generated cave remains a separate check.
 
 ## Limits and evidence
 

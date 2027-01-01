@@ -360,6 +360,11 @@ impl Simulation {
                 .plan
                 .describe(index(cmd)?)
                 .ok_or("Outside the preview body list"),
+            "proposal" => self
+                .reviewed(cmd)?
+                .plan
+                .proposal(index(cmd)?)
+                .ok_or("Outside the proposed feed list"),
             "feed" => {
                 let r = self.region.as_ref().ok_or("Select a region first")?;
                 let (p, n) = r
@@ -470,13 +475,24 @@ impl Simulation {
         &self,
         host: &dyn ServerHost,
         cmd: &CommandInvocation,
+        confirm_feeds: bool,
     ) -> ResultOf<(Mode, Region)> {
         let review = self.revalidate(host, cmd)?;
         let mode = Mode::parse(cmd)?;
         if !mode.physical() {
             return Err("Use /flow keep for vanilla water here");
         }
-        if review.plan.risks != 0 && mode != Mode::Custom {
+        if confirm_feeds {
+            if mode == Mode::Custom || !review.plan.can_confirm() {
+                return Err(
+                    "Confirm only a multiple-feed preview without other warnings. Use balanced, realistic or simulation",
+                );
+            }
+        } else if review.plan.can_confirm() && mode != Mode::Custom {
+            return Err(
+                "Several possible feeds. Review each /flow proposal <index> before /flow adoptfeeds <mode> or /flow keep",
+            );
+        } else if review.plan.risks != 0 && mode != Mode::Custom {
             return Err(
                 "Uncertain supply or build. /flow keep preserves it. After owner review /flow adopt custom starts finite with no automatic feeds",
             );

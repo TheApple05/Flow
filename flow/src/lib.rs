@@ -348,10 +348,20 @@ impl FlowMod {
         }
         if matches!(
             action,
-            "preview" | "inspect" | "feed" | "keep" | "release" | "kept" | "mode" | "rules"
+            "preview"
+                | "inspect"
+                | "proposal"
+                | "feed"
+                | "keep"
+                | "release"
+                | "kept"
+                | "mode"
+                | "rules"
         ) {
             return s.survey(host, cmd, action);
         }
+        let confirm_feeds = action == "adoptfeeds";
+        let action = if confirm_feeds { "adopt" } else { action };
         if action == "shore" && point(cmd, "origin").is_some_and(|p| s.policy.blocks_shore(p)) {
             return Err("Shore overlaps a protected build");
         }
@@ -492,7 +502,7 @@ impl FlowMod {
                 next
             }
             "adopt" => {
-                let (mode, site) = s.adopt(host, cmd)?;
+                let (mode, site) = s.adopt(host, cmd, confirm_feeds)?;
                 automatic = false;
                 paused = false;
                 policy.mode = mode;
@@ -712,7 +722,9 @@ impl Hooks for FlowMod {
             "flow region <min:block_pos> <max:block_pos>",
             "flow preview <min:block_pos> <max:block_pos>",
             "flow inspect <index:integer>",
+            "flow proposal <index:integer>",
             "flow adopt <mode:word>",
+            "flow adoptfeeds <mode:word>",
             "flow mode <mode:word>",
             "flow apply <mode:word>",
             "flow rules",

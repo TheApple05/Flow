@@ -74,10 +74,71 @@ pub fn labels(bits: u16) -> String {
         .join(", ")
 }
 
+// A landing pool may have an outlet of its own. Mark the entire connected
+// full surface below inflow, including an outlet several blocks from impact.
+// Stop at a stream or gap, so a second tributary can enter the same valley.
+fn receiving_pools(samples: &BTreeMap<Pos, Sample>) -> BTreeSet<Pos> {
+    use Sample::*;
+    let mut pools = BTreeSet::new();
+    let mut queue = VecDeque::new();
+    for (&[x, y, z], &cell) in samples {
+        if cell == Source
+            && matches!(
+                samples.get(&[x, y + 1, z]),
+                Some(Source | Coast | Stream(_) | Fall)
+            )
+        {
+            queue.push_back([x, y, z]);
+            pools.insert([x, y, z]);
+        }
+    }
+    while let Some(p) = queue.pop_front() {
+        for &q in &around(p)[..4] {
+            if samples.get(&q) == Some(&Source) && pools.insert(q) {
+                queue.push_back(q);
+            }
+        }
+    }
+    pools
+}
+
+// Trace from each head once. A stream may descend a step or spread
+// horizontally, but a weak flow at a junction cannot feed a stronger
+// incoming branch. An unaccounted arm must hold conversion for review.
+fn downstream(samples: &BTreeMap<Pos, Sample>, heads: &BTreeMap<Pos, u8>) -> BTreeSet<Pos> {
+    use Sample::*;
+    let mut reached: BTreeSet<_> = heads.keys().copied().collect();
+    let mut queue: VecDeque<_> = reached.iter().copied().collect();
+    while let Some(p) = queue.pop_front() {
+        for q in around(p) {
+            if q[1] > p[1] || reached.contains(&q) {
+                continue;
+            }
+            let Some(&cell) = samples.get(&q) else {
+                continue;
+            };
+            if matches!(cell, Build(_) | Dry | Coast) {
+                continue;
+            }
+            if q[1] == p[1] {
+                match (samples[&p], cell) {
+                    (Stream(from), Stream(to)) if to > from => continue,
+                    (Stream(_), Source) => continue,
+                    _ => {}
+                }
+            }
+            reached.insert(q);
+            queue.push_back(q);
+        }
+    }
+    reached
+}
+
 impl Survey {
     pub fn map(region: &Region, samples: &BTreeMap<Pos, Sample>) -> Self {
         use Sample::*;
         let mut result = Self::default();
+        let pools = receiving_pools(samples);
         let mut remaining = BTreeSet::new();
         for (&p, &cell) in samples {
             match cell {
@@ -99,7 +160,7 @@ impl Survey {
                 feeds: BTreeMap::new(),
             };
             let mut sources = Vec::new();
-            let mut high = i32::MIN;
+            let mut moving = Vec::new();
             while let Some(p) = queue.pop_front() {
                 let water = samples[&p];
                 body.units += match water {
@@ -113,12 +174,12 @@ impl Survey {
                     }
                     Stream(n) => {
                         body.flowing += 1;
-                        high = high.max(p[1]);
+                        moving.push(p);
                         u32::from(n)
                     }
                     Fall => {
                         body.falling += 1;
-                        high = high.max(p[1]);
+                        moving.push(p);
                         8
                     }
                     _ => unreachable!(),
@@ -131,7 +192,7 @@ impl Survey {
                     }
                     // Water on the outside faces may be one part of a larger
                     // system. Owner must include the banks or choose explicitly.
-                    if !region.contains(other) && other[1] <= p[1] {
+                    if !region.contains(other) {
                         body.flags |= OPEN_EDGE;
                     }
                 }
@@ -142,7 +203,7 @@ impl Survey {
                 if side[..4].iter().filter(|q| full(q)).count() >= 2 && sources.len() <= 4 {
                     body.flags |= GENERATOR;
                 }
-                if p[1] < high || high == i32::MIN {
+                if pools.contains(&p) || moving.is_empty() {
                     continue;
                 }
                 let mut rate = 0;
@@ -160,7 +221,8 @@ impl Survey {
                     body.feeds.insert(p, rate.min(8));
                 }
             }
-            if high != i32::MIN && body.feeds.is_empty() {
+            let covered = downstream(samples, &body.feeds);
+            if moving.iter().any(|p| !covered.contains(p)) {
                 body.flags |= UNKNOWN_SUPPLY;
             }
             if body.feeds.len() > 1 || result.proposals.len() + body.feeds.len() > 128 {
@@ -176,16 +238,35 @@ impl Survey {
         result
     }
 
+    pub fn can_confirm(&self) -> bool {
+        self.risks == COMPLEX && (2..=128).contains(&self.proposals.len())
+    }
+
+    pub fn proposal(&self, index: usize) -> Option<String> {
+        let (p, rate) = self.proposals.iter().nth(index.checked_sub(1)?)?;
+        Some(format!(
+            "Proposed feed {index}/{} {p:?} up to {rate}/8 per step. No changes",
+            self.proposals.len()
+        ))
+    }
+
     pub fn summary(&self) -> String {
         let clear = self.risks == 0;
         format!(
-            "Flow preview • {} bodies, {} eighths, {} possible feeds. {}. No changes. /flow inspect 1 • {}",
+            "Flow preview • {} {}, {} eighths, possible feeds {}. {}. No changes. /flow inspect 1 • {}",
             self.bodies.len(),
+            if self.bodies.len() == 1 {
+                "body"
+            } else {
+                "bodies"
+            },
             self.storage,
             self.proposals.len(),
             labels(self.risks),
             if clear {
                 "/flow adopt balanced on a backup"
+            } else if self.can_confirm() {
+                "review /flow proposal 1 and each feed before /flow adoptfeeds balanced or /flow keep"
             } else {
                 "keep vanilla with /flow keep or review manually"
             }
@@ -265,6 +346,15 @@ mod tests {
         }
     }
     #[test]
+    fn a_spring_cut_at_the_ceiling_may_have_an_unseen_upstream_source() {
+        let (r, map) = valley();
+        let cut = Region::new(r.min, [r.max[0], 5, r.max[2]]).unwrap();
+        let plan = Survey::map(&cut, &map);
+        assert_eq!(plan.risks, OPEN_EDGE);
+        assert!(!plan.can_confirm());
+    }
+
+    #[test]
     fn a_truncated_fall_or_small_generator_needs_a_decision() {
         let (r, mut map) = valley();
         map.remove(&[0, 5, 0]);
@@ -274,6 +364,50 @@ mod tests {
         assert_eq!(plan.risks, UNKNOWN_SUPPLY | GENERATOR | OPEN_EDGE | SEA);
         assert!(plan.proposals.is_empty());
     }
+    fn tributaries() -> (Region, BTreeMap<Pos, Sample>) {
+        let (r, mut map) = valley();
+        // The second spring comes from a lower cave. Both reach the same
+        // plunge pool. A downstream spill at [3,1,1] is fed by that pool.
+        map.extend([
+            ([6, 3, 0], Source),
+            ([5, 3, 0], Stream(7)),
+            ([4, 3, 0], Stream(6)),
+            ([4, 2, 0], Fall),
+            ([4, 1, 0], Source),
+            ([3, 1, 1], Stream(7)),
+        ]);
+        (r, map)
+    }
+
+    #[test]
+    fn a_lower_cave_spring_survives_a_junction_and_does_not_refill_the_receiving_pool() {
+        let (r, mut map) = tributaries();
+        let plan = Survey::map(&r, &map);
+        assert_eq!(plan.risks, COMPLEX);
+        assert!(plan.can_confirm());
+        assert_eq!(
+            plan.proposals,
+            BTreeMap::from([([0, 5, 0], 2), ([6, 3, 0], 2)])
+        );
+        assert!(plan.proposal(1).unwrap().contains("[0, 5, 0]"));
+        assert!(plan.proposal(2).unwrap().contains("[6, 3, 0]"));
+        assert_eq!(plan.proposal(0), None);
+        assert_eq!(plan.proposal(3), None);
+        assert!(plan.summary().contains("adoptfeeds"));
+        map.insert([5, 3, 1], Build(DECOR));
+        assert!(!Survey::map(&r, &map).can_confirm());
+    }
+
+    #[test]
+    fn a_missing_tributary_head_cannot_hide_behind_the_main_feed() {
+        let (r, mut map) = tributaries();
+        map.remove(&[6, 3, 0]);
+        let plan = Survey::map(&r, &map);
+        assert_ne!(plan.risks & UNKNOWN_SUPPLY, 0);
+        assert!(!plan.can_confirm());
+        assert_eq!(plan.proposals, BTreeMap::from([([0, 5, 0], 2)]));
+    }
+
     #[test]
     fn a_pool_fed_from_above_does_not_grow_a_second_spring() {
         let (r, mut map) = valley();
