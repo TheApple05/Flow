@@ -432,6 +432,7 @@ struct Mesh {
     rims: Vec<[Rim; 4]>,
     cell: Vec<Sample>,
     quads: Vec<PipelineQuad>,
+    floor: Vec<PipelineQuad>,
     tracks: Vec<Option<Bead>>,
 }
 #[derive(Clone, Copy)]
@@ -583,11 +584,68 @@ impl Mesh {
         }
     }
 
+    // Project onto the submerged block faces, including when the camera
+    // is below the free surface. These optional tiles never take capacity
+    // away from liquid boundaries or the moving spray.
+    fn floor_light(&mut self, mat: Material, index: usize, sample: Sample) {
+        if !(0.125..8.).contains(&sample.depth) || sample.frost > 0.65 {
+            return;
+        }
+        let x = (index % W) as f32;
+        let z = (index / W) as f32;
+        // Depth is quantized in sixteenths. Occupation can temporarily
+        // raise the surface, so reject a non-integral floor. The shader
+        // also checks each fragment against the scene depth.
+        let floor = sample.height - sample.depth;
+        if (floor - floor.round()).abs() > 0.07 {
+            return;
+        }
+        let y = floor.round() + 0.008;
+        let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
+        let range = match mat.quality {
+            5 => 46.,
+            3 => 32.,
+            _ => 20.,
+        };
+        let d2 = (eye[0] - x - 0.5).powi(2) + (eye[2] - z - 0.5).powi(2) + (eye[1] - y).powi(2);
+        if eye[1] <= y || d2 > range * range {
+            return;
+        }
+        let uv = [[x, z], [x, z + 1.], [x + 1., z + 1.], [x + 1., z]];
+        // Bucket depth and air so a flat sunlit bed costs one strip per
+        // row. The film and velocity still come from the full-resolution buffer.
+        let params = [
+            (sample.depth * 4.).round().max(1.) / 32.,
+            (sample.foam * 4.).round() / 4.,
+            0.,
+            0.,
+        ];
+        let tile = mat.quad(uv.map(|[u, v]| [u, y, v]), uv, 5, params);
+        if let Some(left) = self.floor.last_mut()
+            && left.color == tile.color
+            && left.corners[3] == tile.corners[0]
+            && left.corners[2] == tile.corners[1]
+            && left.uv[3] == tile.uv[0]
+            && left.uv[2] == tile.uv[1]
+        {
+            left.corners[2..].copy_from_slice(&tile.corners[2..]);
+            left.uv[2..].copy_from_slice(&tile.uv[2..]);
+        } else {
+            self.floor.push(tile);
+        }
+    }
+
     fn assemble(&mut self, frame: &Frame, mat: Material, alpha: f32) {
         self.observation = Some((frame.now.origin, frame.now.step));
         self.alpha = alpha;
         let wet_edges = mat.optics && crate::surface::effect("wetness");
         self.quads.clear();
+        self.floor.clear();
+        let focus = mat.optics
+            && mat.effects & 16 != 0
+            && !matches!(mat.quality, 1 | 4)
+            && (0.014..0.486).contains(&mat.sun)
+            && mat.storm < 0.92;
         self.rims.resize(N, [Rim::default(); 4]);
         self.cell.clear();
         let now = &frame.now;
@@ -658,6 +716,9 @@ impl Mesh {
                     ));
                 }
                 continue;
+            }
+            if focus {
+                self.floor_light(mat, i, now.cells[i]);
             }
             let velocity = c.velocity[0].hypot(c.velocity[1]);
             let pigment = [c.foam, c.fresh, c.mud, velocity / 4.];
@@ -1219,9 +1280,13 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
             && replacement.is_none()
             && boundary > 0
             && let Some(lit) = light.prepare(e, &f.now, optics.as_ref(), quality)
-            && e.draw.pipeline_quads(lit, &mesh.quads[..boundary]).is_ok()
         {
-            start = boundary;
+            if !mesh.floor.is_empty() && mesh.floor.len() <= capacity - n {
+                let _ = e.draw.pipeline_quads(lit, &mesh.floor);
+            }
+            if e.draw.pipeline_quads(lit, &mesh.quads[..boundary]).is_ok() {
+                start = boundary;
+            }
         }
         if start < n {
             let _ = e.draw.pipeline_quads(handle, &mesh.quads[start..n]);
@@ -1386,6 +1451,27 @@ mod tests {
         let mut mesh = Mesh::default();
         mesh.assemble(&f, mat, 0.5);
         assert_eq!(mesh.quads.len(), N);
+        assert!(!mesh.floor.is_empty());
+        assert!(mesh.floor.len() <= H);
+        assert!(
+            mesh.floor
+                .iter()
+                .all(|q| q.corners.iter().all(|v| (v[1] - 62.008).abs() < 0.0001))
+        );
+        mesh.assemble(
+            &f,
+            Material {
+                effects: mat.effects & !16,
+                ..mat
+            },
+            0.5,
+        );
+        assert!(mesh.floor.is_empty());
+        mesh.assemble(&f, Material { quality: 4, ..mat }, 0.5);
+        assert!(mesh.floor.is_empty());
+        mesh.assemble(&f, Material { sun: 0.75, ..mat }, 0.5);
+        assert!(mesh.floor.is_empty());
+        mesh.assemble(&f, mat, 0.5);
         let q = &mesh.quads[15];
         assert_eq!(q.corners[3], mesh.quads[16].corners[0]);
         assert_eq!(q.corners[1], mesh.quads[15 + W].corners[0]);

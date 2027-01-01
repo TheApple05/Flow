@@ -21,6 +21,8 @@ VIEWS = {
     "shelf": ((8.5, 123.5, 0.5), (0.0, 125.0, -8.0)),
     "waterline": ((-4.5, 62.05, 12.5), (1.0, 64.0, -8.0)),
     "below": ((2.5, 59, 17.5), (0.0, 63.0, 3.0)),
+    "gravel": ((2.5, 59.8, 17.5), (-1.0, 57.5, 11.0)),
+    "window": ((2.5, 59.0, 17.5), (1.0, 65.5, 14.0)),
     "estuary": ((12.5, 72, 26.5), (-1.0, 63.0, 8.0)),
     "crest": ((-3.5, 63.2, 11.4), (1.0, 63.0, 27.0)),
     "cliffs": ((12.0, 78.0, 36.0), (0.0, 112.0, -11.0)),
@@ -33,29 +35,46 @@ def record(c, opts, report):
         return capture(c, opts, report)
     style = "smooth" if opts.style == "geometry" else opts.style
     optics = opts.style != "geometry"
-    previous = settings(c)
+    previous, old_caustics = view_settings(c)
+    caustics = old_caustics if opts.caustics is None else opts.caustics == "on"
     try:
         c.command("flowstyle " + style)
         c.command("flowstyle quality " + opts.quality)
         if optics != previous[2]:
             c.command("flowstyle effect optics " + str(optics).lower())
-        actual = settings(c)
-        require(actual == (style, opts.quality, optics), "renderer settings did not apply")
+        if caustics != old_caustics:
+            c.command("flowstyle effect caustics " + str(caustics).lower())
+        actual, lights = view_settings(c)
+        require(
+            actual == (style, opts.quality, optics), "renderer settings did not apply"
+        )
+        require(lights == caustics, "caustics setting did not apply")
         report["optics"] = optics
+        report["caustics"] = optics and style != "off" and lights
         return capture(c, opts, report)
     finally:
         c.command("flowstyle " + previous[0])
         c.command("flowstyle quality " + previous[1])
         if optics != previous[2]:
             c.command("flowstyle effect optics " + str(previous[2]).lower())
-        require(settings(c) == previous, "could not restore original view")
+        if caustics != old_caustics:
+            c.command("flowstyle effect caustics " + str(old_caustics).lower())
+        require(
+            view_settings(c) == (previous, old_caustics),
+            "could not restore original view",
+        )
 
 
 def settings(c):
+    return view_settings(c)[0]
+
+
+def view_settings(c):
     for line in c.command("flowstyle status").get("chat", []):
         m = re.search(r"Flow · (\w+) · quality (\w+) .*disabled effects (.+)", line)
         if m:
-            return m[1], m[2], "optics" not in m[3].split(", ")
+            disabled = m[3].split(", ")
+            return (m[1], m[2], "optics" not in disabled), "caustics" not in disabled
     raise RuntimeError("cannot read Flow client settings")
 
 
@@ -151,6 +170,11 @@ def main():
     p.add_argument("--report", type=Path, required=True)
     p.add_argument("--view", choices=VIEWS, default="curtain")
     p.add_argument(
+        "--caustics",
+        choices=("on", "off"),
+        help="temporarily override moving bed highlights",
+    )
+    p.add_argument(
         "--light", choices=("day", "noon", "sunset", "midnight"), default="noon"
     )
     p.add_argument("--weather", choices=("clear", "rain", "thunder"), default="clear")
@@ -171,6 +195,8 @@ def main():
     p.add_argument("--frames", type=int, default=96)
     p.add_argument("--disposable", action="store_true", required=True)
     opts = p.parse_args()
+    if opts.caustics and opts.style in ("stock", "off", "geometry"):
+        p.error("a caustics comparison requires a water style with optics")
     require(
         1 <= opts.frames <= 480 and re.fullmatch("[a-zA-Z0-9_-]{1,40}", opts.name),
         "check clip name and length",

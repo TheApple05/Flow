@@ -116,6 +116,25 @@ fn micro(p:vec2<f32>,t:f32)->vec2<f32> {
     let d=dot(p,vec2<f32>(22.3,-10.4))+cos(c)*0.91+t*4.6;
     return vec2<f32>(0.68*cos(a)+0.35*sin(b)+0.42*sin(d),0.55*sin(a)-0.56*cos(b)+0.4*cos(c));
 }
+// Three crossing capillary waves focus refracted sunlight. Approximate
+// the area change under a small bundle of rays by the determinant of the
+// horizontal mapping. The thin bright folds widen as the pixel footprint
+// grows, then fade. With no movement there is no focusing.
+fn focus_fold(q:vec2<f32>,clock:f32,depth:f32,energy:f32,footprint:f32)->f32 {
+    let a=dot(q,vec2<f32>(2.92,3.23))-clock*2.27;
+    let b=dot(q,vec2<f32>(-4.66,2.05))+clock*2.61+0.53*sin(a);
+    let c=dot(q,vec2<f32>(7.60,12.7))-clock*3.42+0.92*sin(b);
+    let k=vec3<f32>(0.64*sin(a),0.92*sin(b),0.49*sin(c));
+    let bend=energy*(1.0-exp(-depth*0.82))*1.57;
+    let xx=1.0+bend*dot(k,vec3<f32>(0.45,0.84,0.26));
+    let zz=1.0+bend*dot(k,vec3<f32>(0.55,0.16,0.74));
+    let xz=bend*dot(k,vec3<f32>(0.497,-0.369,0.441));
+    let area=abs(xx*zz-xz*xz);
+    let width=0.083+min(0.35,footprint*3.8);
+    let line=(1.0-smoothstep(0.0,width,area))*sqrt(0.083/width);
+    let spread=0.23*(1.0-smoothstep(0.0,0.56,area));
+    return min(1.0,line+spread)*smoothstep(0.08,0.55,energy);
+}
 fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let group=vec2<u32>(floor((input.uv+vec2<f32>(8.0))/64.0));
     let uv=input.uv-64.0*vec2<f32>(group);
@@ -135,7 +154,8 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let eye=normalize(dir);
     let span=length(dir);
     let point=input.position+cove[0].xyz;
-    let path=clamp(pipeline_scene_distance(input)-span,0.0,48.0);
+    let delta=pipeline_scene_distance(input)-span;
+    let path=clamp(delta,0.0,48.0);
     let grad=max(length(dpdx(input.uv)),length(dpdy(input.uv)));
     let detail=1.0-smoothstep(0.045,0.28,grad);
     let plane=cross(dpdx(input.position),dpdy(input.position));
@@ -153,13 +173,36 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let under=eye.y<0.0;
     let lip=kind==4u;
     let info=pow(clamp(input.color.rgb,vec3<f32>(0.0),vec3<f32>(1.0)),vec3<f32>(1.0/2.2));
+    if kind==5u {
+        // The card lies just above an actual opaque face. Reject gaps
+        // across stairs, moving blocks or an occupied water column.
+        if abs(delta*eye.y)>0.046 || detail<=0.0 || sun.y<0.08 {discard;}
+        let deep=input.color.a*8.0;
+        let beam=refract(-sun,vec3<f32>(0.0,1.0,0.0),0.751);
+        let lift=deep/max(0.4,-beam.y);
+        let origin=point-beam*lift;
+        let direct=smoothstep(0.41,0.97,sky_light_at(origin,sun));
+        if direct<0.015 {discard;}
+        let deposit=chemistry(origin.xz);
+        let murk=0.21*deposit.x+0.42*deposit.y+0.98*deposit.z+0.86*mud;
+        let clear=exp(-lift*(0.125+murk))*exp(-1.9*info.x);
+        let energy=clamp(0.22+0.82*sqrt(speed)+storm*0.36,0.0,1.0);
+        let ripple_axis=select(origin.xz,(floor(origin.xz*16.0)+0.5)/16.0,square);
+        let wrinkle=micro(ripple_axis*0.75,t*0.71)*0.078*energy;
+        let fold=focus_fold(ripple_axis+wrinkle,t,deep,energy,grad);
+        let lit=fold*direct*sun.y*(1.0-storm)*clear*detail;
+        if lit<0.014 {discard;}
+        let spectrum=mix(vec3<f32>(1.0,0.91,0.68),vec3<f32>(0.50,0.92,1.0),1.0-exp(-deep*0.41));
+        return PipelineSurface(vec4<f32>(spectrum,lit*select(0.52,0.71,realistic)),input.position);
+    }
     let bytes=vec4<u32>(round(vec4<f32>(input.color.a,info)*255.0));
     let corners=vec4<f32>(bytes>>vec4<u32>(3u))/31.0;
     let a=fract(s);
     let air=mix(mix(corners.x,corners.w,a.x),mix(corners.y,corners.z,a.x),a.y);
     let foam=select(0.0,select(air,input.color.a,lip),(effects&1u)!=0u);
     let ripples=micro(s,t);
-    let perturb=select(0.0,(0.018+0.012*speed+0.050*storm)*detail,(effects&32u)!=0u);
+    let activity=smoothstep(0.001,0.085,speed+storm+foam);
+    let perturb=select(0.0,(0.023+0.012*speed+0.050*storm)*detail*activity,(effects&32u)!=0u);
     let normal=normalize(geom+vec3<f32>(ripples.x,0.0,ripples.y)*perturb);
     let ray=reflect(-eye,normal);
     let cosine=clamp(abs(dot(eye,normal)),0.0,1.0);
@@ -234,22 +277,28 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let spot=point.xz+bent.xz*min(5.0,thickness);
     let ground=terrain(spot);
     let bed_light=rgb(ground.y)*transmittance;
-    let prism=micro(spot*1.48,t*0.8);
-    let bright=1.0-smoothstep(0.0,0.18,abs(prism.x+0.68*prism.y+0.44*sin(spot.y*9.34+t)));
-    let focus=select(0.0,bright*detail*exp(-depth*0.38)*sunlit,(effects&16u)!=0u);
-    let caustics=(vec3<f32>(0.62,0.92,1.0)+bed_light)*focus*0.48*exp(-depth*(extinction+0.43*mud));
     let glow=select(0.0,0.54*sunlit+0.15,lip);
     let lit=silty*(0.52+0.54*sunlit)+vec3<f32>(0.027,0.47,0.43)*glow;
-    let transmitted=((lit+0.24*bed_light+caustics)*light+warm*0.61)*cove[2].xyz;
+    let transmitted=((lit+0.24*bed_light)*light+warm*0.61)*cove[2].xyz;
     var col=mix(transmitted,mirror,fresnel);
     var opacity=clamp(0.14+0.85*scattering+0.89*fresnel+0.24*glow+0.28*glint+0.17*(1.0-light_through),0.14,0.999);
     if under {
-        let total=1.0-smoothstep(0.62,0.72,cosine);
-        let shafts=0.36*bright*sunlit*exp(-0.12*span);
-        let surface=mix(vec3<f32>(0.17,0.55,0.61),vec3<f32>(0.032,0.21,0.23),total);
-        let through=exp(-min(span,16.0)*(extinction+0.43*mud));
-        col=(mix(silty,surface,through)+through*shafts*vec3<f32>(0.46,0.94,1.0))*light+glint*0.21;
-        opacity=0.34+0.62*total;
+        // Snell's window. Outside the critical angle the underside reflects
+        // the submerged bank. Inside it the real world behind the free
+        // surface stays visible. Both paths inherit the water's attenuation.
+        let total=1.0-smoothstep(0.634,0.692,cosine);
+        let floor_depth=clamp(point.y-bed.x,0.1,9.0);
+        let distance_to_bed=min(16.0,floor_depth/max(0.15,-ray.y));
+        let strike=point+ray*distance_to_bed;
+        let bank=terrain(strike.xz);
+        let bounce=select(blue,rgb(bank.y)*(0.45+0.51*bank.z),bank.x> -32.0 && bank.x<point.y+1.0);
+        let reflected=mix(silty,bounce,exp(-absorption*distance_to_bed*0.72));
+        let wet_light=clamp(light_through*sun.y*(1.0-storm),0.0,1.0);
+        let window=mix(vec3<f32>(0.06,0.39,0.46),vec3<f32>(0.46,0.91,0.96),wet_light);
+        let through=exp(-min(span,22.0)*(absorption*0.37));
+        let ceiling=mix(window,reflected,total);
+        col=mix(silty*0.76,ceiling,through)*light+glint*0.21;
+        opacity=mix(0.19,0.98,total)+0.12*(1.0-total)*(1.0-through.y);
     }
     // Crossfade two advected samples at their wrap. The server transports
     // air coverage. Only the fine breakup is procedural.
