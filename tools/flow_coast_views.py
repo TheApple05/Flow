@@ -60,9 +60,9 @@ def views(c, output, result):
     c.command("flowstyle reset")
 
 
-def matched_styles(c, output, result):
+def matched_styles(c, output, result, view="curtain", check_return=False):
     """Use the same camera, server state and received surface in all views."""
-    position, target = VIEWS["curtain"]
+    position, target = VIEWS[view]
     c.command("tp @s " + " ".join(map(str, position)))
     c.call("wait", 12)
     c.call("wait-for", "loaded", "--timeout", 60)
@@ -70,6 +70,12 @@ def matched_styles(c, output, result):
     c.call("look-at", *target)
     c.call("wait", 55)
     group = result["matched"] = dict(position=position, target=target, frames=[])
+    if check_return:
+        # Establish the initial cloud before we interrupt it. The diagnostic
+        # must preserve that history even if the clock has stopped.
+        for option in ("smooth", "quality high", "effect optics true"):
+            c.command("flowstyle " + option)
+        c.call("wait", 28)
     c.command("tick freeze")
     try:
         c.call("wait", 12)
@@ -95,14 +101,32 @@ def matched_styles(c, output, result):
                 require(0 <= frozen["step"] - step <= 8, f"old water packet {step}")
             require(step == packet, "client received a different surface")
             require(status(c) == frozen, "style changed the authoritative water")
-            c.call("screenshot", output / ("matched-" + label + ".png"))
-            group["frames"].append(dict(label=label, draw=quads, packet=step, settings=actual))
+            filename = (view if check_return else "matched") + "-" + label + ".png"
+            c.call("screenshot", output / filename)
+            group["frames"].append(dict(label=label, draw=quads, packet=step, settings=actual, file=filename))
+        group["return_delta"] = group["frames"][-1]["draw"] - group["frames"][0]["draw"]
     finally:
         c.command("tick unfreeze")
         c.command("flowstyle reset")
     c.call("wait", 25)
     resumed = group["resumed"] = status(c)
     group["supply_steps"] = discharge(frozen, resumed)
+
+
+def study(c, output, result):
+    """Compare waterfall edges and bed visibility on held server states."""
+    for command in ("gamemode spectator @s", "weather clear 12000", "time set noon"):
+        c.command(command)
+    c.call("key", "f1", "tap")
+    c.call("wait", 60)
+    frames = result["frames"] = []
+    for view in ("curtain", "channel", "crest", "estuary", "window"):
+        sample = {}
+        matched_styles(c, output, sample, view, True)
+        frames.append(dict(view=view, **sample["matched"]))
+    changed = {g["view"]: g["return_delta"] for g in frames if g["return_delta"]}
+    result["changed"] = changed
+    require(not changed, f"changed geometry after returning to Smooth: {changed}")
 
 
 def offshore(c, output, result):
@@ -175,6 +199,7 @@ def main():
     test = p.add_mutually_exclusive_group()
     test.add_argument("--matched", action="store_true", help="compare styles on a held water packet")
     test.add_argument("--offshore", action="store_true", help="interrupt incident waves in a disposable save")
+    test.add_argument("--study", action="store_true", help="five close comparisons and a strict return check")
     a = p.parse_args()
     a.lan = True
     a.capture_size = (1024, 576)
@@ -186,7 +211,9 @@ def main():
     with (a.output / "coast.json").open("x", encoding="utf8") as out:
         try:
             with instance(a, "coast", PLAYERS[0]) as c:
-                if a.offshore:
+                if a.study:
+                    study(c, a.output, result)
+                elif a.offshore:
                     offshore(c, a.output, result)
                 else:
                     views(c, a.output, result)

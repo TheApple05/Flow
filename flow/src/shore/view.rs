@@ -1293,7 +1293,10 @@ impl Mesh {
             c.foam = (c.foam * mat.foam).min(1.);
             self.cell.push(c);
         }
-        if !now.distant {
+        // Geometry inspection hides the cloud without resetting the
+        // history of rising bubbles on a held observation. A new origin
+        // or a long gap is still invalidated by Cloud::observe.
+        if !now.distant && mat.optics {
             self.observe_air(frame, mat, alpha);
         }
         // Only wet columns read these entries, and every one is replaced.
@@ -1391,7 +1394,9 @@ impl Mesh {
         self.sheet = self.quads.len();
         self.ledges(frame, mat, alpha, wet_edges);
         self.fall(frame, mat, alpha);
-        self.air(mat, alpha);
+        if mat.optics {
+            self.air(mat, alpha);
+        }
         if wet_edges {
             self.banks
                 .draw(&self.cell, &self.rims, mat, &mut self.quads);
@@ -1402,7 +1407,7 @@ impl Mesh {
 
     fn observe_air(&mut self, frame: &Frame, mat: Material, alpha: f32) {
         let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
-        let budget = if !mat.optics || !crate::surface::effect("bubbles") || eye[1].abs() > 16. {
+        let budget = if !crate::surface::effect("bubbles") || eye[1].abs() > 16. {
             0
         } else {
             match mat.quality {
@@ -2670,6 +2675,45 @@ mod tests {
             let scene = draw(off);
             assert!(scene.filaments.is_empty());
             assert_eq!(scene.quads.len(), plain.quads.len());
+        }
+    }
+
+    #[test]
+    fn geometry_inspection_keeps_the_accumulated_bubbles_when_smooth_returns() {
+        let (mut f, mat) = water_scene();
+        f.now.impact = Some([16., 0., 12.]);
+        let mut mesh = Mesh::default();
+        for step in 30..36 {
+            f.now.step = step;
+            mesh.assemble(&f, mat, 1.);
+        }
+        let positions = |m: &Mesh| {
+            m.bubbles
+                .points
+                .iter()
+                .map(|b| (b.p, b.age, b.burst))
+                .collect::<Vec<_>>()
+        };
+        let cloud = positions(&mesh);
+        assert!(cloud.iter().any(|(_, age, _)| *age > 0.));
+        let before = mesh.quads.clone();
+        mesh.assemble(
+            &f,
+            Material {
+                optics: false,
+                ..mat
+            },
+            1.,
+        );
+        assert_eq!(positions(&mesh), cloud);
+        assert!(mesh.quads.len() < before.len());
+        mesh.assemble(&f, mat, 1.);
+        assert_eq!(positions(&mesh), cloud);
+        assert_eq!(mesh.quads.len(), before.len());
+        for (a, b) in mesh.quads.iter().zip(&before) {
+            assert_eq!(a.corners, b.corners);
+            assert_eq!(a.uv, b.uv);
+            assert_eq!(a.color, b.color);
         }
     }
 

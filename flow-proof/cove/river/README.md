@@ -317,3 +317,19 @@ Alpha.32 changes the local disturbance field on ordinary Horizon water. The prev
 A shallow, muddy bottom damps the wave. The measured current carries the disturbance and its velocity, along with the foam. Dry neighbours and separate surface levels stop the exchange. The contact ring follows the source flow and retains its path check against intervening walls. Wind and long swells keep their own timing when the disturbance field rests.
 
 Test the same impact in shallow water, a deep channel and marsh water. Reverse a grade, repeat the impact, then watch it settle. These local effects never move the server's water or replace its volume ledger.
+
+## Returning to Smooth
+
+[Alpha.26](https://github.com/TheApple05/Flow/commit/a57eccc4f7c9f3b65f22f41203a9cc9193071fef) on unmodified Horizon `0632bb9` · [20 frames and water readings](views26.json) · [Sound measurements](levels26.json)
+
+The [camera route](../../../tools/flow_coast_views.py) crossed the fall, underwater window, crest, estuary, waterline and cliffs in High at 1024 × 576. Across 15 live views the spring supplied 946 steps without an unexpected volume edit. The next five views held server step 1,181 and the same client observation, 1,180. Changing styles left the server readings unchanged. Releasing the clock added 29 steps of supply.
+
+| Smooth | Realistic | Voxel | Geometry | Return to Smooth |
+| ---: | ---: | ---: | ---: | ---: |
+| 2,041 | 2,041 | 2,042 | 1,610 | 1,904 |
+
+These are submitted water quads. **137 fewer quads** returned in the last column even though the water packet was unchanged. The diagnostic cleared accumulated bubbles by setting their budget to zero. A return to Smooth seeded only the newest bubbles. Keep the history while the diagnostic is open, draw none of it during inspection and compare positions, age, burst state and the full submitted surface on return. A new origin, stale packet or explicit bubble budget of zero must still retire the old cloud. Compare the same change in game over the curtain, channel, crest, estuary and underwater window.
+
+### Sound behind a wall and under leaves
+
+The [stereo test](../../../tools/flow_sound.py) used 48 kHz and master gain 0.00001 in a disposable profile. The disabled and muted rain controls were silent. Moving between the two sides of the fall reversed the pan. The wall reduced RMS by 6.54 dB compared with the reopened path. Diving reduced it by 9.72 dB. The sample difference ratio on leaves was 0.222, above the oak controls of 0.087 and 0.091. This measures a change in frequency content. Judging how natural the rain sounds in play still requires listening.
