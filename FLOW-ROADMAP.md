@@ -192,7 +192,7 @@ Publish results per scene, hardware tier and package. List untested combinations
 
 Start building these interfaces during M1. Use the release candidate to demonstrate that all four API levels, the connected world and the independent mod work together.
 
-[The three optional examples](flow-examples/README.md#verify-the-four-interfaces-together) passed stock SDK type checks. The [live add-on test](tools/flow_addons.py) compares gauge samples, applies a metered pump and a moving hull, checks that revoking access stops the extra simulation and collects a client view from underwater. This test still needs a launcher build with all three installed.
+[The three optional examples](flow-examples/README.md#verify-the-four-interfaces-together) passed stock SDK type checks. The [live add-on test](tools/flow_addons.py) compares gauge samples, applies a metered pump and a moving hull, checks that revoking access stops the extra simulation and collects a client view from underwater. The stock launcher built [one client with all four packages](flow-proof/cove/recovery/addons.json). The manifest gives Flow the same source hash as the standalone client. Runtime checks are pending.
 
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |
