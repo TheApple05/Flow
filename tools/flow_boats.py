@@ -240,6 +240,62 @@ def load(c, g, out, folder):
     )
 
 
+def follow(g, folder, name):
+    """Keep the spectator's eye on the moving hull even if it is submerged."""
+    target = motion(g)
+    x, y, z = target["Pos"]
+    g.command(f"tp @s {x + 2.25} {y - .53} {z + 2.4}")
+    g.call("wait", 8)
+    g.call("look-at", x, y + .29, z)
+    g.call("wait", 6)
+    g.call("screenshot", folder / (name + ".png"))
+    return target
+
+
+def rescue(c, g, out, folder):
+    # Check both the view and the click on the real hull. The stock agent's
+    # entity search lists mobs, items and experience orbs, not boats.
+    c.command("item replace entity @s weapon.mainhand with air")
+    x, y, z = motion(g)["Pos"]
+    c.command(f"tp @s {x} {y + .05} {z + 1.75}")
+    c.call("wait", 15)
+    target = motion(g)
+    x, y, z = target["Pos"]
+    c.call("look-at", x, y + .30, z)
+    c.call("wait", 4)
+    state = c.call("state")
+    eye = state["player"]["eye"]
+    distance = math.dist(eye, [x, y + .30, z])
+    trial = out["attempt"] = {
+        "berth": target,
+        "eye": eye,
+        "distance": distance,
+        "screen": state["screen"],
+        "swings": state["swings"],
+        "held": c.call("inventory")["held"],
+        "view": view(c),
+    }
+    require(distance < 3.1 and not trial["held"], f"reach or hand {trial}")
+    c.call("screenshot", folder / "empty-hand.png")
+    c.call("use-item")
+    c.call("wait", 8)
+    after = c.call("state")
+    trial["after"] = {
+        "swings": after["swings"],
+        "screen": after["screen"],
+        "view": view(c),
+        "response": hull(g),
+    }
+    c.call("screenshot", folder / "after-click.png")
+    c.call("wait", 77)
+    up = out["righted"] = hull(g)
+    out["after_attempt"] = follow(g, folder, "after-attempt")
+    require(
+        not up["inverted"] and not up["recovery"] and abs(up["roll"]) < 34,
+        "hull not recovered with an empty hand",
+    )
+
+
 def recovery(c, g, out, folder):
     watch(g)
     c.command("gamemode creative @s")
@@ -278,7 +334,7 @@ def recovery(c, g, out, folder):
     out["fast"] = wave(g, 1)
     c.call("wait", 52)
     inverted = out["overturned"] = hull(g)
-    photo(g, folder, "post-wave")
+    out["berth_after_wave"] = follow(g, folder, "post-wave")
     require(
         inverted["inverted"]
         and abs(inverted["roll"]) >= 165
@@ -288,7 +344,7 @@ def recovery(c, g, out, folder):
     x, y, z = motion(g)["Pos"]
     c.command(f"tp @s {x} {y + .55} {z + 2}")
     c.call("look-at", x, y + .24, z)
-    photo(g, folder, "inverted")
+    out["berth_inverted"] = follow(g, folder, "inverted")
     both = out["inverted_views"] = [view(c), view(g)]
     require(
         all(abs(v["roll"]) >= 165 and not v["boarding"] for v in both),
@@ -297,21 +353,11 @@ def recovery(c, g, out, folder):
     c.command(f"ride @s mount {BOAT}")
     c.call("wait", 10)
     require(hull(g)["riders"] == 0, "inverted hull accepted a passenger")
-    c.command("item replace entity @s weapon.mainhand with air")
-    x, y, z = motion(g)["Pos"]
-    c.call("look-at", x, y + .24, z)
-    c.call("wait", 6)
-    c.call("use-item")
-    c.call("wait", 85)
-    up = out["righted"] = hull(g)
-    require(
-        not up["inverted"] and not up["recovery"] and abs(up["roll"]) < 34,
-        "hull not recovered with an empty hand",
-    )
+    rescue(c, g, out, folder)
     c.command(f"ride @s mount {BOAT}")
     c.call("wait", 12)
     require(hull(g)["riders"] == 1, "recovered hull refused the passenger")
-    photo(g, folder, "righted")
+    out["berth_restored"] = follow(g, folder, "righted")
     out["final"] = status(g)
     require(
         out["final"]["stored"] == out["disk"]["stored"] + out["fast"]["added"],
