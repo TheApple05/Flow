@@ -438,6 +438,7 @@ struct Mesh {
     rims: Vec<[Rim; 4]>,
     cell: Vec<Sample>,
     quads: Vec<PipelineQuad>,
+    floor: Vec<PipelineQuad>,
     tracks: Vec<Option<Bead>>,
 }
 #[derive(Clone, Copy)]
@@ -462,6 +463,16 @@ fn mix3(a: [f32; 3], b: [f32; 3], t: f32) -> [f32; 3] {
 }
 fn shade(v: f32) -> u32 {
     (v.clamp(0., 1.) * 255.).round() as u32
+}
+
+// Four shared air readings occupy the high five bits per corner.
+// Reserve the low three bits for composition and horizontal motion.
+fn water_color(air: [f32; 4], fresh: f32, mud: f32, velocity: [f32; 2]) -> [f32; 4] {
+    let extra = [fresh * 7., mud * 7., velocity[0] + 3., velocity[1] + 3.];
+    std::array::from_fn(|k| {
+        let foam = (air[k].clamp(0., 1.) * 31.).round();
+        (foam * 8. + extra[k].round().clamp(0., 7.)) / 255.
+    })
 }
 
 impl Material {
@@ -502,7 +513,7 @@ impl Mesh {
         let i = crate::surf::cell_at(x, z)?;
         let at = [x.floor() as i32, y.floor() as i32, z.floor() as i32];
         if f.now.ledges.contains_key(&at) {
-            return plane_at(Self::ledge_top(f, at, self.alpha), x, z);
+            return plane_at(Self::ledge_top(f, at, self.alpha).map(|v| v.point), x, z);
         }
         if self.cell.get(i)?.depth <= 0. {
             return None;
@@ -589,11 +600,68 @@ impl Mesh {
         }
     }
 
+    // Project onto the submerged block faces, including when the camera
+    // is below the free surface. These optional tiles never take capacity
+    // away from liquid boundaries or the moving spray.
+    fn floor_light(&mut self, mat: Material, index: usize, sample: Sample) {
+        if !(0.125..8.).contains(&sample.depth) || sample.frost > 0.65 {
+            return;
+        }
+        let x = (index % W) as f32;
+        let z = (index / W) as f32;
+        // Depth is quantized in sixteenths. Occupation can temporarily
+        // raise the surface, so reject a non-integral floor. The shader
+        // also checks each fragment against the scene depth.
+        let floor = sample.height - sample.depth;
+        if (floor - floor.round()).abs() > 0.07 {
+            return;
+        }
+        let y = floor.round() + 0.008;
+        let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
+        let range = match mat.quality {
+            5 => 46.,
+            3 => 32.,
+            _ => 20.,
+        };
+        let d2 = (eye[0] - x - 0.5).powi(2) + (eye[2] - z - 0.5).powi(2) + (eye[1] - y).powi(2);
+        if eye[1] <= y || d2 > range * range {
+            return;
+        }
+        let uv = [[x, z], [x, z + 1.], [x + 1., z + 1.], [x + 1., z]];
+        // Bucket depth and air so a flat sunlit bed costs one strip per
+        // row. The film and velocity still come from the full-resolution buffer.
+        let params = [
+            (sample.depth * 4.).round().max(1.) / 32.,
+            (sample.foam * 4.).round() / 4.,
+            0.,
+            0.,
+        ];
+        let tile = mat.quad(uv.map(|[u, v]| [u, y, v]), uv, 5, params);
+        if let Some(left) = self.floor.last_mut()
+            && left.color == tile.color
+            && left.corners[3] == tile.corners[0]
+            && left.corners[2] == tile.corners[1]
+            && left.uv[3] == tile.uv[0]
+            && left.uv[2] == tile.uv[1]
+        {
+            left.corners[2..].copy_from_slice(&tile.corners[2..]);
+            left.uv[2..].copy_from_slice(&tile.uv[2..]);
+        } else {
+            self.floor.push(tile);
+        }
+    }
+
     fn assemble(&mut self, frame: &Frame, mat: Material, alpha: f32) {
         self.observation = Some((frame.now.origin, frame.now.step));
         self.alpha = alpha;
         let wet_edges = mat.optics && crate::surface::effect("wetness");
         self.quads.clear();
+        self.floor.clear();
+        let focus = mat.optics
+            && mat.effects & 16 != 0
+            && !matches!(mat.quality, 1 | 4)
+            && (0.014..0.486).contains(&mat.sun)
+            && mat.storm < 0.92;
         self.rims.resize(N, [Rim::default(); 4]);
         self.cell.clear();
         let now = &frame.now;
@@ -665,6 +733,9 @@ impl Mesh {
                 }
                 continue;
             }
+            if focus {
+                self.floor_light(mat, i, now.cells[i]);
+            }
             let velocity = c.velocity[0].hypot(c.velocity[1]);
             let pigment = [c.foam, c.fresh, c.mud, velocity / 4.];
             // The shader receives one colour per quad. Pack the four shared
@@ -672,16 +743,7 @@ impl Mesh {
             // and current in its low bits. This removes cell boundaries
             // without expanding the mesh or allocating a texture per frame.
             let uv = [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]].map(|p| p.map(|v| v as f32));
-            let extra = [
-                c.fresh * 7.,
-                c.mud * 7.,
-                c.velocity[0] + 3.,
-                c.velocity[1] + 3.,
-            ];
-            let packed = std::array::from_fn(|k| {
-                let foam = (self.rims[i][k].air * 31.).round();
-                (foam * 8. + extra[k].round().clamp(0., 7.)) / 255.
-            });
+            let packed = water_color(self.rims[i].map(|v| v.air), c.fresh, c.mud, c.velocity);
             self.quads.push(mat.quad(vs, uv, 0, packed));
             // A free leading edge has thickness and a visibly lit underside.
             // Project it beyond the top face only at an overturning front.
@@ -781,7 +843,7 @@ impl Mesh {
             }
         }
         self.sheet = self.quads.len();
-        self.ledges(frame, mat, alpha);
+        self.ledges(frame, mat, alpha, wet_edges);
         self.fall(frame, mat, alpha);
         self.air(frame, mat, alpha);
     }
@@ -850,42 +912,62 @@ impl Mesh {
         }
     }
 
-    fn ledge_top(frame: &Frame, [x, y, z]: [i32; 3], alpha: f32) -> [[f32; 3]; 4] {
+    fn ledge_top(frame: &Frame, [x, y, z]: [i32; 3], alpha: f32) -> [Rim; 4] {
         let cells = &frame.now.ledges;
         let height = |p: &[i32; 3]| {
             let c = cells.get(p)?;
-            let old = frame
-                .prev
-                .as_ref()
-                .and_then(|a| a.ledges.get(p))
-                .map_or(p[1] as f32, |b| b.height);
-            Some(lerp(old, c.height, alpha).max(p[1] as f32 + 0.006))
+            let old = frame.prev.as_ref().and_then(|a| a.ledges.get(p));
+            let level = lerp(old.map_or(p[1] as f32, |b| b.height), c.height, alpha);
+            let air = lerp(old.map_or(0., |b| b.foam), c.foam, alpha);
+            Some((level.max(p[1] as f32 + 0.006), air))
         };
         // A shared world-space corner keeps a sloping pool watertight.
         let corner = |[dx, dz]: [i32; 2]| {
             let (u, v) = (x + dx, z + dz);
             let mut sum = 0.;
+            let mut foam = 0.;
             let mut count = 0.;
             for i in [u - 1, u] {
                 for j in [v - 1, v] {
-                    if let Some(h) = height(&[i, y, j]) {
+                    if let Some((h, air)) = height(&[i, y, j]) {
                         sum += h;
+                        foam += air;
                         count += 1.;
                     }
                 }
             }
-            [u as f32, sum / count, v as f32]
+            Rim {
+                point: [u as f32, sum / count, v as f32],
+                air: foam / count,
+            }
         };
         [[0, 0], [0, 1], [1, 1], [1, 0]].map(corner)
     }
 
-    fn ledges(&mut self, frame: &Frame, mat: Material, alpha: f32) {
+    fn ledges(&mut self, frame: &Frame, mat: Material, alpha: f32, wet_edges: bool) {
         let cells = &frame.now.ledges;
         for (&[x, y, z], c) in cells {
-            let top = Self::ledge_top(frame, [x, y, z], alpha);
-            let pigment = [c.foam, c.fresh, c.mud, 0.25 + 0.5 * c.foam];
-            self.quads
-                .push(mat.quad(top, top.map(|p| [p[0], p[2]]), 4, pigment));
+            let rim = Self::ledge_top(frame, [x, y, z], alpha);
+            let top = rim.map(|v| v.point);
+            let uv = top.map(|p| [p[0], p[2]]);
+            if mat.optics && top.iter().all(|p| p[1] < y as f32 + 0.008) {
+                // Fine films just darken their support. A distant damp
+                // pixel must not displace a jet from the draw budget.
+                let near = [x, y, z]
+                    .into_iter()
+                    .enumerate()
+                    .all(|(k, v)| (mat.eye[k] - mat.origin[k] - f64::from(v)).abs() <= 48.);
+                if wet_edges && near {
+                    let wet = (c.depth * 180.).clamp(0.20, 0.92);
+                    self.quads.push(mat.quad(top, uv, 3, [wet, 0., 0., 0.]));
+                }
+                continue;
+            }
+            // Pool surfaces use the same transmission as the sea. Only
+            // the overhanging lip of a breaking wave uses crest lighting.
+            let air = rim.map(|v| v.air * mat.foam);
+            let pigment = water_color(air, c.fresh, c.mud, c.velocity);
+            self.quads.push(mat.quad(top, uv, 0, pigment));
             for (edge, [dx, dz]) in [[-1, 0], [0, 1], [1, 0], [0, -1]].into_iter().enumerate() {
                 if cells.contains_key(&[x + dx, y, z + dz]) {
                     continue;
@@ -893,11 +975,17 @@ impl Mesh {
                 let a = top[edge];
                 let b = top[(edge + 1) % 4];
                 let sides = [b, a, [a[0], y as f32, a[2]], [b[0], y as f32, b[2]]];
+                let foam = [air[(edge + 1) % 4], air[edge]];
                 self.quads.push(mat.quad(
                     sides,
                     sides.map(|p| [if dx == 0 { p[0] } else { p[2] }, p[1] - y as f32]),
-                    4,
-                    pigment,
+                    0,
+                    water_color(
+                        [foam[0], foam[0], foam[1], foam[1]],
+                        c.fresh,
+                        c.mud,
+                        c.velocity,
+                    ),
                 ));
             }
         }
@@ -1107,7 +1195,7 @@ impl Mesh {
             let dz = mat.eye[2] - mat.origin[2] - f64::from(d.pos[2]);
             let norm = dx.hypot(dz).max(0.001);
             let jet = if trickle { 1 } else { d.jet.min(3) };
-            let scale = [0.024, 0.068, 0.15, 0.218][jet as usize];
+            let scale = [0.019, 0.049, 0.112, 0.184][jet as usize];
             let a = (dz / norm) as f32 * scale;
             let b = (dx / norm) as f32 * scale;
             // All detached parcels between two observations move together
@@ -1132,7 +1220,7 @@ impl Mesh {
                 ],
                 [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
                 2,
-                [1., jet as f32 / 3., 1., 1.],
+                [1., jet as f32 / 3., (speed[1].abs() / 32.).min(1.), 1.],
             ));
         }
     }
@@ -1225,9 +1313,13 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
             && replacement.is_none()
             && boundary > 0
             && let Some(lit) = light.prepare(e, &f.now, optics.as_ref(), quality)
-            && e.draw.pipeline_quads(lit, &mesh.quads[..boundary]).is_ok()
         {
-            start = boundary;
+            if !mesh.floor.is_empty() && mesh.floor.len() <= capacity - n {
+                let _ = e.draw.pipeline_quads(lit, &mesh.floor);
+            }
+            if e.draw.pipeline_quads(lit, &mesh.quads[..boundary]).is_ok() {
+                start = boundary;
+            }
         }
         if start < n {
             let _ = e.draw.pipeline_quads(handle, &mesh.quads[start..n]);
@@ -1349,8 +1441,7 @@ mod tests {
             assert!(underwater(&p, outside, fx, None).is_none());
         }
     }
-    #[test]
-    fn joined_surface_uses_signed_world_coordinates_and_previous_levels() {
+    fn water_scene() -> (Frame, Material) {
         let make = |y: f32| Picture {
             gravity: 1.,
             discharge: 3,
@@ -1389,9 +1480,83 @@ mod tests {
             flags: 0,
             lit_mist: false,
         };
+        (f, mat)
+    }
+    #[test]
+    fn shelf_and_sea_use_the_same_optics_with_shared_foam_at_a_step() {
+        let (mut f, mat) = water_scene();
+        for (x, depth, foam) in [(4, 0.25, 0.), (5, 0.75, 1.)] {
+            f.now.ledges.insert(
+                [x, 22, 9],
+                Sample {
+                    height: 22. + depth,
+                    depth,
+                    foam,
+                    fresh: 1.,
+                    ..Default::default()
+                },
+            );
+        }
+        let mut mesh = Mesh::default();
+        mesh.ledges(&f, mat, 1., true);
+        // Two tops, six outside faces. No internal wall or bright curl.
+        assert_eq!(mesh.quads.len(), 8);
+        let (a, b) = (&mesh.quads[0], &mesh.quads[4]);
+        assert_eq!(a.corners[3], b.corners[0]);
+        assert_eq!(a.corners[2], b.corners[1]);
+        assert_eq!(a.corners[3][1], 85.5);
+        assert_eq!(a.color.to_be_bytes()[3] >> 3, b.color.to_be_bytes()[0] >> 3);
+        assert_eq!(a.color.to_be_bytes()[0] & 7, 7);
+        assert_eq!(a.color.to_be_bytes()[3] & 7, 3);
+        assert!(
+            mesh.quads
+                .iter()
+                .all(|q| ((q.uv[0][0] as u32 / 64) >> 8) & 7 == 0)
+        );
+        f.now.ledges.clear();
+        f.now.ledges.insert(
+            [4, 22, 9],
+            Sample {
+                height: 22.0005,
+                depth: 0.0005,
+                ..Default::default()
+            },
+        );
+        mesh.quads.clear();
+        mesh.ledges(&f, mat, 1., true);
+        assert_eq!(mesh.quads.len(), 1);
+        assert_eq!(((mesh.quads[0].uv[0][0] as u32 / 64) >> 8) & 7, 3);
+        mesh.quads.clear();
+        mesh.ledges(&f, mat, 1., false);
+        assert!(mesh.quads.is_empty());
+    }
+    #[test]
+    fn joined_surface_uses_signed_world_coordinates_and_previous_levels() {
+        let (f, mat) = water_scene();
         let mut mesh = Mesh::default();
         mesh.assemble(&f, mat, 0.5);
         assert_eq!(mesh.quads.len(), N);
+        assert!(!mesh.floor.is_empty());
+        assert!(mesh.floor.len() <= H);
+        assert!(
+            mesh.floor
+                .iter()
+                .all(|q| q.corners.iter().all(|v| (v[1] - 62.008).abs() < 0.0001))
+        );
+        mesh.assemble(
+            &f,
+            Material {
+                effects: mat.effects & !16,
+                ..mat
+            },
+            0.5,
+        );
+        assert!(mesh.floor.is_empty());
+        mesh.assemble(&f, Material { quality: 4, ..mat }, 0.5);
+        assert!(mesh.floor.is_empty());
+        mesh.assemble(&f, Material { sun: 0.75, ..mat }, 0.5);
+        assert!(mesh.floor.is_empty());
+        mesh.assemble(&f, mat, 0.5);
         let q = &mesh.quads[15];
         assert_eq!(q.corners[3], mesh.quads[16].corners[0]);
         assert_eq!(q.corners[1], mesh.quads[15 + W].corners[0]);
