@@ -1,6 +1,6 @@
 # Try Flow on a disposable world
 
-**Development guide for 0.2.0-alpha.4**
+**Development guide for 0.2.0-alpha.20**
 
 **[Cascade Cove · 0.2.0-alpha.1 prerelease](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.1)** · [Build evidence](flow-proof/cove/README.md) · [Tested versions](flow-proof/cove/recovery/compatibility.md) · [Try the optional world](FLOW-SHOWCASE.md) · [Previous release and instructions](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3)
 
@@ -111,6 +111,8 @@ Use lowercase names. Regional switches include `currents`, `boats`, `float`, `si
 
 In a separate, loaded test area with no active basin or automatic simulation, use `/flow shore <x> <sea-level-y> <z>` at the northwest corner. This manages **32 × 40 columns** extending east and south. Choose a shallow, open site. Each column has one continuous body over a bed. The vertical survey runs from eight blocks below the reference up to ten above it. A new shore is closed. Enabling `/flow tide true` opens a sea boundary and changes the water budget. Keep it off for a sealed experiment.
 
+From [alpha.15](https://github.com/TheApple05/Flow/commit/da7a809dc0628312a2adc3be67fe15433cf27507), you can also try automatic placement outside this shore. Establish the shore first, then run `/flow auto true`. Try a separate channel, check `/flow owner <pos>` on both sides and compare the two inventories before and after restart. The solvers cannot exchange water through the shared wall. A regional selection still needs a separate test. [The adjacent flume](tools/flow_neighbours.py) gives the exact layout.
+
 Read `/flow surf` for the balance, `/flow phases` for film, soil, groundwater, snow, slush, ice, vapor and hanging drops, and `/flow composition <pos>` for a water sample. Shore measurements use **4,096 units per block**. Regional measurements use **eight**. See [Cascade Cove](FLOW-SHOWCASE.md) for currents, brushes, weather, wave events, waterfall controls and the nine-site route.
 
 For an elevated pool use `/flow shelf <min> <max>` with both opposite corners in increasing coordinate order. In Cascade Cove, `/flow shelf -4 126 -9 4 126 -3` measures the inside of the test tray. It counts only water resting on supports in the inclusive box. The `perched` reading from `/flow surf` covers the entire cliff.
@@ -138,6 +140,20 @@ Use the [atmosphere build](https://github.com/TheApple05/Flow/commit/c5c8a9352d1
 
 `/flowstyle status` reports submitted fog and steam patches and the number of luminous columns above a small intensity threshold. These counts include effects outside the camera view. The atmospheric layer uses four-block patches, with temperature sampled over eight blocks. It estimates the air temperature from the time, weather, terrain and shelter. Bioluminescence describes a response in the water material. It does not illuminate nearby blocks. The [controlled trial](tools/flow_twilight.py) captures all eleven views. Visuals on a stock server has no access to this physical water data.
 
+### Load a boat and recover the water
+
+Use the same development build on both clients and the server. In a detailed shore, float a chest boat, add cargo, then board. Run `/flow hull <x> <y> <z>` close to the boat to read passenger count, cargo percentage, draft in millimeters, pitch and roll in degrees and water carried aboard. The search radius is four blocks. On a second client, use `/flowboats` to check which hulls actually loaded.
+
+- Rocking starts enabled. Turn it off with `/flow shoreeffect rocking false`.
+- Test `/flow shoreeffect flooding true` in a closed test pool. A breaking wave can move some of the pool into the boat. Save and reopen the world, compare `water`, then set flooding to `false` and let the hull drain. Check `/flow surf` before removing the shore.
+- Sinking and capsize are separate opt-ins. Use `/flow shoreeffect sinking true` and `/flow shoreeffect capsize true` only on a test copy. A passenger can be thrown out. Try using an empty hand on an inverted hull. Turning capsize off also requests recovery. The [first restart trial](flow-proof/cove/river/README.md#passengers-and-leaves) ejected the player but failed to hold the inverted pose. Treat recovery as experimental.
+
+### Watch the waterline
+
+Float at eye level facing a dry bank and cross the surface slowly. In the [waterline build](https://github.com/TheApple05/Flow/commit/897a6f13fd57155c7cc79071895d773e4cd5dab7), look for the lower part of the view to pick up the water tint first. `/flowstyle effect underwater false` disables Flow's waterline and underwater fog treatment. The host still chooses a single fog state for the camera.
+
+**Camera drops** starts off. Enable it with `/flowstyle effect droplets true`, dive for a moment and rise into the air. The drops should appear at the edge of your view and drain away in under three seconds. Turn them off independently with `/flowstyle effect droplets false`. Compare the [camera trial](tools/flow_lens.py) on a copy. It changes blocks and the time of day.
+
 ### Walk out onto a dry bank
 
 On the development build, wade into shallow water, swim into the current, then step out and keep walking. The server counts strides and swimming strokes separately. Each wet body carries up to 24 of the shore's 4,096 units per block. A drop from a sleeve or water deposited by a foot spends one of those units.
@@ -164,7 +180,9 @@ Open `/flowmenu` and choose **Water settings**. Each client can use `/flowstyle 
 
 Use `/flowstyle terrain` in the development build to check the Overworld renderer. `columns` counts loaded columns with known palettes. `dry` counts section rebuilds skipped because none of the six water or plant types could be present. `candidates` counts possible matches and `unknown` counts rebuilds with incomplete information. Both get a full scan. `reopened` counts previously dry sections marked for scanning after placing water or a water plant. Counters reset when leaving the level.
 
-- `/flowstyle effect <name> true` or `false` controls `biome`, `depth`, `transparency`, `refraction`, `underwater`, `caustics`, `sediment`, `mud`, `algae`, `storms`, `foam`, `ripples`, `spray`, `bubbles`, `mist` or `wetness`.
+In the development build, `inland` and `simple` count nearby surface quads using enhanced or basic lighting. `beads` counts camera drops being drawn, `exits` counts detected surfacing events while the effect is enabled, and `line` counts patches covering the waterline. These numbers describe rendering and can change without any water entering or leaving the world.
+
+- `/flowstyle effect <name> true` or `false` controls `biome`, `depth`, `transparency`, `refraction`, `underwater`, `caustics`, `sediment`, `mud`, `algae`, `storms`, `foam`, `ripples`, `spray`, `bubbles`, `mist`, `wetness` or `droplets`.
 - `/flowstyle volume <name> <percent>` sets `fall`, `surf`, `creek`, `spray`, `bubbles` or `rainfall` from 0 to 100.
 - For a clear view of the moving geometry, open **Water settings → Details → More details → Optics** or run `/flowstyle effect optics false`. A fixed light shows the shape of the water, including breaking fronts, sheets and detached drops. Set it to `true` to restore the saved effects. This is a local diagnostic. The server keeps running.
 
