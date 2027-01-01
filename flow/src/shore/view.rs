@@ -19,6 +19,7 @@ struct Frame {
 struct Client {
     frame: Option<Frame>,
     pipeline: Option<RenderPipelineRef>,
+    light: super::light::Field,
     replacement: Option<RenderPipelineRef>,
     optics: Option<crate::api::Optics>,
     mesh: Mesh,
@@ -119,12 +120,14 @@ pub fn clear() {
     crate::soundscape::shore(Default::default());
     if let Ok(mut c) = CLIENT.lock() {
         c.frame = None;
+        c.light.clear();
         c.replacement = None;
         c.optics = None;
     }
     let _ = crate::surface::shoreline(None);
 }
 pub fn pipelines(e: &mut RegisterRenderPipelinesEvent<'_>) {
+    super::light::pipelines(e);
     let id = Identifier::parse(ID).expect("Flow shore id");
     e.pipelines.push(
         RenderPipeline::new(
@@ -142,6 +145,7 @@ pub fn resolve(host: &dyn ClientHost) {
     let id = Identifier::parse(ID).expect("Flow shore id");
     if let Ok(mut c) = CLIENT.lock() {
         c.pipeline = host.render_assets().render_pipeline(&id).ok();
+        c.light.resolve(host);
         c.replacement = None;
         c.optics = None;
     }
@@ -154,6 +158,17 @@ pub fn extend(h: &mut dyn ClientHost) {
     };
     client.optics = None;
     client.replacement = None;
+    let Client { frame, light, .. } = &mut *client;
+    let Some(frame) = frame else {
+        return;
+    };
+    let Some(quality) = crate::surface::live_quality() else {
+        return;
+    };
+    if frame.at.elapsed().as_secs_f32() > 4. {
+        return;
+    }
+    light.update(h, &frame.now, quality);
     if !OPTICS.listened(h) {
         return;
     }
@@ -228,6 +243,7 @@ pub fn fog(e: &mut RenderFogEvent<'_>) {
 
 #[derive(Default)]
 struct Mesh {
+    sheet: usize,
     grid: Vec<[f32; 3]>,
     air_fraction: Vec<f32>,
     cell: Vec<Sample>,
@@ -396,7 +412,8 @@ impl Mesh {
             if let Some(k) = next {
                 let diff = c.height - self.cell[k].height;
                 let steepness = diff * velocity;
-                if steepness > 0.32 && velocity > 0.98 && c.depth < 4.2 {
+                if steepness > 0.32 && velocity > 0.98 && c.depth < 4.2 && self.cell[k].depth > 0.04
+                {
                     let l = vs[dir];
                     let r = vs[(dir + 1) % 4];
                     let forward = [[-1., 0.], [0., 1.], [1., 0.], [0., -1.]][dir];
@@ -406,7 +423,11 @@ impl Mesh {
                         let s = self.cell[i];
                         let fall = (s.height - self.cell[j].height).max(0.);
                         let speed = s.velocity[0] * forward[0] + s.velocity[1] * forward[1];
-                        if s.depth <= 0. || s.depth >= 4.2 || speed < 0.84 {
+                        if s.depth <= 0.
+                            || s.depth >= 4.2
+                            || speed < 0.84
+                            || self.cell[j].depth <= 0.04
+                        {
                             return 0.;
                         }
                         ((fall * speed - 0.24) * 1.32)
@@ -435,6 +456,12 @@ impl Mesh {
                         let mut p = mix3(l, r, s);
                         let scale = lerp(left, right, s)
                             + (lip - 0.5 * (left + right)) * (4. * s * (1. - s));
+                        // Ripples run along a front. A world coordinate, shared by
+                        // both sides, keeps the lip continuous at a cell boundary.
+                        let t = (now.step % 8192) as f32 * 0.05;
+                        let drift = (p[0] * 3.68 + p[2] * 2.02 + t * 3.46).sin() * 0.096
+                            + (p[0] * 1.69 - p[2] * 4.75 - t * 1.78).cos() * 0.073;
+                        let scale = scale * (1. + drift);
                         p[0] += forward[0] * scale * u;
                         p[2] += forward[1] * scale * u;
                         p[1] += scale * v;
@@ -464,6 +491,7 @@ impl Mesh {
                 }
             }
         }
+        self.sheet = self.quads.len();
         self.fall(frame, mat, alpha);
     }
 
@@ -519,16 +547,18 @@ impl Mesh {
                 - (1. - alpha) * frame.prev.as_ref().map_or(0, |p| now.step - p.step) as f32;
             let spread = (age * 0.012).min(1.);
             let f = ((age - phase) * 0.21 + seam * 4.62).sin() * 0.42
-                + ((age - phase) * 0.067 + seam * 2.056).cos();
+                + ((age - phase) * 0.067 + seam * 2.056).cos()
+                + ((age - phase) * 0.48 + seam * 1.35).cos() * 0.22;
             let mut pos = d.pos;
             if let Some(other) = other.and_then(|n| self.tracks[n * TRACK + d.age as usize])
                 && (other.pos[0] - pos[0]).abs() < 2.55
                 && (other.pos[2] - pos[2]).abs() < 2.7
             {
                 pos = mix3(pos, other.pos, 0.5);
+                pos[0] += 0.21 * spread * f;
                 pos[2] += 0.19 * spread * f;
             } else {
-                pos[0] += sign * (0.55 + 0.61 * spread + 0.22 * spread * f);
+                pos[0] += sign * (0.55 + 0.61 * spread + 0.41 * spread * f);
                 pos[2] += spread * f * 0.43;
             }
             if age == 0. {
@@ -659,6 +689,7 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
     let Client {
         frame,
         pipeline,
+        light,
         optics,
         replacement,
         mesh,
@@ -719,7 +750,18 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
     mesh.assemble(f, mat, (elapsed * 20. / dt as f32).min(1.));
     let n = mesh.quads.len().min(capacity);
     if n > 0 {
-        let _ = e.draw.pipeline_quads(handle, &mesh.quads[..n]);
+        let mut start = 0;
+        let boundary = mesh.sheet.min(n);
+        if replacement.is_none()
+            && boundary > 0
+            && let Some(lit) = light.prepare(e, &f.now, optics.as_ref(), quality)
+            && e.draw.pipeline_quads(lit, &mesh.quads[..boundary]).is_ok()
+        {
+            start = boundary;
+        }
+        if start < n {
+            let _ = e.draw.pipeline_quads(handle, &mesh.quads[start..n]);
+        }
     }
 }
 

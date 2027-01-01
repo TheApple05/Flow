@@ -82,18 +82,23 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let u=clamp(down/height,0.0,1.0);
         let along=(fall-t);
         let warp=cove_noise(vec2<f32>(p.x*1.43,along*1.91));
-        let q=vec2<f32>(p.x+0.41*(warp-0.5)*u,along);
-        let ribbons=cove_noise(q*vec2<f32>(3.31,1.74));
-        let streaks=cove_noise(q*vec2<f32>(13.7,2.87)+ribbons*1.13);
-        let ripple=cove_noise(q*vec2<f32>(33.67,8.62)+streaks);
+        // A thinning stream develops pockets of air and finer transverse
+        // turbulence. The release-time coordinate carries them downhill.
+        let billow=cove_noise(vec2<f32>(p.x*2.15+warp,along*9.7));
+        let lift=0.51*(warp-0.5)+0.4*(billow-0.5)+0.11*sin(along*12.3+p.x*2.71);
+        let q=vec2<f32>(p.x+lift*(0.13+u),along+0.022*billow);
+        let ribbons=cove_noise(q*vec2<f32>(3.31,3.74));
+        let streaks=cove_noise(q*vec2<f32>(13.7,8.87)+ribbons*1.13);
+        let ripple=cove_noise(q*vec2<f32>(33.67,20.62)+streaks);
         let f=0.44*ribbons+0.32*streaks+0.24*ripple;
         let edge=smoothstep(1.52,2.62,abs(p.x-2.5)+u*0.36*warp);
-        let air=smoothstep(0.25,0.95,f+0.32*u-0.11*edge);
+        let air=smoothstep(0.27,1.08,f+0.22*u+0.42*(billow-0.44)-0.11*edge);
         let gleam=pow(max(0.0,streaks*0.76+ripple*0.48),4.0);
         let blue=mix(vec3<f32>(0.018,0.158,0.24),vec3<f32>(0.13,0.56,0.61),f);
-        let col=mix(blue*light,mist,air*0.88)+gleam*light*0.32*detail;
+        let rim=1.0-smoothstep(0.48,0.61,abs(p.x-2.5)*0.23);
+        let col=mix(blue*light,mist,air*0.89)+gleam*light*0.27*detail+mist*(1.0-rim)*0.09;
         let opacity=clamp(0.20+0.52*air+0.22*f-0.45*edge,0.045,0.97);
-        if f<0.049+0.34*edge+0.11*u { discard; }
+        if f<0.049+0.34*edge+0.11*u+0.26*u*(0.45-billow) { discard; }
         return PipelineSurface(vec4<f32>(col,opacity),input.position);
     }
     let packed=vec4<u32>(round(vec4<f32>(age,info)*255.0));

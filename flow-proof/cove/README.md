@@ -73,3 +73,16 @@ The dam and the gate laboratory can keep separate finite volumes. Once surveyed,
 The isolated basin and hydraulics suite passed 11 tests. After 780 steps the offscreen case matched the continuously loaded control cell by cell across an intervening save. The weather estimate uses the last measured local conditions while away. This test covers the arithmetic. Chunk lifetimes, concurrent gate visits, multiplayer rejoining and disk writes in a live server require separate runs.
 
 See the [integration log](upstream.md) for source revisions and the separate runtime pins.
+
+## Reflections and lighting
+
+The optional [lagoon pipeline](../../flow/assets/flow/shaders/pipeline/lagoon.wgsl) draws the same simulated surface as the portable shader. A client builds a local 64 × 64 height field from retained columns, with block map colors, biome water color and sky and block light. It updates eight rows at a time. The GPU buffer holds 86,336 bytes, including water composition, horizontal current and up to eight moving silhouettes. Low and Potato skip the buffer. Reflections are estimates. Overhangs, hidden faces, skins and reflected texture detail cannot be reconstructed from column tops and bounds.
+
+The [shader check](../../tools/flow_shaders.py) combines each fragment with the actual types, helpers, bindings and entry points from the pinned Horizon revision. The optional lagoon, portable shoreline, general surface and example gauge all validated and translated to SPIR-V with Naga (WASI CLI 0.1.0). Horizon still checks driver support and frame cost independently.
+
+```sh
+python tools/flow_shaders.py new-scratch-folder
+naga new-scratch-folder/lagoon.wgsl new-scratch-folder/lagoon.spv
+```
+
+The portable waterfall now stretches streaks using each parcel's gravitational travel time. Irregular edges and short crosswise ripples vary along the sheet. Breaking tips taper into their neighbors and cannot project a white breaking edge across a dry bank. Check these changes at normal speed with the current client before judging the result.

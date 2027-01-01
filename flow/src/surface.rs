@@ -295,6 +295,13 @@ pub fn volume(key: &str) -> u8 {
         .position(|&name| name == key)
         .map_or(0, |i| s.volume[i])
 }
+pub fn live_quality() -> Option<u8> {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let c = CLIENT.try_lock().ok()?;
+    (c.scene.style != 0).then_some(c.scene.options.quality)
+}
 pub fn effect(key: &str) -> bool {
     CLIENT
         .try_lock()

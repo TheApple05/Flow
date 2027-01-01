@@ -47,6 +47,7 @@ impl Hooks for Visuals {
             .replace(b"pub fn observe(", b"#[allow(dead_code)]\npub fn observe(")
             .replace(b"pub fn replay(", b"#[allow(dead_code)]\npub fn replay("),
         "src/surface.rs": files["src/surface.rs"].replace(
+            b"pub fn live_quality(", b"#[allow(dead_code)]\npub fn live_quality(").replace(
             b"pub fn incoming(", b"#[allow(dead_code)]\npub fn incoming(").replace(
             b"pub fn shoreline(", b"#[allow(dead_code)]\npub fn shoreline("),
         **{k: v for k, v in files.items() if k.startswith("assets/")},

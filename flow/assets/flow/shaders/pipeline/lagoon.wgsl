@@ -1,0 +1,221 @@
+// A single depth-tested boundary, drawn in place of the portable water
+// shader. The optional cove buffer contains only observations from this view.
+// Field offsets and ring orientation are defined in shore/light.rs.
+fn wave_hash(p: vec2<f32>) -> f32 {
+    var q=fract(p.xyx*vec3<f32>(0.1031,0.1030,0.0973));
+    q+=dot(q,q.yzx+vec3<f32>(33.33));
+    return fract((q.x+q.y)*q.z);
+}
+fn grain(p: vec2<f32>) -> f32 {
+    let c=floor(p);
+    let f=fract(p);
+    let a=f*f*(3.0-2.0*f);
+    return mix(mix(wave_hash(c),wave_hash(c+vec2<f32>(1,0)),a.x),
+               mix(wave_hash(c+vec2<f32>(0,1)),wave_hash(c+vec2<f32>(1,1)),a.x),a.y);
+}
+fn rgb(v:f32)->vec3<f32> {
+    let word=u32(v);
+    let b=vec3<f32>(vec3<u32>(word>>16u,(word>>8u)&255u,word&255u))/255.0;
+    return b*b;
+}
+fn terrain(p:vec2<f32>)->vec4<f32> {
+    let grid=vec2<i32>(floor(p))+vec2<i32>(16,12);
+    if any(grid<vec2<i32>(0)) || any(grid>=vec2<i32>(64)) {return vec4<f32>(-512.0,0.0,0.0,0.0);}
+    return cove[20+grid.x+grid.y*64];
+}
+fn dye(p:vec2<i32>)->vec4<f32>{
+    let q=clamp(p,vec2<i32>(0),vec2<i32>(31,39));
+    return cove[4116+q.y*32+q.x];
+}
+fn tracer(p:vec2<f32>)->vec4<f32> {
+    let grid=vec2<i32>(floor(p));
+    let f=fract(p);
+    let a=f*f*(3.0-2.0*f);
+    return mix(mix(dye(grid),dye(grid+vec2<i32>(1,0)),a.x),
+               mix(dye(grid+vec2<i32>(0,1)),dye(grid+vec2<i32>(1,1)),a.x),a.y);
+}
+// Reflected rays meet nearby cliffs, trees and builds before reaching sky.
+// The field stores height, map color and sky and block light. Objects use a
+// small list of moving bounds. Missing columns never occlude the horizon.
+fn environment(o:vec3<f32>,dir:vec3<f32>,light:vec3<f32>,sky:vec3<f32>,t:f32)->vec3<f32> {
+    var reach=47.0;
+    var reflected=sky;
+    var d=0.35;
+    let steps=select(12,19,cove[0].w>0.5);
+    for (var i=0;i<19;i=i+1) {
+        if i>=steps {break;}
+        let point=o+d*dir;
+        let a=terrain(point.xz);
+        if a.x== -512.0 {break;}
+        if a.x>point.y+0.08 && a.x>o.y+0.045 {
+            let tile=floor(vec2<f32>(point.x+point.z*0.17,point.y+point.z*0.41)*12.0);
+            let grain_light=0.70+0.23*wave_hash(tile);
+            let bounce=light*(0.29+0.71*a.z)+vec3<f32>(1.0,0.55,0.18)*a.w*a.w;
+            let stone=rgb(a.y)*bounce*grain_light;
+            reflected=mix(stone,sky,0.07+smoothstep(17.0,44.0,d)*0.74);
+            reach=d;
+            break;
+        }
+        d=d*select(1.30,1.18,cove[0].w>0.5)+0.30;
+    }
+    let fall=cove[3];
+    if fall.w>0.0 && dir.z< -0.001 {
+        let cross_t=(fall.z-o.z+4.0)/dir.z;
+        let hit=o+cross_t*dir;
+        if cross_t>0.0 && cross_t<reach && hit.y>0.0 && hit.y<fall.y && abs(hit.x-fall.x)<3.9 {
+            let air=grain(vec2<f32>(hit.x*3.0,hit.y*0.27+t*4.0));
+            reflected=mix(reflected,light*vec3<f32>(0.72,0.93,1.0),0.37+0.4*air);
+            reach=cross_t;
+        }
+    }
+    let inverse=sign(dir)/max(vec3<f32>(0.0001),abs(dir));
+    let actors=min(8u,u32(cove[1].w));
+    for (var j=0u;j<8u;j=j+1u) {
+        if j>=actors {break;}
+        let entity=cove[4u+j*2u];
+        let half_size=cove[5u+j*2u].xyz;
+        let axis=(entity.xyz-o)*inverse;
+        let edge=half_size*abs(inverse);
+        let low=axis-edge;
+        let high=axis+edge;
+        let near_hit=max(max(low.x,low.y),low.z);
+        if near_hit>0.025 && near_hit<reach && min(min(high.x,high.y),high.z)>near_hit {
+            reflected=rgb(entity.w)*light;
+            reach=near_hit;
+        }
+    }
+    return reflected;
+}
+fn sky_light_at(o:vec3<f32>,sun:vec3<f32>)->f32 {
+    var f=1.0;
+    if sun.y>0.03 {
+        for (var i=1;i<=6;i=i+1){
+            let p=o+sun*(f32(i*i)*0.55);
+            f=min(f,1.0-0.62*smoothstep(-0.17,0.65,terrain(p.xz).x-p.y));
+        }
+    }
+    return f;
+}
+fn micro(p:vec2<f32>,t:f32)->vec2<f32> {
+    let a=dot(p,vec2<f32>(2.92,3.23))-t*2.27;
+    let b=dot(p,vec2<f32>(-4.66,2.05))+t*2.61+sin(a)*0.53;
+    let c=dot(p,vec2<f32>(7.6,12.7))+sin(b)*0.92-t*3.42;
+    let d=dot(p,vec2<f32>(22.3,-10.4))+cos(c)*0.91+t*4.6;
+    return vec2<f32>(0.68*cos(a)+0.35*sin(b)+0.42*sin(d),0.55*sin(a)-0.56*cos(b)+0.4*cos(c));
+}
+fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
+    let group=vec2<u32>(floor((input.uv+vec2<f32>(8.0))/64.0));
+    let uv=input.uv-64.0*vec2<f32>(group);
+    let kind=(group.x>>8u)&7u;
+    let controls=vec4<f32>(1.0,0.08,0.5,1.5);
+    let refl=controls[(group.x>>11u)&3u];
+    let clarity=controls[(group.x>>13u)&3u];
+    let effects=(group.x>>2u)&63u;
+    let style=group.x&3u;
+    let square=style==3u;
+    let realistic=style==2u;
+    let angle=f32(group.y&1023u)*(6.2831853/1024.0);
+    let storm=f32(group.y>>10u)/7.0;
+    let t=select(frame.time,floor(frame.time*12.0)/12.0,square);
+    let s=select(uv,(floor(uv*16.0)+0.5)/16.0,square);
+    let dir=frame.eye-input.position;
+    let eye=normalize(dir);
+    let span=length(dir);
+    let point=input.position+cove[0].xyz;
+    let path=clamp(pipeline_scene_distance(input)-span,0.0,48.0);
+    let grad=max(length(dpdx(input.uv)),length(dpdy(input.uv)));
+    let detail=1.0-smoothstep(0.045,0.28,grad);
+    let plane=cross(dpdx(input.position),dpdy(input.position));
+    let raw=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
+    let geom=select(raw,-raw,raw.y<0.0);
+    let film=tracer(s-0.5);
+    let fresh=clamp(film.x,0.0,1.0);
+    let mud=select(0.0,clamp(film.y,0.0,1.0),(effects&4u)!=0u);
+    let speed=min(length(film.zw),5.0);
+    let sun=normalize(vec3<f32>(cos(angle),sin(angle),-0.115));
+    let noon=smoothstep(-0.16,0.38,sun.y);
+    let day=mix(vec3<f32>(0.07,0.12,0.23),vec3<f32>(1.0),noon);
+    let dusk=1.0-smoothstep(0.05,0.47,abs(sun.y));
+    let light=day*mix(vec3<f32>(1.0),vec3<f32>(0.36,0.43,0.54),storm);
+    let under=eye.y<0.0;
+    let lip=kind==4u;
+    let info=pow(clamp(input.color.rgb,vec3<f32>(0.0),vec3<f32>(1.0)),vec3<f32>(1.0/2.2));
+    let bytes=vec4<u32>(round(vec4<f32>(input.color.a,info)*255.0));
+    let corners=vec4<f32>(bytes>>vec4<u32>(3u))/31.0;
+    let a=fract(s);
+    let air=mix(mix(corners.x,corners.w,a.x),mix(corners.y,corners.z,a.x),a.y);
+    let foam=select(0.0,select(air,input.color.a,lip),(effects&1u)!=0u);
+    let ripples=micro(s,t);
+    let perturb=select(0.0,(0.018+0.012*speed+0.050*storm)*detail,(effects&32u)!=0u);
+    let normal=normalize(geom+vec3<f32>(ripples.x,0.0,ripples.y)*perturb);
+    let ray=reflect(-eye,normal);
+    let cosine=clamp(abs(dot(eye,normal)),0.0,1.0);
+    let glitter=max(0.0,dot(ray,sun));
+    let glint=pow(glitter,mix(640.0,103.0,min(1.0,storm+0.11*speed)))*(1.0-storm);
+    let moon=pow(max(0.0,dot(ray,-sun)),158.0)*(1.0-noon);
+    let horizon=1.0-smoothstep(0.0,0.56,ray.y);
+    let dome=mix(vec3<f32>(0.15,0.36,0.69),vec3<f32>(0.67,0.81,0.95),horizon);
+    let clouds=grain(floor((point.xz+ray.xz*(92.0/max(0.03,ray.y))-vec2<f32>(t*0.5,0.0))/12.0)*0.38);
+    let sky=mix(mix(dome,vec3<f32>(0.91,0.95,1.0),smoothstep(0.53,0.62,clouds)*0.44)*light,
+            vec3<f32>(1.0,0.47,0.15),dusk*pow(glitter,2.3));
+    let shine=sky+vec3<f32>(1.0,0.91,0.74)*glint*2.3+vec3<f32>(0.5,0.71,1.0)*moon;
+    var mirror=shine;
+    if !under && span<126.0 {
+        mirror=environment(point+normal*0.05,ray,light,shine,t);
+    }
+    let fresnel=clamp(refl*(0.021+0.979*pow(1.0-cosine,5.0)),0.0,1.0);
+    if kind==3u {
+        let wet=input.color.a;
+        if wet<grain(s*5.8)*0.3 {discard;}
+        return PipelineSurface(vec4<f32>(mix(vec3<f32>(0.009,0.016,0.018),mirror,0.09+0.72*fresnel),wet*0.56),input.position);
+    }
+    let thickness=select(path,min(0.61,path),lip);
+    let depth=thickness/clarity;
+    let biome=cove[1].xyz*cove[1].xyz;
+    let light_through=sky_light_at(point,sun);
+    let bed=terrain(point.xz);
+    let warm=vec3<f32>(1.0,0.44,0.12)*bed.w*bed.w;
+    let sunlit=clamp(dot(normal,sun),0.0,1.0)*light_through;
+    let tint=mix(vec3<f32>(0.014,0.29,0.27),vec3<f32>(0.066,0.46,0.42),fresh);
+    let coast=mix(tint,biome,select(0.18,0.05,realistic));
+    let blue=mix(coast,vec3<f32>(0.003,0.025,0.076),1.0-exp(-depth*0.22));
+    let silty=mix(blue,vec3<f32>(0.24,0.16,0.063),mud*0.91);
+    let absorption=vec3<f32>(0.36,0.12,0.067)+mud*vec3<f32>(0.12,0.36,0.52);
+    let transmittance=exp(-depth*absorption);
+    let scattering=1.0-dot(transmittance,vec3<f32>(0.28,0.53,0.19));
+    let bent=refract(-eye,normal,0.751);
+    let spot=point.xz+bent.xz*min(5.0,thickness);
+    let ground=terrain(spot);
+    let bed_light=rgb(ground.y)*transmittance;
+    let prism=micro(spot*1.48,t*0.8);
+    let bright=1.0-smoothstep(0.0,0.18,abs(prism.x+0.68*prism.y+0.44*sin(spot.y*9.34+t)));
+    let focus=select(0.0,bright*detail*exp(-depth*0.38)*sunlit,(effects&16u)!=0u);
+    let caustics=(vec3<f32>(0.62,0.92,1.0)+bed_light)*focus*0.48;
+    let glow=select(0.0,0.54*sunlit+0.15,lip);
+    let lit=silty*(0.52+0.54*sunlit)+vec3<f32>(0.027,0.47,0.43)*glow;
+    let transmitted=((lit+0.24*bed_light+caustics)*light+warm*0.61)*cove[2].xyz;
+    var col=mix(transmitted,mirror,fresnel);
+    var opacity=clamp(0.14+0.85*scattering+0.89*fresnel+0.24*glow+0.28*glint+0.17*(1.0-light_through),0.14,0.999);
+    if under {
+        let total=1.0-smoothstep(0.62,0.72,cosine);
+        let shafts=0.36*bright*sunlit*exp(-0.12*span);
+        let surface=mix(vec3<f32>(0.17,0.55,0.61),vec3<f32>(0.032,0.21,0.23),total);
+        col=(surface+shafts*vec3<f32>(0.46,0.94,1.0))*light+glint*0.21;
+        opacity=0.34+0.62*total;
+    }
+    // Crossfade two advected samples at their wrap. The server transports
+    // air coverage. Only the fine breakup is procedural.
+    let offset=t*0.32;
+    let stream=film.zw*0.51+vec2<f32>(0.024,0.047);
+    let q=s+0.047*ripples;
+    let w=abs(fract(offset)*2.0-1.0);
+    let lace=mix(grain((q-stream*fract(offset))*3.9),grain((q-stream*fract(offset+0.5))*3.9),w);
+    let bead=grain(q*16.1+lace*1.47+t*0.62);
+    let wrinkles=0.71*lace+0.29*bead;
+    let vein=1.0-smoothstep(0.0,0.073,abs(wrinkles-0.57));
+    let lather=smoothstep(0.71,1.12,wrinkles+foam*0.76+vein*foam*0.42)*smoothstep(0.025,0.33,foam);
+    let aeration=clamp(0.37*foam+0.79*lather,0.0,1.0);
+    col=mix(col,light*(0.71+0.27*bead)*vec3<f32>(0.84,0.95,1.0),aeration);
+    let clear=select(1.0,opacity,(effects&8u)!=0u);
+    return PipelineSurface(vec4<f32>(col,mix(clear,1.0,aeration)),input.position);
+}

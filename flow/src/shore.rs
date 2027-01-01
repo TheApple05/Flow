@@ -3,6 +3,7 @@
 //! The authoritative fractional state (including airborne water) is saved
 //! separately. No preset or graphics state is read by this code.
 mod codec;
+mod light;
 pub mod view;
 
 use crate::surf::{Column, H, MAX_BED, MIN_BED, N, Pool, UNIT, W, cell_at};

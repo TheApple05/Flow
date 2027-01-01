@@ -1,0 +1,289 @@
+//! Local height and radiance field for the water shader. Read only retained
+//! columns, eight rows per tick. The low tiers skip this pass entirely.
+use super::codec::Picture;
+use mod_api::*;
+use std::collections::HashMap;
+
+const ID: &str = "flow:lagoon";
+const SIDE: usize = 64;
+const ROWS: usize = 8;
+const BODIES: usize = 8;
+const HEADER: usize = 4 + BODIES * 2;
+const MATERIALS: usize = HEADER + SIDE * SIDE;
+const ROW_BYTES: usize = 16 * SIDE;
+const BYTES: u32 = ((MATERIALS + crate::surf::N) * 16) as u32;
+type Vec4 = [f32; 4];
+fn encode(out: &mut Vec<u8>, v: Vec4) {
+    for value in v {
+        out.extend(value.to_le_bytes());
+    }
+}
+pub fn pipelines(e: &mut RegisterRenderPipelinesEvent<'_>) {
+    let id = Identifier::parse(ID).unwrap();
+    e.pipelines.push(
+        RenderPipeline::new(
+            id.clone(),
+            id,
+            PipelineBlend::Translucent,
+            WorldDepth::Tested,
+        )
+        .reads_scene_depth()
+        .reads_buffer("cove", BYTES)
+        .writes_depth()
+        .optional(),
+    );
+}
+
+#[derive(Default)]
+pub struct Field {
+    pipeline: Option<RenderPipelineRef>,
+    origin: Option<[i32; 3]>,
+    row: usize,
+    filled: bool,
+    dirty: u8,
+    stamp: Option<u64>,
+    land: Vec<u8>,
+    dye: Vec<u8>,
+    actors: Vec<[Vec4; 2]>,
+    positions: Vec<(i32, i32)>,
+    last: Option<i64>,
+    biome: [f32; 3],
+    weather: f32,
+}
+impl Field {
+    pub fn resolve(&mut self, h: &dyn ClientHost) {
+        self.pipeline = h
+            .render_assets()
+            .render_pipeline(&Identifier::parse(ID).unwrap())
+            .ok();
+        self.clear();
+    }
+    pub fn clear(&mut self) {
+        self.origin = None;
+        self.last = None;
+        self.filled = false;
+        self.row = 0;
+        self.stamp = None;
+        self.actors.clear();
+        self.dirty = 0;
+    }
+    fn actors(&mut self, h: &dyn ClientHost, level: LevelRef, origin: [i32; 3]) {
+        self.actors.clear();
+        let [x, y, z] = origin.map(f64::from);
+        let Some(near) =
+            level.entities_in(h, [x - 4., y - 2., z - 4.], [x + 36., y + 13., z + 44.])
+        else {
+            return;
+        };
+        for e in near.into_iter().take(32) {
+            if e.spectator(h) == Some(true)
+                || e.is_invisible(h) != Some(false)
+                || e.is_passenger(h) == Some(true)
+            {
+                continue;
+            }
+            let (Some([a, b]), Some(k)) = (e.bounding_box(h), e.kind(h)) else {
+                continue;
+            };
+            let id = k.id(h);
+            let hull = id.ends_with("_boat") || id.ends_with("_raft");
+            if !hull && h.living(e).is_none() {
+                continue;
+            }
+            let tint = if hull {
+                0x976031
+            } else if id == "minecraft:player" {
+                0x32647d
+            } else {
+                0x726452
+            };
+            let center = std::array::from_fn::<_, 3, _>(|j| {
+                ((a[j] + b[j]) * 0.5 - f64::from(origin[j])) as f32
+            });
+            let size = std::array::from_fn::<_, 3, _>(|j| ((b[j] - a[j]) * 0.5) as f32);
+            if center.iter().all(|v| v.is_finite()) && size.iter().all(|v| (0.02..=12.).contains(v))
+            {
+                self.actors.push([
+                    [center[0], center[1], center[2], tint as f32],
+                    [size[0], size[1], size[2], 0.],
+                ]);
+                if self.actors.len() >= BODIES {
+                    break;
+                }
+            }
+        }
+    }
+    pub fn update(&mut self, h: &dyn ClientHost, scene: &Picture, q: u8) {
+        if matches!(q, 1 | 4) || self.pipeline.is_none() {
+            return;
+        }
+        let Some(player) = h.local_player().map(|p| p.entity()) else {
+            return;
+        };
+        let (Some(level), Some(eye)) = (player.level(h), player.position(h)) else {
+            return;
+        };
+        let [a, y, c] = scene.origin;
+        if (eye[0] - f64::from(a + 16)).abs() > 130. || (eye[2] - f64::from(c + 20)).abs() > 130. {
+            return;
+        }
+        if self.origin != Some(scene.origin) {
+            self.clear();
+            self.origin = Some(scene.origin);
+            self.land.resize(SIDE * ROW_BYTES, 0);
+            self.biome = [0.12, 0.44, 0.69];
+        }
+        let Some(t) = level.game_time(h) else { return };
+        if self.last == Some(t) {
+            return;
+        }
+        self.last = Some(t);
+        if t.rem_euclid(4) == 0 {
+            self.actors(h, level, scene.origin);
+            let (rain, thunder) = level.weather(h).unwrap_or_default();
+            self.weather = (rain + thunder).min(1.);
+        }
+        if self.filled && t.rem_euclid(if q == 5 { 2 } else { 4 }) != 0 {
+            return;
+        }
+        self.positions.clear();
+        for row in self.row..self.row + ROWS {
+            for col in 0..SIDE {
+                self.positions
+                    .push((a + col as i32 - 16, c + row as i32 - 12));
+            }
+        }
+        let Ok(columns) = h.client_surface_columns(&self.positions, Heightmap::OceanFloor) else {
+            return;
+        };
+        if columns.len() != self.positions.len() {
+            return;
+        }
+        if (self.row..self.row + ROWS).contains(&32)
+            && let Some(column) = &columns[(32 - self.row) * SIDE + 32]
+            && let Some(effects) = level.biome_effects(h, &column.biome)
+        {
+            let b = effects.water;
+            self.biome = [(b >> 16) & 255, (b >> 8) & 255, b & 255].map(|v| v as f32 / 255.);
+        }
+        let states = h.block_states();
+        let mut palette = HashMap::new();
+        let mut changed = false;
+        for (k, column) in columns.into_iter().enumerate() {
+            let value = if let Some(p) = column {
+                let rgb = *palette.entry(p.block).or_insert_with(|| {
+                    let [r, g, b, _] = states
+                        .map_color(p.block)
+                        .and_then(|i| states.map_color_rgba((i << 2) | 2))
+                        .unwrap_or([116, 117, 117, 255]);
+                    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+                });
+                [
+                    (p.height - y) as f32,
+                    rgb as f32,
+                    f32::from(p.sky_light) / 15.,
+                    f32::from(p.block_light) / 15.,
+                ]
+            } else {
+                [-512., 0., 0., 0.]
+            };
+            let start = (self.row * SIDE + k) * 16;
+            for (out, v) in self.land[start..start + 16].chunks_exact_mut(4).zip(value) {
+                let bytes = v.to_le_bytes();
+                if *out != bytes {
+                    out.copy_from_slice(&bytes);
+                    changed = true;
+                }
+            }
+        }
+        if changed || !self.filled {
+            self.dirty |= 1 << (self.row / ROWS);
+        }
+        self.row += ROWS;
+        if self.row == SIDE {
+            self.row = 0;
+            self.filled = true;
+        }
+    }
+
+    pub fn prepare(
+        &mut self,
+        e: &mut RenderLevelStageEvent<'_>,
+        frame: &Picture,
+        optics: Option<&crate::api::Optics>,
+        quality: u8,
+    ) -> Option<RenderPipelineRef> {
+        if !self.filled || matches!(quality, 1 | 4) || self.origin != Some(frame.origin) {
+            return None;
+        }
+        let pipeline = self.pipeline?;
+        let [x, y, z] =
+            std::array::from_fn(|k| (e.view.camera[k] - f64::from(frame.origin[k])) as f32);
+        let mut header = Vec::with_capacity(HEADER * 16);
+        encode(
+            &mut header,
+            [x, y, z, if matches!(quality, 3 | 5) { 1. } else { 0. }],
+        );
+        let [r, g, b] = self.biome;
+        encode(&mut header, [r, g, b, self.actors.len() as f32]);
+        let [r, g, b] = optics.map_or([1.; 3], |v| v.tint.map(|k| k.clamp(0., 2.)));
+        encode(&mut header, [r, g, b, self.weather]);
+        encode(
+            &mut header,
+            frame.mouth.map_or([0.; 4], |[x, y, z]| [x, y, z, 1.]),
+        );
+        for pair in &self.actors {
+            for &p in pair {
+                encode(&mut header, p);
+            }
+        }
+        e.draw.write_pipeline_buffer(pipeline, 0, 0, &header).ok()?;
+        let rows = ROWS * ROW_BYTES;
+        for n in 0..SIDE / ROWS {
+            let bit = 1u8 << n;
+            if self.dirty & bit == 0 {
+                continue;
+            }
+            let start = rows * n;
+            e.draw
+                .write_pipeline_buffer(
+                    pipeline,
+                    0,
+                    (HEADER * 16 + start) as u32,
+                    &self.land[start..start + rows],
+                )
+                .ok()?;
+            self.dirty &= !bit;
+        }
+        if self.stamp != Some(frame.step) {
+            self.dye.clear();
+            for c in &frame.cells {
+                encode(
+                    &mut self.dye,
+                    [c.fresh, c.mud, c.velocity[0], c.velocity[1]],
+                );
+            }
+            e.draw
+                .write_pipeline_buffer(pipeline, 0, (MATERIALS * 16) as u32, &self.dye)
+                .ok()?;
+            self.stamp = Some(frame.step);
+        }
+        Some(pipeline)
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rows_and_tracer_planes_have_separate_aligned_writes() {
+        assert_eq!(HEADER, 20);
+        assert_eq!(MATERIALS, 4116);
+        assert_eq!(BYTES, 86336);
+        assert_eq!(SIDE / ROWS, u8::BITS as usize);
+        assert_eq!(ROW_BYTES * SIDE + HEADER * 16, MATERIALS * 16);
+        let mut row = Vec::new();
+        encode(&mut row, [0.5, 0.25, 1., -67.]);
+        assert_eq!(f32::from_le_bytes(row[12..].try_into().unwrap()), -67.);
+    }
+}
