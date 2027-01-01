@@ -598,6 +598,7 @@ struct WaterScene {
     submitted: [usize; 2],
     lens: lens::Lens,
     waterline_tiles: usize,
+    immersion: Option<([f64; 3], bool)>,
     material_eye: Option<[f64; 3]>,
     caustics: Vec<PipelineQuad>,
     crests: Vec<WorldQuad>,
@@ -1806,30 +1807,33 @@ pub fn listener() -> Option<crate::soundscape::Listener> {
     if !eye.iter().all(|n| n.is_finite()) || s.side == 0 || s.style == 0 {
         return None;
     }
-    let below = s
-        .sample(x.floor() as i32, z.floor() as i32)
-        .is_some_and(|w| w.y > y && w.y - y < f64::from(w.optics.depth));
+    // A managed wave may cross the camera before its rounded block proxy.
+    let below = s.immersion.filter(|(pos, _)| *pos == eye).map_or_else(
+        || {
+            s.sample(x.floor() as i32, z.floor() as i32)
+                .is_some_and(|w| w.y > y && w.y - y < f64::from(w.optics.depth))
+        },
+        |(_, wet)| wet,
+    );
     let mut spring = Emitter::default();
-    let mut rain = Emitter::default();
+    let rain = Emitter {
+        at: eye,
+        power: s.storm,
+    };
     let mut best = 0.;
-    let mut closest = 500.;
     for (i, w) in s.water.iter().enumerate() {
         let Some(w) = w else { continue };
         let a = s.origin[0] + (i % s.side) as i32;
         let b = s.origin[1] + (i / s.side) as i32;
         let at = [f64::from(a) + 0.5, w.y, f64::from(b) + 0.5];
         let dist = ((at[0] - x).powi(2) + (at[2] - z).powi(2) + (w.y - y).powi(2)) as f32;
-        if dist < closest {
-            rain = Emitter { at, power: s.storm };
-            closest = dist;
-        }
         if dist > 400.
             || s.shore
                 .is_some_and(|area| area.excludes([a, w.y.floor() as i32, b]))
         {
             continue;
         }
-        let height = w.y.fract();
+        let height = w.y - w.y.floor();
         let stream = if height > 0.01 && height < 0.84 {
             0.33
         } else {
@@ -1895,9 +1899,11 @@ pub fn fog(e: &mut RenderFogEvent<'_>) {
 pub fn immersion(e: &CameraSubmersionEvent<'_>) {
     if ENABLED.load(Ordering::Relaxed)
         && let Ok(mut c) = CLIENT.try_lock()
-        && c.scene.options.enabled("droplets")
     {
-        c.scene.lens.observe(e.fog_type);
+        c.scene.immersion = Some((e.camera, *e.fog_type == FogType::Water));
+        if c.scene.options.enabled("droplets") {
+            c.scene.lens.observe(e.fog_type);
+        }
     }
 }
 

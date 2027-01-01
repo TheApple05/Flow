@@ -76,7 +76,7 @@ def take(c, folder, key):
     return result
 
 
-def sample(c, folder):
+def sample(c, folder, materials=False):
     status(c)
     c.command("gamemode spectator @s")
     c.command("weather clear 600")
@@ -130,6 +130,38 @@ def sample(c, folder):
         volume("bubbles", 100)
         c.command("tp @s 0.5 59.7 -4.5 0 0")
         report["bubbles"] = take(c, folder, "bubbles")
+        if materials:
+            volume("bubbles", 0)
+            # Only in a disposable save. Stay clear of the liquid model and
+            # place a temporary dry roof high over the cove. All three blocks
+            # occupy the same plane. Horizon's weather mixer must be off.
+            c.command("tp @s 0.5 195 10.5 0 0")
+            roof = "-2 201 8 2 201 12"
+            coords = tuple(map(int, roof.split()))
+            c.call("wait", 30)
+            require(not c.blocks(coords), "roof site is occupied")
+            c.command("weather rain 600")
+            c.call("wait", 125)
+            try:
+                volume("rainfall", 100)
+                for material in ("oak_planks", "cherry_leaves[persistent=true]", "oak_planks"):
+                    c.command(f"fill {roof} {material}")
+                    c.call("wait", 14)
+                    actual = c.blocks(coords)
+                    name = material.split("[")[0]
+                    require(len(actual) == 25 and all(
+                        v.split("[")[0] == name for v in actual.values()
+                    ), f"test roof did not switch to {name}")
+                    key = name if name not in report else name + "_again"
+                    report[key] = take(c, folder, key)
+                volume("rainfall", 0)
+                report["rain_muted"] = take(c, folder, "rain_muted")
+            finally:
+                c.command(f"fill {roof} air replace oak_planks")
+                c.command(f"fill {roof} air replace cherry_leaves")
+                c.command("weather clear 600")
+                c.call("wait", 10)
+            require(not c.blocks(coords), "temporary roof still present")
     finally:
         for name, level in defaults.items():
             volume(name, level)
@@ -153,6 +185,18 @@ def sample(c, folder):
         "dive did not lower the high-frequency component",
     )
 
+    if materials:
+        wood = [report[k] for k in ("oak_planks", "oak_planks_again")]
+        leaf = report["cherry_leaves"]
+        require(
+            min(row["rms"] for row in [*wood, leaf]) > 2 * report["rain_muted"]["rms"],
+            "weather source did not exceed the muted control",
+        )
+        require(
+            leaf["difference_ratio"] > max(row["difference_ratio"] for row in wood),
+            "leaf impacts lack high frequencies compared with the plank controls",
+        )
+
 
 def main():
     p = argparse.ArgumentParser(description=__doc__)
@@ -165,9 +209,10 @@ def main():
         action="store_true",
         help="fresh copy with default Flow volumes",
     )
+    p.add_argument("--materials", action="store_true", help="add rain on wood, leaves and wood again")
     opts = p.parse_args()
     opts.out.mkdir()
-    sample(Client(opts.ctl, opts.socket), opts.out)
+    sample(Client(opts.ctl, opts.socket), opts.out, opts.materials)
 
 
 if __name__ == "__main__":
