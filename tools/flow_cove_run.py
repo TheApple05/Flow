@@ -21,6 +21,10 @@ def status(c):
         ]
     line = next(row for row in lines if "stored=" in row)
     numbers = {k: int(v) for k, v in re.findall(r"\b(\w+)=(-?\d+)(?![\d.])", line)}
+    hit = re.search(r"\bimpact=\[(-?\d+),\s*(-?\d+),\s*(-?\d+)\]", line)
+    if hit:
+        for axis, value in zip("xyz", hit.groups()):
+            numbers[f"impact_{axis}_cm"] = int(value)
     require("Shore active" in line, line)
     balance = (
         sum(numbers[k] for k in ["start", "feed", "rain", "in", "edits"])
@@ -45,8 +49,8 @@ def exercise(c, report):
         "dryfall",
         "waves 0",
         "tide false",
-        "effect rain false",
-        "effect evaporation false",
+        "shoreeffect rain false",
+        "shoreeffect evaporation false",
     ):
         c.command("flow " + command)
         c.call("wait", 3)

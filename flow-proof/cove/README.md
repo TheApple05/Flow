@@ -6,6 +6,23 @@
 
 The Windows SDK for stock Horizon `66610a21ef0f07dd79a9c333f58d96a10c3b4186` ran 96 tests with warnings denied and a single test thread. All passed after a regression test exposed a truncated settings record. The tests include legacy saves, region protections, gate storage, partial blocks, rain, groundwater, sub-block films and the extension protocol. In-game checks are recorded separately.
 
+## First circuit on the packaged world
+
+The [Windows session](integrated.json) used [Flow b551dc2](https://github.com/TheApple05/Flow/commit/b551dc26a185362ab7c0641cf0b461ac7b8bfdb5) through the official native development loader and a newly installed copy of the [1,207,413-byte showcase](world.json). The stock SDK and run-time revision was `66610a21ef0f07dd79a9c333f58d96a10c3b4186`. The integrated client ran offscreen at 1024×576 with a 24 fps cap and audio off. This run tested functionality. Clean release installation, sound output and uncapped performance require separate checks.
+
+| Action | Observation |
+| --- | --- |
+| Start and stop the supply, close the ocean, disable waves and splash | 13,802,765 units before and after the splash. All external counters stayed fixed for 148 steps. Reopening the supply resumed impacts. |
+| Run rain, enter the pool, then dip and pour a single bucket | Rain entered the accounts, the body displaced 116,171 ml, and the bucket removed 256 of 4,096 units. Its item data carried the measure and composition. Pouring returned all 256 units. |
+| Insert a temporary 11×9×2 stone shelf in midair | The latest impact rose from −0.18 to +63.26 blocks relative to pool level. Removing the 198 new blocks brought it back to −0.18. |
+| Open and close each gate twice | The Dam retained 4,488 eighths and the lab retained 800 eighths. Client block volumes agreed with server totals and the fixed structures stayed intact. |
+| Change the water style, quality and guide pages | All three styles and six quality choices were selectable. The nine site commands and, separately, their nine Travel buttons reached the expected coordinates. Both camera routes visited distinct points and restored Creative at the deck. |
+| Quit with external exchange closed and 371 airborne packets, reload and visit the sites | The independent save reader counted **13,990,239** units at steps 5,078 and 5,643. Airborne water fell from 34,601 to 4,595 units. Liquid water in the pool rose by exactly the difference. Soil held 824, groundwater 31 and beads 59 on both reads. |
+
+Use a disposable showcase with an operator. Each script requires `--ctl PATH --socket ENDPOINT --out NEW_REPORT.json --disposable`. Run [the supply check](../../tools/flow_cove_run.py), then the same command with `--gates`, [the guide](../../tools/flow_visit.py) with `--guide --tours`, and [the bucket and shelf check](../../tools/flow_contacts.py). Seal the shore with `/flow dryfall`, `/flow tide false`, `/flow waves 0`, `/flow shoreeffect rain false` and `/flow shoreeffect evaporation false`. Splash, quit, keep a copy of `horizon-mod-data/flow/shore.bin`, reopen, play and quit. Run [the independent reader](../../tools/flow_water_check.py) on the second save with `--sealed-against FIRST_COPY`.
+
+The first close-ups show narrow white streaks in the fall and triangular edges where the water climbs wet stone. The remote sites have working travel and terrain. Their full material and environmental treatment is still being developed.
+
 ## Two operators and a restart
 
 The [fresh Alpha 3 comparison](alpha3-dedicated.json) uses the matching native client and dedicated server on stock Windows Horizon 66610a2. The [loopback test](../../tools/flow_loopback.py) checks that both load exactly one identical mod, starts an isolated server and connects two headless clients. It saves the counters and observed block volumes. This comparison predates the new shore simulation.

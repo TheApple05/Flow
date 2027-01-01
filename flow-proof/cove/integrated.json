@@ -1,0 +1,989 @@
+{
+  "source": "b551dc26a185362ab7c0641cf0b461ac7b8bfdb5",
+  "horizon": "66610a21ef0f07dd79a9c333f58d96a10c3b4186",
+  "native_library": "5992330cf181f3f520ce75daec5eddeb7e7a4dbb07c7dc744d2755932fa708ef",
+  "world": "823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196",
+  "render": "Windows Vulkan offscreen 1024x576 at 24 fps cap, render distance 7, audio disabled",
+  "water": {
+    "start": {
+      "step": 205,
+      "stored": 13267467,
+      "start": 13070336,
+      "feed": 181425,
+      "in": 1993158,
+      "out": 1977452,
+      "rain": 0,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 679,
+      "splashes": 2135,
+      "joined": 2481,
+      "impacts": 560,
+      "cells": 815,
+      "crest_mm": 3000,
+      "writes": 6881,
+      "bytes": 929958,
+      "pushes": 0,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0
+    },
+    "running": {
+      "step": 327,
+      "stored": 13768153,
+      "start": 13070336,
+      "feed": 289395,
+      "in": 3234076,
+      "out": 2825654,
+      "rain": 0,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 664,
+      "splashes": 4302,
+      "joined": 5273,
+      "impacts": 1170,
+      "cells": 831,
+      "crest_mm": 4000,
+      "writes": 11160,
+      "bytes": 1533630,
+      "pushes": 0,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0
+    },
+    "closed": {
+      "step": 349,
+      "stored": 13802765,
+      "start": 13070336,
+      "feed": 290280,
+      "in": 3327005,
+      "out": 2884856,
+      "rain": 0,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 538,
+      "splashes": 4660,
+      "joined": 5762,
+      "impacts": 1280,
+      "cells": 831,
+      "crest_mm": 4000,
+      "writes": 11943,
+      "bytes": 1649385,
+      "pushes": 0,
+      "ocean": 0,
+      "waves": 0,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0
+    },
+    "closed_after_splash": {
+      "step": 497,
+      "stored": 13802765,
+      "start": 13070336,
+      "feed": 290280,
+      "in": 3327005,
+      "out": 2884856,
+      "rain": 0,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 8,
+      "splashes": 5894,
+      "joined": 7526,
+      "impacts": 1640,
+      "cells": 833,
+      "crest_mm": 4000,
+      "writes": 16798,
+      "bytes": 2197156,
+      "pushes": 0,
+      "ocean": 0,
+      "waves": 0,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0
+    },
+    "restored": {
+      "step": 661,
+      "stored": 13592792,
+      "start": 13070336,
+      "feed": 434535,
+      "in": 4544269,
+      "out": 4456348,
+      "rain": 0,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 636,
+      "splashes": 7289,
+      "joined": 9108,
+      "impacts": 1990,
+      "cells": 834,
+      "crest_mm": 4000,
+      "writes": 22419,
+      "bytes": 2912934,
+      "pushes": 0,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0
+    },
+    "ok": true
+  },
+  "live": {
+    "rain": {
+      "step": 4506,
+      "stored": 13460782,
+      "start": 13070336,
+      "feed": 3837360,
+      "in": 36754572,
+      "out": 40238807,
+      "rain": 37321,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 708,
+      "splashes": 73689,
+      "joined": 94661,
+      "impacts": 21215,
+      "cells": 967,
+      "crest_mm": 10002,
+      "writes": 156665,
+      "bytes": 22360314,
+      "pushes": 52,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0,
+      "impact_x_cm": 1251,
+      "impact_y_cm": -18,
+      "impact_z_cm": 842
+    },
+    "phases": "Shore phases (4096 per block) film=86 soil=810 groundwater=24 snow=0 slush=0 ice=0 vapor=0 pendant=0 effects=4143",
+    "body": {
+      "step": 4539,
+      "stored": 13902756,
+      "start": 13070336,
+      "feed": 3866565,
+      "in": 37233195,
+      "out": 40305280,
+      "rain": 37940,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 681,
+      "splashes": 74246,
+      "joined": 95410,
+      "impacts": 21380,
+      "cells": 971,
+      "crest_mm": 10002,
+      "writes": 157843,
+      "bytes": 22526764,
+      "pushes": 71,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 116171,
+      "impact_x_cm": 1995,
+      "impact_y_cm": -18,
+      "impact_z_cm": 758
+    },
+    "before": {
+      "step": 4557,
+      "stored": 13971980,
+      "start": 13070336,
+      "feed": 3882495,
+      "in": 37442076,
+      "out": 40460867,
+      "rain": 37940,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 684,
+      "splashes": 74588,
+      "joined": 95839,
+      "impacts": 21470,
+      "cells": 971,
+      "crest_mm": 10002,
+      "writes": 158483,
+      "bytes": 22617736,
+      "pushes": 73,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 22430,
+      "impact_x_cm": 1640,
+      "impact_y_cm": -65,
+      "impact_z_cm": 773
+    },
+    "dip": {
+      "step": 4567,
+      "stored": 13808394,
+      "start": 13070336,
+      "feed": 3891345,
+      "in": 37452906,
+      "out": 40643877,
+      "rain": 37940,
+      "evap": 0,
+      "edits": -256,
+      "error": 0,
+      "air": 648,
+      "splashes": 74747,
+      "joined": 96084,
+      "impacts": 21520,
+      "cells": 972,
+      "crest_mm": 10002,
+      "writes": 158827,
+      "bytes": 22677568,
+      "pushes": 83,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 195537,
+      "impact_x_cm": 2014,
+      "impact_y_cm": 29,
+      "impact_z_cm": 820
+    },
+    "bucket": "{\"minecraft:custom_data\":{\"flow:measure_v1\":[I;256,122]},\"minecraft:custom_name\":\"Water bucket  256/4096  (6.2%)\",\"minecraft:max_stack_size\":1}",
+    "pour": {
+      "step": 4586,
+      "stored": 13459770,
+      "start": 13070336,
+      "feed": 3908160,
+      "in": 37477716,
+      "out": 41034382,
+      "rain": 37940,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 713,
+      "splashes": 75100,
+      "joined": 96467,
+      "impacts": 21615,
+      "cells": 972,
+      "crest_mm": 10002,
+      "writes": 159486,
+      "bytes": 22767580,
+      "pushes": 102,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 210057,
+      "impact_x_cm": 2040,
+      "impact_y_cm": 29,
+      "impact_z_cm": 898
+    },
+    "pool": {
+      "step": 4606,
+      "stored": 13589754,
+      "start": 13070336,
+      "feed": 3925860,
+      "in": 37708695,
+      "out": 41153077,
+      "rain": 37940,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 660,
+      "splashes": 75438,
+      "joined": 96958,
+      "impacts": 21715,
+      "cells": 973,
+      "crest_mm": 10002,
+      "writes": 160195,
+      "bytes": 22874158,
+      "pushes": 103,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0,
+      "impact_x_cm": 1628,
+      "impact_y_cm": -18,
+      "impact_z_cm": 876
+    },
+    "rock": {
+      "step": 4706,
+      "stored": 14006126,
+      "start": 13070336,
+      "feed": 4014360,
+      "in": 38714761,
+      "out": 41831271,
+      "rain": 37940,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 880,
+      "splashes": 76486,
+      "joined": 98286,
+      "impacts": 22380,
+      "cells": 973,
+      "crest_mm": 10002,
+      "writes": 163668,
+      "bytes": 23381532,
+      "pushes": 103,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0,
+      "impact_x_cm": 1329,
+      "impact_y_cm": 6326,
+      "impact_z_cm": 588
+    },
+    "restored": {
+      "step": 4851,
+      "stored": 13918475,
+      "start": 13070336,
+      "feed": 4142685,
+      "in": 39900231,
+      "out": 43232717,
+      "rain": 37940,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 715,
+      "splashes": 78517,
+      "joined": 101207,
+      "impacts": 22940,
+      "cells": 976,
+      "crest_mm": 10004,
+      "writes": 168713,
+      "bytes": 24189444,
+      "pushes": 103,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0,
+      "impact_x_cm": 1305,
+      "impact_y_cm": -18,
+      "impact_z_cm": 797
+    },
+    "ok": true
+  },
+  "gates": {
+    "gates": {
+      "dam": [
+        {
+          "action": "open",
+          "downstream": [
+            147
+          ],
+          "server": 4488,
+          "steps": 9
+        },
+        {
+          "action": "close",
+          "downstream": [
+            165
+          ],
+          "server": 4488,
+          "steps": 17
+        },
+        {
+          "action": "open",
+          "downstream": [
+            635
+          ],
+          "server": 4488,
+          "steps": 49
+        },
+        {
+          "action": "close",
+          "downstream": [
+            650
+          ],
+          "server": 4488,
+          "steps": 64
+        }
+      ],
+      "lab": [
+        {
+          "action": "equalize",
+          "downstream": [
+            58
+          ],
+          "server": 800,
+          "steps": 9
+        },
+        {
+          "action": "divide",
+          "downstream": [
+            65
+          ],
+          "server": 800,
+          "steps": 17
+        },
+        {
+          "action": "equalize",
+          "downstream": [
+            162
+          ],
+          "server": 800,
+          "steps": 49
+        },
+        {
+          "action": "divide",
+          "downstream": [
+            163
+          ],
+          "server": 800,
+          "steps": 64
+        }
+      ]
+    },
+    "ok": true
+  },
+  "route": {
+    "guide": {
+      "home": [
+        "Explore",
+        "Cinematic",
+        "Experiment",
+        "Benchmark",
+        "Developer",
+        "Travel",
+        "Water settings",
+        "Stop tour",
+        "Cove",
+        "Water",
+        "Done"
+      ],
+      "initial": [
+        "[ Smooth ]",
+        "Realistic",
+        "Voxel",
+        "Stock water",
+        "[ Auto ]",
+        "Potato",
+        "Low",
+        "Balanced",
+        "High",
+        "Cinematic",
+        "Cove",
+        "Details",
+        "Done"
+      ],
+      "final": [
+        "[ Smooth ]",
+        "Realistic",
+        "Voxel",
+        "Stock water",
+        "[ Auto ]",
+        "Potato",
+        "Low",
+        "Balanced",
+        "High",
+        "Cinematic",
+        "Cove",
+        "Details",
+        "Done"
+      ],
+      "effects": [
+        "Foam  On",
+        "Spray  On",
+        "Ripples  On",
+        "Caustics  On",
+        "Underwater  On",
+        "Biome color  On",
+        "Mud  On",
+        "Clarity  On",
+        "Storms  On",
+        "Sediment  On",
+        "Water",
+        "Sound",
+        "Done"
+      ],
+      "sound": [
+        "Falls  60%",
+        "Surf  55%",
+        "Creeks  45%",
+        "Spray  30%",
+        "Bubbles  40%",
+        "Rain  25%",
+        "Reset all",
+        "Appearance",
+        "Cove",
+        "Details",
+        "Done"
+      ],
+      "experiment": [
+        "Open dam",
+        "Close dam",
+        "Open tank",
+        "Close tank",
+        "Heavy surf",
+        "Calm surf",
+        "Start falls",
+        "Stop falls",
+        "Weather & light",
+        "Normal surf",
+        "Cove",
+        "Water",
+        "Done"
+      ],
+      "sky": [
+        "Thunderstorm",
+        "Clear skies",
+        "Sunrise",
+        "Sunset",
+        "Noon",
+        "Gates & waves",
+        "Cove",
+        "Water",
+        "Done"
+      ],
+      "developer": [
+        "Water balance",
+        "Region status",
+        "Cove",
+        "Details",
+        "Done"
+      ],
+      "locations": [
+        "Cascade Cove",
+        "Whispering Creek",
+        "Mirror Lake",
+        "The Abyss",
+        "Stormbreaker",
+        "Crystal Caverns",
+        "The Dam",
+        "Hydraulics Lab",
+        "Tropical Lagoon",
+        "Back to deck",
+        "Cove",
+        "Water",
+        "Done"
+      ]
+    },
+    "views": {
+      "cove": [
+        0,
+        68,
+        14
+      ],
+      "creek": [
+        -84,
+        204,
+        -151
+      ],
+      "lake": [
+        17,
+        201,
+        -165
+      ],
+      "abyss": [
+        0,
+        56,
+        88
+      ],
+      "storm": [
+        54,
+        82,
+        79
+      ],
+      "caverns": [
+        4,
+        67,
+        -24
+      ],
+      "dam": [
+        -91,
+        81,
+        33
+      ],
+      "lab": [
+        104,
+        84,
+        29
+      ],
+      "lagoon": [
+        -85,
+        67,
+        83
+      ]
+    },
+    "after_visit": {
+      "step": 3029,
+      "stored": 13482695,
+      "start": 13070336,
+      "feed": 2530215,
+      "in": 24362404,
+      "out": 26499136,
+      "rain": 18876,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 699,
+      "splashes": 47780,
+      "joined": 61376,
+      "impacts": 13830,
+      "cells": 959,
+      "crest_mm": 10001,
+      "writes": 105021,
+      "bytes": 14920338,
+      "pushes": 52,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0,
+      "impact_x_cm": 1240,
+      "impact_y_cm": -65,
+      "impact_z_cm": 820
+    },
+    "cinematic": {
+      "start": [
+        -9,
+        69,
+        8
+      ],
+      "duration_ticks": 832,
+      "observed": [
+        [
+          -4,
+          211,
+          -119
+        ],
+        [
+          11,
+          201,
+          -58
+        ],
+        [
+          1,
+          183,
+          -13
+        ],
+        [
+          4,
+          126,
+          24
+        ],
+        [
+          1,
+          76,
+          19
+        ],
+        [
+          -1,
+          64,
+          -2
+        ]
+      ],
+      "end": [
+        -9,
+        69,
+        8
+      ]
+    },
+    "benchmark": {
+      "start": [
+        -9,
+        69,
+        8
+      ],
+      "duration_ticks": 384,
+      "observed": [
+        [
+          3,
+          86,
+          24
+        ],
+        [
+          0,
+          71,
+          13
+        ],
+        [
+          -2,
+          64,
+          2
+        ],
+        [
+          -1,
+          63,
+          -3
+        ],
+        [
+          0,
+          59,
+          -5
+        ],
+        [
+          -1,
+          61,
+          0
+        ]
+      ],
+      "end": [
+        -9,
+        69,
+        8
+      ]
+    },
+    "ok": true
+  },
+  "last": {
+    "step": 5077,
+    "stored": 13990239,
+    "start": 13070336,
+    "feed": 4287825,
+    "in": 41425244,
+    "out": 44831106,
+    "rain": 37940,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 377,
+    "splashes": 82243,
+    "joined": 106091,
+    "impacts": 24070,
+    "cells": 981,
+    "crest_mm": 10001,
+    "writes": 176620,
+    "bytes": 25321685,
+    "pushes": 103,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 0,
+    "impact_x_cm": 1671,
+    "impact_y_cm": -18,
+    "impact_z_cm": 863
+  },
+  "sealed": {
+    "sha256": "e37c8fb3cc3d2fc13836b1c46aa2681a36380ad78efc35ce1434e99ca1167351",
+    "step": 5078,
+    "stored": 13990239,
+    "start": 13070336,
+    "feed": 4287825,
+    "in": 41425244,
+    "out": 44831106,
+    "rain": 37940,
+    "evap": 0,
+    "edits": 0,
+    "ground": 13954724,
+    "contact": {
+      "soil": 824,
+      "groundwater": 31,
+      "snow": 0,
+      "slush": 0,
+      "ice": 0,
+      "vapor": 0,
+      "pendant": 0,
+      "beads": 59
+    },
+    "airborne": 34601,
+    "held": 0,
+    "air": 371,
+    "dirty": 0,
+    "origin": [
+      -16,
+      63,
+      -12
+    ],
+    "mouth": null,
+    "impacts": 24075,
+    "joined": 106107,
+    "splashes": 82253,
+    "ocean": false,
+    "enabled": true,
+    "waves": 0.0,
+    "effects": 15,
+    "impact": [
+      16.717,
+      -0.178,
+      8.669
+    ]
+  },
+  "restart": {
+    "arrived": {
+      "step": 5387,
+      "stored": 13990239,
+      "start": 13070336,
+      "feed": 4287825,
+      "in": 41425244,
+      "out": 44831106,
+      "rain": 37940,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 44,
+      "splashes": 82949,
+      "joined": 107130,
+      "impacts": 24225,
+      "cells": 981,
+      "crest_mm": 10001,
+      "writes": 7632,
+      "bytes": 1044338,
+      "pushes": 0,
+      "ocean": 0,
+      "waves": 0,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0,
+      "impact_x_cm": 1489,
+      "impact_y_cm": -18,
+      "impact_z_cm": 920
+    },
+    "sites": {
+      "Cascade Cove": [
+        0,
+        68,
+        14
+      ],
+      "Whispering Creek": [
+        -84,
+        204,
+        -151
+      ],
+      "Mirror Lake": [
+        17,
+        201,
+        -165
+      ],
+      "The Abyss": [
+        0,
+        56,
+        88
+      ],
+      "Stormbreaker": [
+        54,
+        82,
+        79
+      ],
+      "Crystal Caverns": [
+        4,
+        67,
+        -24
+      ],
+      "The Dam": [
+        -91,
+        81,
+        33
+      ],
+      "Hydraulics Lab": [
+        104,
+        84,
+        29
+      ],
+      "Tropical Lagoon": [
+        -85,
+        67,
+        83
+      ]
+    },
+    "tank": {
+      "units": 800,
+      "supplied": 0,
+      "springs": 0,
+      "steps": 846,
+      "returned": 0,
+      "effects": 15,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 58,
+      "frozen": 0,
+      "reserve": 0,
+      "coast_in": 0,
+      "coast_out": 0,
+      "sealed": 0,
+      "far": 22,
+      "far_sleep": 6,
+      "reunions": 5
+    },
+    "final": {
+      "step": 5642,
+      "stored": 13990239,
+      "start": 13070336,
+      "feed": 4287825,
+      "in": 41425244,
+      "out": 44831106,
+      "rain": 37940,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 43,
+      "splashes": 82955,
+      "joined": 107137,
+      "impacts": 24225,
+      "cells": 981,
+      "crest_mm": 10001,
+      "writes": 8222,
+      "bytes": 1901916,
+      "pushes": 0,
+      "ocean": 0,
+      "waves": 0,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0,
+      "impact_x_cm": 1489,
+      "impact_y_cm": -18,
+      "impact_z_cm": 920
+    }
+  },
+  "reloaded": {
+    "sha256": "2cfa88e78317c5c9639378ebd47f1e24386ad12ad30755189adecbe8a32befe9",
+    "step": 5643,
+    "stored": 13990239,
+    "start": 13070336,
+    "feed": 4287825,
+    "in": 41425244,
+    "out": 44831106,
+    "rain": 37940,
+    "evap": 0,
+    "edits": 0,
+    "ground": 13984730,
+    "contact": {
+      "soil": 824,
+      "groundwater": 31,
+      "snow": 0,
+      "slush": 0,
+      "ice": 0,
+      "vapor": 0,
+      "pendant": 0,
+      "beads": 59
+    },
+    "airborne": 4595,
+    "held": 0,
+    "air": 43,
+    "dirty": 0,
+    "origin": [
+      -16,
+      63,
+      -12
+    ],
+    "mouth": null,
+    "impacts": 24225,
+    "joined": 107137,
+    "splashes": 82955,
+    "ocean": false,
+    "enabled": true,
+    "waves": 0.0,
+    "effects": 15,
+    "impact": [
+      14.891,
+      -0.178,
+      9.195
+    ],
+    "sealed_restart": "e37c8fb3cc3d2fc13836b1c46aa2681a36380ad78efc35ce1434e99ca1167351"
+  }
+}

@@ -80,8 +80,14 @@ def guide(c, record, shots):
 
 def visit(c, record, shots):
     results = record["views"] = {}
-    for name, (pos, _) in SITE_VIEWS.items():
-        c.command("flow show " + name)
+    buttons = record.get("guide", {}).get("locations")
+    for i, (name, (pos, _)) in enumerate(SITE_VIEWS.items()):
+        if buttons:
+            c.command("flowmenu")
+            select(c, "Travel")
+            select(c, buttons[i])
+        else:
+            c.command("flow show " + name)
         c.call("wait", 15)
         c.call("wait-for", "loaded", "--timeout", 45)
         state = c.call("state")
