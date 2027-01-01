@@ -117,15 +117,15 @@ impl Shore {
         }
         Ok(s)
     }
-    pub(crate) fn local(&self, [x, y, z]: Pos) -> Option<usize> {
-        let [a, b, c] = self.origin;
-        if !(b + MIN_BED..=b + MAX_BED).contains(&y) {
+    pub(crate) fn index([a, b, c]: Pos, [x, y, z]: Pos) -> Option<usize> {
+        let dy = y.checked_sub(b)?;
+        if !(MIN_BED..=MAX_BED).contains(&dy) {
             return None;
         }
-        cell_at(
-            (i64::from(x) - i64::from(a)) as f32,
-            (i64::from(z) - i64::from(c)) as f32,
-        )
+        cell_at(x.checked_sub(a)? as f32, z.checked_sub(c)? as f32)
+    }
+    pub(crate) fn local(&self, p: Pos) -> Option<usize> {
+        Self::index(self.origin, p)
     }
     pub fn contains(&self, p: Pos) -> bool {
         self.active() && self.local(p).is_some()

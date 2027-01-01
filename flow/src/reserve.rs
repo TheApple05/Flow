@@ -22,6 +22,9 @@ impl Reserve {
         true
     }
 
+    pub fn positions(&self) -> impl Iterator<Item = Pos> + '_ {
+        self.items.iter().map(|(p, _)| *p)
+    }
     pub fn empty(&self) -> bool {
         self.items.is_empty()
     }

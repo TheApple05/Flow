@@ -380,7 +380,12 @@ impl FlowMod {
         }
         if s.shore.is_some()
             && s.region.is_none()
-            && !matches!(action, "region" | "auto" | "adopt" | "apply")
+            && !s.automatic
+            && !s.paused
+            && !matches!(
+                action,
+                "region" | "auto" | "adopt" | "apply" | "coast" | "wake"
+            )
             || matches!(
                 action,
                 "shore"
@@ -401,11 +406,16 @@ impl FlowMod {
                     | "shelf"
             )
         {
-            if s.automatic
-                || s.paused
+            if (s.paused && !matches!(action, "surf" | "phases" | "hull" | "physics" | "shelf"))
                 || (action == "shore" && s.region.as_ref().is_some_and(|r| r.enabled))
             {
                 return Err("Disable the current water simulation first");
+            }
+            if action == "shore"
+                && let Some(origin) = point(cmd, "origin")
+                && !s.shore_free(origin)
+            {
+                return Err("An automatic pool, inlet or held water overlaps this shore");
             }
             if action == "shore"
                 && let Some(r) = &s.region
@@ -461,6 +471,9 @@ impl FlowMod {
             let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
                 return Err("Use true or false");
             };
+            if *enabled && s.shore.as_ref().is_some_and(|a| a.local(p).is_some()) {
+                return Err("A coast must be outside the detailed shore");
+            }
             if s.policy.protected(p) && *enabled {
                 return Err("This point has vanilla protection");
             }
@@ -575,10 +588,24 @@ impl FlowMod {
             policy.mode = policy::Mode::Custom;
         }
         let data = policy.encode(automatic, paused, next.as_ref());
-        if let Some(a) = &s.shore
-            && (automatic || next.as_ref().is_some_and(|r| a.overlaps(r)))
-        {
-            return Err("Choose a separate region or /flow unshore before changing simulations");
+        if let Some(a) = &s.shore {
+            if next.as_ref().is_some_and(|r| a.overlaps(r)) {
+                return Err(
+                    "Choose a separate region or /flow unshore before changing simulations",
+                );
+            }
+            if automatic && !s.automatic {
+                if !a.active() && action != "enable" {
+                    return Err("Resume the detailed shore first with /flow enable");
+                }
+                let coast =
+                    coast::Coast::load(host).map_err(|_| "Cannot inspect existing ocean inlets")?;
+                if !s.shore_free(a.origin) || coast.points.iter().any(|&p| a.local(p).is_some()) {
+                    return Err(
+                        "Release overlapping inlets and held water before enabling automatic flow",
+                    );
+                }
+            }
         }
         let previous = if matches!(action, "disable" | "enable")
             && let Some(shore) = &mut s.shore
@@ -855,10 +882,10 @@ impl Hooks for FlowMod {
         match shore::Shore::load(h) {
             Ok(None) => {}
             Ok(Some(shore))
-                if !sim.automatic
-                    && sim.policy.mode.physical()
+                if sim.policy.mode.physical()
                     && !sim.policy.blocks_shore(shore.origin)
-                    && !sim.paused
+                    && (!sim.automatic || (shore.active() && sim.shore_free(shore.origin)))
+                    && (!sim.paused || !shore.active())
                     && !sim.region.as_ref().is_some_and(|r| shore.overlaps(r)) =>
             {
                 sim.shore = Some(shore)

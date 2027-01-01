@@ -172,6 +172,16 @@ impl Simulation {
         })
     }
 
+    // Frontier exploration, restored records, inlets and displaced water
+    // must all respect the detailed pond's block projection. Only the
+    // projected layers are reserved. A separate high stream remains free.
+    pub(crate) fn shore_free(&self, origin: Pos) -> bool {
+        self.managed
+            .positions()
+            .chain(self.reserve.positions())
+            .all(|p| crate::shore::Shore::index(origin, p).is_none())
+    }
+
     pub fn read_inlets(&mut self, h: &mut dyn ServerHost) {
         match crate::coast::Coast::load(h) {
             Ok(coast) => {
@@ -409,7 +419,7 @@ impl Simulation {
             } else {
                 self.fault = true;
             }
-            if self.fault || !self.region.as_ref().is_some_and(|r| r.enabled) {
+            if self.fault || (!self.automatic && !self.region.as_ref().is_some_and(|r| r.enabled)) {
                 return;
             }
         }
@@ -433,13 +443,16 @@ impl Simulation {
             return;
         };
         if advance {
-            self.reserve_dirty |= self.managed.resume(|p, n| {
-                if self.policy.protected(p)
+            let protected = |p| {
+                self.policy.protected(p)
                     || self
                         .region
                         .as_ref()
                         .is_some_and(|r| r.enabled && r.contains(p))
-                {
+                    || self.shore.as_ref().is_some_and(|s| s.local(p).is_some())
+            };
+            self.reserve_dirty |= self.managed.resume(|p, n| {
+                if protected(p) {
                     return Some(false);
                 }
                 let b = level.block_state(h, p)?;
@@ -451,13 +464,7 @@ impl Simulation {
             if !self.reserve.empty() {
                 let prior = self.reserve.units();
                 self.reserve.settle(|p, n| {
-                    if !(-64..320).contains(&p[1])
-                        || self.policy.protected(p)
-                        || self
-                            .region
-                            .as_ref()
-                            .is_some_and(|r| r.enabled && r.contains(p))
-                    {
+                    if !(-64..320).contains(&p[1]) || protected(p) {
                         return 0;
                     }
                     let Some(old) = level
@@ -495,12 +502,7 @@ impl Simulation {
                 if !(-64..320).contains(&p[1]) {
                     return Cell::Solid;
                 }
-                if self.policy.protected(p)
-                    || self
-                        .region
-                        .as_ref()
-                        .is_some_and(|r| r.enabled && r.contains(p))
-                {
+                if protected(p) {
                     return Cell::Protected;
                 }
                 let Some(b) = level.block_state(h, p) else {
@@ -891,6 +893,41 @@ fn basin_path() -> ConfigPath {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn automatic_supply_and_displacement_do_not_overlap_a_detailed_shore() {
+        let mut s = Simulation::default();
+        let origin = [-16, 180, -20];
+        let edge = [15, 179, 19];
+        assert!(s.shore_free(origin));
+        for outside in [
+            [16, 179, 0],
+            [0, 179, 20],
+            [-17, 179, 0],
+            [0, 179, -21],
+            [0, 191, 0],
+            [0, 171, 0],
+        ] {
+            assert!(s.managed.mark(outside, 6));
+        }
+        assert!(s.shore_free(origin));
+        assert!(s.managed.mark(edge, 4));
+        assert!(!s.shore_free(origin));
+        let data = s.policy.encode(true, false, None);
+        let mut restored = Simulation::decode(&data).unwrap();
+        (restored.managed, restored.reserve) =
+            crate::automatic::Managed::decode(&s.managed.encode(&s.reserve)).unwrap();
+        assert!(restored.automatic && restored.managed.restoring());
+        assert!(!restored.shore_free(origin));
+        assert!(restored.managed.release(edge));
+        assert!(restored.shore_free(origin));
+        restored.managed.inlets.insert([-16, 172, -20]);
+        assert!(!restored.shore_free(origin));
+        restored.managed.inlets.clear();
+        assert!(restored.reserve.credit([0, 190, 0], 1));
+        assert!(!restored.shore_free(origin));
+        assert!(restored.shore_free([i32::MIN, i32::MAX, i32::MAX]));
+    }
+
     #[test]
     fn an_old_stream_next_to_a_new_gate_keeps_its_ticks() {
         let mut s = Simulation {
