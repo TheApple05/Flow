@@ -78,7 +78,7 @@ The numbered links below cover all 41 [design decisions](Flow.md). Each row give
 
 **Protect existing worlds before broad activation.** Start from copies of old generated terrain and player builds. Save a before-and-after source map, expected routes, storage, compatibility choices and rollback instructions. Prove an ambiguous fountain survives the preview unchanged. A depleted pool and a protected stream must be distinguishable after a restart.
 
-Development builds include a [read-only supply preview and local exceptions](flow-proof/cove/supplies.md) and [two independently stored basins](flow-proof/cove/README.md#continuing-a-dam-beyond-the-player). The isolated graph and hydraulics suite passed 15 tests. The live [conversion scenario](tools/flow_review.py), remote chunk lifetime and a real old-world recovery are separate checks. Keep broad automatic physics off on existing builds.
+Development builds include a [read-only supply preview and local exceptions](flow-proof/cove/supplies.md) and [two independently stored basins](flow-proof/cove/README.md#continuing-a-dam-beyond-the-player). The isolated graph and hydraulics suite passed 20 tests. The server also samples partial collision shapes inside a managed region. [The live block matrix](tools/flow_apertures.py) covers flow across and along stairs, sills, waterlogging, fence posts and a rotating trapdoor. The live [conversion scenario](tools/flow_review.py), remote chunk lifetime and a real old-world recovery are separate checks. Keep broad automatic physics off on existing builds.
 
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |

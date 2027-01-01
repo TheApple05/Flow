@@ -12,6 +12,7 @@ pub type Open = BTreeSet<Pos>;
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Basin {
     pub open: Open,
+    pub openings: Vec<crate::aperture::Opening>,
     pub base: Option<Water>,
     pub steps: u64,
     pub asleep: u64,
@@ -130,6 +131,7 @@ impl Basin {
         let prior = water.clone();
         let counts = exchange(region, &self.open, water);
         step(water, &self.open, phase);
+        crate::aperture::pass(&self.openings, water, phase);
         if !weather && counts == (0, 0) && prior == *water {
             self.idle = self.idle.saturating_add(1);
         } else {
@@ -184,7 +186,7 @@ impl Basin {
         supplied: u64,
         returned: u64,
     ) -> Vec<u8> {
-        let mut out = b"FBR\x01".to_vec();
+        let mut out = b"FBR\x02".to_vec();
         for v in r.min.into_iter().chain(r.max) {
             out.extend(v.to_le_bytes());
         }
@@ -212,11 +214,24 @@ impl Basin {
             out.push(base);
             out.extend(self.held.get(&p).copied().unwrap_or_default().to_le_bytes());
         }
+        // Each of the 4096 cells can join at most 15 different face pairs.
+        out.extend((self.openings.len() as u16).to_le_bytes());
+        let [_, ny, nz] = std::array::from_fn::<_, 3, _>(|i| r.max[i] - r.min[i] + 1);
+        for link in &self.openings {
+            let [x, y, z] = std::array::from_fn(|i| link.center[i] - r.min[i]);
+            out.extend((((x * nz + z) * ny + y) as u16).to_le_bytes());
+            out.extend(link.sides);
+            out.extend(link.flux);
+        }
         out
     }
 
     pub fn decode(bytes: &[u8], r: &Region) -> Option<Restore> {
-        let mut data = bytes.strip_prefix(b"FBR\x01")?;
+        let mut data = bytes.strip_prefix(b"FBR")?;
+        let version = part::<1>(&mut data)?[0];
+        if !matches!(version, 1 | 2) {
+            return None;
+        }
         fn part<const N: usize>(data: &mut &[u8]) -> Option<[u8; N]> {
             let (head, tail) = data.split_at_checked(N)?;
             *data = tail;
@@ -270,6 +285,41 @@ impl Basin {
             }
             basin.hold(p, held);
         }
+        if version == 2 {
+            let count = usize::from(u16::from_le_bytes(part(&mut data)?));
+            if data.len() != count * 12 {
+                return None;
+            }
+            let cells = r.cells().collect::<Vec<_>>();
+            let mut previous = None;
+            for _ in 0..count {
+                let index = u16::from_le_bytes(part(&mut data)?);
+                let center = *cells.get(usize::from(index))?;
+                let sides = part::<2>(&mut data)?;
+                let flux = part::<8>(&mut data)?;
+                let key = (index, sides);
+                if sides[0] >= sides[1]
+                    || sides[1] >= 6
+                    || basin.open.contains(&center)
+                    || previous.is_some_and(|p| p >= key)
+                    || !(1..=4).contains(&flux[7])
+                    || !flux.is_sorted()
+                    || !sides.iter().all(|&s| {
+                        basin
+                            .open
+                            .contains(&crate::aperture::adjacent(center)[s as usize])
+                    })
+                {
+                    return None;
+                }
+                basin.openings.push(crate::aperture::Opening {
+                    center,
+                    sides,
+                    flux,
+                });
+                previous = Some(key);
+            }
+        }
         if !data.is_empty() || asleep > steps || (active && basin.open.is_empty()) {
             return None;
         }
@@ -291,6 +341,45 @@ mod tests {
     use super::*;
     fn total(a: &Water) -> u64 {
         a.values().map(|&q| u64::from(q)).sum()
+    }
+    #[test]
+    fn a_partial_sill_keeps_its_profile_through_unload_restart_and_drain() {
+        let r = Region::new([-4, 15, 0], [-2, 15, 0]).unwrap();
+        let mut b = Basin {
+            open: Open::from([r.min, r.max]),
+            ..Default::default()
+        };
+        let mut water = Water::from([(r.min, 8)]);
+        let mut old = b.encode(&r, &water, 0, 0, 0);
+        old[3] = 1;
+        old.truncate(old.len() - 2);
+        assert_eq!(Basin::decode(&old, &r).unwrap().current, water);
+        let center = [-3, 15, 0];
+        crate::aperture::measure(
+            center,
+            &[[0., 0., 0., 1., 0.5, 1.]],
+            &b.open,
+            &mut b.openings,
+        );
+        let mut loaded = water.clone();
+        b.leave(&water);
+        for phase in 0..9 {
+            step(&mut loaded, &b.open, phase);
+            crate::aperture::pass(&b.openings, &mut loaded, phase);
+            b.advance(&r, &mut water, phase, false);
+            assert_eq!(water, loaded);
+            if phase == 0 {
+                let mut bytes = b.encode(&r, &water, phase, 0, 0);
+                let saved = Basin::decode(&bytes, &r).unwrap();
+                assert_eq!(saved.basin.openings, b.openings);
+                b = saved.basin;
+                water = saved.current;
+                let n = bytes.len();
+                bytes[n - 9] = 6;
+                assert!(Basin::decode(&bytes, &r).is_none());
+            }
+        }
+        assert_eq!(water, Water::from([(r.min, 4), (r.max, 4)]));
     }
     #[test]
     fn a_gate_opened_before_travel_balances_against_the_loaded_control() {

@@ -19,6 +19,7 @@ pub struct Simulation {
     pub other: Option<Box<Simulation>>,
     pub basin: crate::basin::Basin,
     pub basin_persisted: bool,
+    pub geometry: Option<Vec<(Pos, BlockState)>>,
     missing: Option<Pos>,
     pub shore: Option<crate::shore::Shore>,
     pub region: Option<Region>,
@@ -273,6 +274,7 @@ impl Simulation {
         swap!(
             region,
             basin,
+            geometry,
             missing,
             surges,
             hazards,
@@ -479,6 +481,7 @@ impl Simulation {
         }
         self.missing = None;
         let mut open = BTreeSet::new();
+        let mut barriers = Vec::new();
         let mut water = BTreeMap::new();
         let mut states = BTreeMap::new();
         for p in r.cells() {
@@ -494,10 +497,38 @@ impl Simulation {
                 if units > 0 {
                     water.insert(p, units);
                 }
+            } else {
+                barriers.push((p, state));
             }
         }
         self.waiting = false;
         let returning = self.basin.base.is_some();
+        // Cache only solid-state geometry. Moving water changes constantly
+        // and must never cause a collision query per block per step.
+        let mut replacement = None;
+        if returning || self.geometry.as_ref() != Some(&barriers) {
+            let mut links = Vec::new();
+            let water_key = h.fluid_key("minecraft:water");
+            for &(p, state) in &barriers {
+                if crate::aperture::adjacent(p)
+                    .iter()
+                    .filter(|q| open.contains(*q))
+                    .take(2)
+                    .count()
+                    != 2
+                    || h.block_states().is_solid_render(state) == Some(true)
+                    || !h
+                        .state_fluid_state(state)
+                        .is_some_and(|f| f.is_empty() || Some(f.fluid) == water_key)
+                {
+                    continue;
+                }
+                if let Some(boxes) = level.block_shape(h, state, p, BlockShapeKind::Collision) {
+                    crate::aperture::measure(p, &boxes, &open, &mut links);
+                }
+            }
+            replacement = Some(links);
+        }
         let mut basin = if returning {
             self.basin.clone()
         } else {
@@ -550,6 +581,11 @@ impl Simulation {
         let supply = exchange.supplied + source_in;
         let outflow = exchange.returned + source_out;
         hydraulics::step(&mut water, &open, self.ticks / 4);
+        crate::aperture::pass(
+            replacement.as_deref().unwrap_or(&self.basin.openings),
+            &mut water,
+            self.ticks / 4,
+        );
         self.surges.advance(&mut water, &open, r.effects);
         if !commit(h, level, palette, states, &water, Some(&mut exchange)) {
             self.fault = true;
@@ -585,6 +621,10 @@ impl Simulation {
             self.basin.climate = cycle::climate(h, level, r);
         }
         self.basin.open = open;
+        if let Some(links) = replacement {
+            self.basin.openings = links;
+            self.geometry = Some(barriers);
+        }
     }
 
     fn advance_distant(&mut self, h: &mut dyn ServerHost, level: LevelRef) {
