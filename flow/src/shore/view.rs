@@ -1,6 +1,8 @@
 //! Turn the server's water samples into a continuous, depth-tested surface.
 //! The client never owns water. It interpolates between whole observations.
-use super::codec::{Bead, Picture, Sample, picture};
+#[cfg(test)]
+use super::codec::Bead;
+use super::codec::{Picture, Sample, picture};
 use crate::menu::Moment as Instant;
 use crate::surf::{FREE, H, LANES, N, W};
 use mod_api::*;
@@ -518,6 +520,16 @@ struct Rim {
     air: f32,
 }
 
+// A curtain sample needs only its position and connection to the next
+// segment. Keep the spill, spray and crest payloads in the packet.
+#[derive(Clone, Copy)]
+struct Thread {
+    pos: [f32; 3],
+    age: u16,
+    jet: u8,
+    linked: bool,
+}
+
 #[derive(Default)]
 struct Mesh {
     observation: Option<([i32; 3], u64)>,
@@ -529,7 +541,8 @@ struct Mesh {
     cell: Vec<Sample>,
     quads: Vec<PipelineQuad>,
     floor: Vec<PipelineQuad>,
-    tracks: Vec<Option<Bead>>,
+    tracks: Vec<Option<Thread>>,
+    previous: Vec<Option<[f32; 3]>>,
     connected: Vec<bool>,
 }
 #[derive(Clone, Copy)]
@@ -558,12 +571,12 @@ fn shade(v: f32) -> u32 {
 
 // Four shared air readings occupy the high five bits per corner.
 // Reserve the low three bits for composition and horizontal motion.
-fn water_color(air: [f32; 4], fresh: f32, mud: f32, velocity: [f32; 2]) -> [f32; 4] {
+fn water_color(air: [f32; 4], fresh: f32, mud: f32, velocity: [f32; 2]) -> u32 {
     let extra = [fresh * 7., mud * 7., velocity[0] + 3., velocity[1] + 3.];
-    std::array::from_fn(|k| {
-        let foam = (air[k].clamp(0., 1.) * 31.).round();
-        (foam * 8. + extra[k].round().clamp(0., 7.)) / 255.
-    })
+    u32::from_be_bytes(std::array::from_fn(|k| {
+        let foam = (air[k].clamp(0., 1.) * 31.).round() as u8;
+        (foam << 3) | extra[k].round().clamp(0., 7.) as u8
+    }))
 }
 
 impl Material {
@@ -576,6 +589,19 @@ impl Material {
     ) -> PipelineQuad {
         let [a, b, c, d] = params.map(shade);
         let color = (a << 24) | (b << 16) | (c << 8) | d;
+        self.packed(corners, uv, kind, color)
+    }
+
+    // Water colors already hold four exact bytes. Avoid a round trip
+    // through four normalized floats on the most frequent path.
+    #[inline]
+    fn packed(
+        self,
+        corners: [[f32; 3]; 4],
+        uv: [[f32; 2]; 4],
+        kind: usize,
+        color: u32,
+    ) -> PipelineQuad {
         let vertex = corners.map(|p| std::array::from_fn(|k| self.origin[k] + f64::from(p[k])));
         // Style zero in a submitted quad means a geometry inspection.
         // A player who turns Flow off never submits any of these quads.
@@ -615,6 +641,56 @@ impl Mesh {
     // Share vertices only across a face with a common vertical interval.
     // A diagonal contact alone cannot carry water through a stone corner.
     fn join(&mut self, x: usize, z: usize, voxel: bool) {
+        // A fully wet interior joint with four unit weights has no
+        // disconnected component to search. Keep the exact traversal and
+        // arithmetic order used below, including the horizontal lean.
+        if x > 0 && z > 0 && x < W && z < H {
+            let i = z * W + x;
+            let ids = [i, i - W, i - W - 1, i - 1];
+            let [a, b, c, d] = ids.map(|j| &self.cell[j]);
+            if [a, b, c, d].iter().all(|v| v.depth >= 1.)
+                && Self::touch(a, b)
+                && Self::touch(b, c)
+                && Self::touch(c, d)
+                && Self::touch(d, a)
+            {
+                let mut y = (a.height + b.height + c.height + d.height) / 4.;
+                let slope = if voxel {
+                    y = (y * 16.).round() / 16.;
+                    [0., 0.]
+                } else {
+                    let mut shallow = 0.;
+                    for v in [a, b, c, d] {
+                        shallow += (1. - v.depth / 3.).max(0.);
+                    }
+                    let lean = (shallow / 4.) * 0.058 / 4.;
+                    [0, 1].map(|k| {
+                        ((a.velocity[k] + b.velocity[k] + c.velocity[k] + d.velocity[k]) * lean)
+                            .clamp(-0.24, 0.24)
+                    })
+                };
+                let foam = a.foam + b.foam + c.foam + d.foam;
+                let maximum = a.foam.max(b.foam).max(c.foam).max(d.foam);
+                let rim = Rim {
+                    point: [x as f32 + slope[0], y + 0.018, z as f32 + slope[1]],
+                    air: 0.72 * foam / 4. + 0.28 * maximum,
+                };
+                for (k, j) in ids.into_iter().enumerate() {
+                    self.rims[j][k] = rim;
+                }
+                return;
+            }
+        }
+        self.join_components(x, z, voxel);
+    }
+
+    #[inline]
+    fn touch(a: &Sample, b: &Sample) -> bool {
+        // Depth is quantized in sixteenths. Heights retain 1/512.
+        a.height + 0.063 >= b.height - b.depth && b.height + 0.063 >= a.height - a.depth
+    }
+
+    fn join_components(&mut self, x: usize, z: usize, voxel: bool) {
         let mut ids = [0usize; 4];
         let mut wet = 0u8;
         for i in around_corner(x, z) {
@@ -636,10 +712,7 @@ impl Mesh {
             if wet & (1 << k) == 0 || wet & (1 << m) == 0 {
                 continue;
             }
-            let a = self.cell[ids[k]];
-            let b = self.cell[ids[m]];
-            // Depth is quantized in sixteenths. Heights retain 1/512.
-            if a.height + 0.063 >= b.height - b.depth && b.height + 0.063 >= a.height - a.depth {
+            if Self::touch(&self.cell[ids[k]], &self.cell[ids[m]]) {
                 links[k] |= 1 << m;
                 links[m] |= 1 << k;
             }
@@ -839,7 +912,7 @@ impl Mesh {
                     let vs = rim.map(|q| q.point);
                     let uv = vs.map(|v| [v[0], v[2]]);
                     let packed = water_color(rim.map(|q| q.air), c.fresh, c.mud, c.velocity);
-                    self.quads.push(mat.quad(vs, uv, 0, packed));
+                    self.quads.push(mat.packed(vs, uv, 0, packed));
                     if c.frost > 0. {
                         let ice = vs.map(|[x, y, z]| [x, y + 0.012, z]);
                         self.quads.push(mat.quad(ice, uv, 6, [c.frost, 0., 0., 0.]));
@@ -954,7 +1027,7 @@ impl Mesh {
             // without expanding the mesh or allocating a texture per frame.
             let uv = [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]].map(|p| p.map(|v| v as f32));
             let packed = water_color(self.rims[i].map(|v| v.air), c.fresh, c.mud, c.velocity);
-            self.quads.push(mat.quad(vs, uv, 0, packed));
+            self.quads.push(mat.packed(vs, uv, 0, packed));
         }
         self.crests(frame, mat, alpha);
         self.sheet = self.quads.len();
@@ -1086,7 +1159,7 @@ impl Mesh {
             // the overhanging lip of a breaking wave uses crest lighting.
             let air = rim.map(|v| v.air * mat.foam);
             let pigment = water_color(air, c.fresh, c.mud, c.velocity);
-            self.quads.push(mat.quad(top, uv, 0, pigment));
+            self.quads.push(mat.packed(top, uv, 0, pigment));
             for (edge, [dx, dz]) in [[-1, 0], [0, 1], [1, 0], [0, -1]].into_iter().enumerate() {
                 if cells.contains_key(&[x + dx, y, z + dz]) {
                     continue;
@@ -1095,7 +1168,7 @@ impl Mesh {
                 let b = top[(edge + 1) % 4];
                 let sides = [b, a, [a[0], y as f32, a[2]], [b[0], y as f32, b[2]]];
                 let foam = [air[(edge + 1) % 4], air[edge]];
-                self.quads.push(mat.quad(
+                self.quads.push(mat.packed(
                     sides,
                     sides.map(|p| [if dx == 0 { p[0] } else { p[2] }, p[1] - y as f32]),
                     0,
@@ -1219,28 +1292,30 @@ impl Mesh {
         let now = &frame.now;
         self.tracks.clear();
         self.tracks.resize(TRACK * LANES, None);
+        self.previous.clear();
         if let Some(prev) = &frame.prev {
+            self.previous.resize(TRACK * LANES, None);
             for d in &prev.air {
                 if d.lane != FREE {
-                    self.tracks[d.lane as usize * TRACK + d.age as usize] = Some(*d);
+                    self.previous[d.lane as usize * TRACK + d.age as usize] = Some(d.pos);
                 }
             }
         }
-        let mut moving = Vec::with_capacity(now.air.len());
         for d in &now.air {
             if d.lane == FREE {
                 continue;
             }
             let key = d.lane as usize * TRACK + d.age as usize;
-            let mut bead = *d;
-            if let Some(old) = self.tracks[key] {
-                bead.pos = mix3(old.pos, d.pos, alpha);
-            }
-            moving.push((key, bead));
-        }
-        self.tracks.fill(None);
-        for (key, d) in moving {
-            self.tracks[key] = Some(d);
+            let pos = match self.previous.get(key) {
+                Some(Some(old)) => mix3(*old, d.pos, alpha),
+                _ => d.pos,
+            };
+            self.tracks[key] = Some(Thread {
+                pos,
+                jet: d.jet,
+                age: d.age,
+                linked: d.linked,
+            });
         }
         if let Some(p) = now.mouth {
             for lane in 0..LANES {
@@ -1248,21 +1323,17 @@ impl Mesh {
                     continue;
                 };
                 let pos = [first.pos[0], p[1], p[2]];
-                self.tracks[lane * TRACK] = Some(Bead {
+                self.tracks[lane * TRACK] = Some(Thread {
                     linked: true,
                     pos,
                     age: 0,
-                    lane: lane as u8,
                     jet: first.jet,
-                    speed: [0.; 3],
-                    spill: None,
-                    crest: None,
                 });
             }
         }
         // Stitch neighbouring jets along a common moving edge. After a rock
         // separates the paths, there is no neighbour and this seam tears.
-        let edge = |d: Bead, lane: usize, right: bool| {
+        let edge = |d: Thread, lane: usize, right: bool| {
             let other = if right {
                 (lane + 1 < LANES).then_some(lane + 1)
             } else {
@@ -1308,11 +1379,8 @@ impl Mesh {
                 continue;
             }
             let u = lane as f32;
-            let mut segment = |a: Bead, b: Bead| {
-                let pa = edge(a, lane, false);
-                let pb = edge(b, lane, false);
-                let pc = edge(b, lane, true);
-                let pd = edge(a, lane, true);
+            let edges = |d| [edge(d, lane, false), edge(d, lane, true)];
+            let mut segment = |[pa, pd]: [[f32; 3]; 2], [pb, pc]: [[f32; 3]; 2], jet: u8| {
                 // Height is the vertical texture coordinate. Neighbours
                 // use the same value even as the water accelerates.
                 let v = [pa, pb, pc, pd];
@@ -1324,25 +1392,33 @@ impl Mesh {
                     [
                         1.,
                         now.gravity / 1.5,
-                        b.jet as f32 / 15.,
+                        jet as f32 / 15.,
                         now.mouth.map_or(1., |p| p[1] / 176.),
                     ],
                 ));
             };
-            if let (Some(p), Some(b)) = (now.mouth, path[0]) {
-                let mut a = b;
-                a.pos[2] -= 1.72;
-                a.pos[1] = p[1] - 0.095;
-                segment(a, b);
-            }
+            // The bottom edge of a segment becomes the exact top edge of
+            // its successor. A disconnect starts a new strip immediately.
             let mut points = path[..=end].iter().flatten().copied();
-            if let Some(mut a) = points.next() {
-                for b in points {
-                    if b.linked && (now.distant || b.age == a.age + 1) {
-                        segment(a, b);
-                    }
-                    a = b;
+            let Some(mut a) = points.next() else {
+                continue;
+            };
+            let mut rim = edges(a);
+            if a.age == 0
+                && let Some(p) = now.mouth
+            {
+                let mut lip = a;
+                lip.pos[2] -= 1.72;
+                lip.pos[1] = p[1] - 0.095;
+                segment(edges(lip), rim, a.jet);
+            }
+            for b in points {
+                let next = edges(b);
+                if b.linked && (now.distant || b.age == a.age + 1) {
+                    segment(rim, next, b.jet);
                 }
+                a = b;
+                rim = next;
             }
             if let Some(last) = path[end]
                 && let Some(i) = crate::surf::cell_at(last.pos[0], last.pos[2])
@@ -1358,7 +1434,7 @@ impl Mesh {
                 if last.pos[1] - h < reach.min(4.1) && last.pos[1] + 1. >= h {
                     let mut end = last;
                     end.pos[1] = h - 0.09;
-                    segment(last, end);
+                    segment(rim, edges(end), end.jet);
                     if lane == LANES / 2 {
                         plume = Some(end.pos);
                     }
@@ -1690,6 +1766,42 @@ mod tests {
             assert!(underwater(&p, outside, fx, None).is_none());
         }
     }
+    #[test]
+    fn joined_interior_matches_the_component_solver_and_color_wire() {
+        let mut mesh = Mesh {
+            rims: vec![[Rim::default(); 4]; N],
+            cell: vec![Sample::default(); N],
+            ..Mesh::default()
+        };
+        let ids = [W + 1, 1, 0, W];
+        for step in 0..256 {
+            for (k, &id) in ids.iter().enumerate() {
+                let n = (step * (k + 2) + k * 17) as f32;
+                mesh.cell[id] = Sample {
+                    height: (n % 384.) / 512.,
+                    depth: 1. + (n % 57.) / 16.,
+                    velocity: [(n - 113.) * 0.05, (n % 210.) * -0.06],
+                    foam: (n % 256.) / 255.,
+                    ..Default::default()
+                };
+            }
+            for voxel in [true, false] {
+                mesh.join(1, 1, voxel);
+                let expected = mesh.rims[W + 1][0];
+                mesh.join_components(1, 1, voxel);
+                for (k, &id) in ids.iter().enumerate() {
+                    let v = mesh.rims[id][k];
+                    assert_eq!(v.point, expected.point);
+                    assert_eq!(v.air, expected.air);
+                }
+            }
+            let air = ((step >> 3) as f32) / 31.;
+            let mix = (step & 7) as f32;
+            let packed = water_color([air; 4], mix / 7., mix / 7., [mix - 3.; 2]);
+            assert_eq!(packed.to_be_bytes(), [step as u8; 4]);
+        }
+    }
+
     // A deterministic, solver-fed CPU benchmark. Compare the entire emitted
     // stream before comparing duration. No engine drawing or frame cap here.
     #[test]
