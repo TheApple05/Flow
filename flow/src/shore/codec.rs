@@ -588,6 +588,8 @@ pub(super) struct Bead {
     pub age: u16,
     pub lane: u8,
     pub jet: u8,
+    /// Link only when every intervening age was actually present.
+    pub linked: bool,
     pub speed: [f32; 3],
     pub spill: Option<Spill>,
 }
@@ -715,6 +717,7 @@ impl Spill {
             return None;
         }
         Some(Bead {
+            linked: true,
             pos,
             jet,
             lane: FREE,
@@ -725,6 +728,7 @@ impl Spill {
     }
 }
 pub(super) struct Picture {
+    pub distant: bool,
     pub origin: Pos,
     pub step: u64,
     pub cells: Vec<Sample>,
@@ -791,14 +795,12 @@ fn pigment(cells: &[Column], start: usize, thermal: &mut [f32; 2]) -> [u8; 2] {
     [green | amber << 4, stain | mineral << 4]
 }
 
-pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
+#[path = "ridge.rs"]
+mod ridge;
+pub(super) use ridge::overview;
+
+fn write_source(s: &Shore, out: &mut Vec<u8>) {
     let p = &s.pool;
-    let mut out = Vec::with_capacity(37 + N * 7 + N / 2 + 8 * p.air.len() + COLOR_BYTES);
-    out.extend_from_slice(if p.ledges.is_empty() {
-        WIRE
-    } else {
-        WIRE_LEDGES
-    });
     for x in s.origin {
         put!(out, x);
     }
@@ -827,6 +829,17 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
             put!(out, (x * 128.).round() as i16);
         }
     }
+}
+
+pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
+    let p = &s.pool;
+    let mut out = Vec::with_capacity(37 + N * 7 + N / 2 + 8 * p.air.len() + COLOR_BYTES);
+    out.extend_from_slice(if p.ledges.is_empty() {
+        WIRE
+    } else {
+        WIRE_LEDGES
+    });
+    write_source(s, &mut out);
     for c in &p.cell {
         let y = (c.altitude() * 512.).round() as i16;
         let d = if c.mass > 0 {
@@ -905,26 +918,15 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
     out
 }
 
-pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
-    let old = bytes.starts_with(b"FCV\x02");
-    let spills = bytes.starts_with(WIRE_SPILLS);
-    let shelves = spills || bytes.starts_with(WIRE_LEDGES);
-    let jets = shelves || bytes.starts_with(WIRE);
-    let colored = jets || bytes.starts_with(b"FCV\x04");
-    let prefix: &[u8] = if old {
-        b"FCV\x02"
-    } else if spills {
-        WIRE_SPILLS
-    } else if shelves {
-        WIRE_LEDGES
-    } else if jets {
-        WIRE
-    } else if colored {
-        b"FCV\x04"
-    } else {
-        b"FCV\x03"
-    };
-    let mut r = Read(bytes.strip_prefix(prefix)?);
+struct Source {
+    origin: Pos,
+    step: u64,
+    mouth: Option<[f32; 3]>,
+    gravity: f32,
+    discharge: u8,
+    impact: Option<[f32; 3]>,
+}
+fn read_source(r: &mut Read<'_>, jets: bool, old: bool) -> Option<Source> {
     let origin = r.position()?;
     let step = r.u64()?;
     let mut gravity = 1.;
@@ -950,10 +952,51 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     };
     let impact = if !old && r.bit()? {
         mouth?;
-        Some(read_vector(&mut r)?)
+        Some(read_vector(r)?)
     } else {
         None
     };
+    Some(Source {
+        origin,
+        step,
+        mouth,
+        gravity,
+        discharge,
+        impact,
+    })
+}
+
+pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
+    if let Some(data) = bytes.strip_prefix(ridge::WIRE) {
+        return ridge::decode(data);
+    }
+    let old = bytes.starts_with(b"FCV\x02");
+    let spills = bytes.starts_with(WIRE_SPILLS);
+    let shelves = spills || bytes.starts_with(WIRE_LEDGES);
+    let jets = shelves || bytes.starts_with(WIRE);
+    let colored = jets || bytes.starts_with(b"FCV\x04");
+    let prefix: &[u8] = if old {
+        b"FCV\x02"
+    } else if spills {
+        WIRE_SPILLS
+    } else if shelves {
+        WIRE_LEDGES
+    } else if jets {
+        WIRE
+    } else if colored {
+        b"FCV\x04"
+    } else {
+        b"FCV\x03"
+    };
+    let mut r = Read(bytes.strip_prefix(prefix)?);
+    let Source {
+        origin,
+        step,
+        mouth,
+        gravity,
+        discharge,
+        impact,
+    } = read_source(&mut r, jets, old)?;
     let mut cells = Vec::with_capacity(N);
     for _ in 0..N {
         let height = r.i16()? as f32 / 512.;
@@ -1051,6 +1094,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
             (v & 255, lane, if lane == FREE { 0 } else { width }, [0.; 3])
         };
         air.push(Bead {
+            linked: true,
             pos,
             age,
             lane,
@@ -1073,6 +1117,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         }
     }
     Some(Picture {
+        distant: false,
         origin,
         ledges,
         step,
@@ -1508,6 +1553,74 @@ mod tests {
         assert_eq!(decoded.air[0].lane, FREE);
         assert!(decoded.impact.is_none());
     }
+    #[test]
+    fn ridge_keeps_the_true_banks_flight_ends_and_a_break_in_the_feed() {
+        let mut s = running();
+        let before = save(&s);
+        let full = picture(&snapshot(&s)).unwrap();
+        let data = overview(&s);
+        let p = picture(&data).unwrap();
+        assert!(data.len() < 5600 && data.len() * 2 < snapshot(&s).len());
+        assert!(p.distant && !full.distant && p.ledges.is_empty());
+        assert_eq!(
+            (p.step, p.origin, p.impact, p.mouth),
+            (full.step, full.origin, full.impact, full.mouth)
+        );
+        for (c, q) in s.pool.cell.iter().zip(&p.cells) {
+            assert_eq!(q.depth > 0., c.mass > 0);
+            assert!((q.height - c.altitude()).abs() < 0.036);
+        }
+        for lane in 0..LANES as u8 {
+            let latest = |view: &Picture| {
+                view.air
+                    .iter()
+                    .filter(|d| d.lane == lane)
+                    .map(|d| d.age)
+                    .max()
+                    .unwrap()
+            };
+            assert_eq!(latest(&full), latest(&p));
+            assert!(p.air.iter().any(|d| d.lane == lane && d.age == 1));
+        }
+        assert_eq!(before, save(&s), "drawing changed authoritative water");
+        s.pool.air.retain(|d| d.lane != 2 || d.age != 6);
+        let cut = picture(&overview(&s)).unwrap();
+        assert!(
+            !cut.air
+                .iter()
+                .find(|d| d.lane == 2 && d.age == 8)
+                .unwrap()
+                .linked
+        );
+        s.pool.feed = None;
+        for _ in 0..180 {
+            s.pool.tick();
+        }
+        let quiet = picture(&overview(&s)).unwrap();
+        assert!(quiet.mouth.is_none() && quiet.impact.is_none() && quiet.air.is_empty());
+    }
+
+    #[test]
+    fn invalid_ridge_points_and_partial_columns_do_not_enter_a_frame() {
+        let s = running();
+        let packet = overview(&s);
+        for n in [3, 11, packet.len() / 2, packet.len() - 1] {
+            assert!(picture(&packet[..n]).is_none());
+        }
+        let end = packet.len() - 6;
+        let mut duplicate = packet.clone();
+        duplicate.extend_from_slice(&packet[end..]);
+        assert!(picture(&duplicate).is_none());
+        for (k, v) in [(0, 0), (1, 0x7f), (1, 0), (2, 255), (3, 255), (5, 127)] {
+            let mut bad = packet.clone();
+            bad[end + k] = v;
+            assert!(picture(&bad).is_none());
+        }
+        let mut extra = packet.clone();
+        extra.push(0);
+        assert!(picture(&extra).is_none());
+    }
+
     #[test]
     fn messages_are_bounded_and_reject_extra_truncated_or_inconsistent_data() {
         let a = running();

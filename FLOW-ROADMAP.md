@@ -162,7 +162,7 @@ Run the same build in single-player, LAN and on a dedicated server with two real
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |
 | [27 Hardware scaling](Flow.md#27-graphics-and-performance) | [Failed](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/uncapped.md#published-alpha-3) · [Profile matrix](tools/flow_perf.py) | Establish stock equivalence for normal play. Test Auto, Potato, Low, Balanced, High and Cinematic. Verify overrides and smooth adaptation under load. Report the explicit Cinematic cost. Preserve the same gameplay and recognizable water on minimum hardware. |
-| [28 Distant water](Flow.md#28-from-a-rock-pool-to-the-horizon) | Open · [Chunk seam](flow-proof/cove/unit-2676f81.txt#L114) | Fly between the rock pool and mountaintop across Horizon LOD boundaries. Inspect connected rivers, waterfall mist, storm fronts, swells and reflections all the way to the horizon. Check both directions for seams, level jumps and popping. |
+| [28 Distant water](Flow.md#28-from-a-rock-pool-to-the-horizon) | [Partial · Ridge geometry and packet size](flow-proof/cove/ridge.md) · [Chunk seam](flow-proof/cove/unit-2676f81.txt#L114) | Fly between the rock pool and mountaintop across Horizon LOD boundaries. Inspect connected rivers, waterfall mist, storm fronts, swells and reflections all the way to the horizon. Check both directions for seams, level jumps and popping. |
 
 ### Isolate the cost
 

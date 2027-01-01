@@ -170,11 +170,12 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
                 "unavailable"
             };
             return format!(
-                "Flow · {} · quality {} ({} block radius) · shader {} · disabled effects {}",
+                "Flow · {} · quality {} ({} block radius) · shader {} · shore {} · disabled effects {}",
                 STYLES[options.style as usize],
                 QUALITIES[options.quality as usize],
                 client.scene.side / 2,
                 pipeline,
+                crate::shore::view::status(),
                 off
             );
         }

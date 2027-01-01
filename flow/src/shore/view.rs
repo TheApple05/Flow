@@ -22,6 +22,8 @@ struct Client {
     replacement: Option<RenderPipelineRef>,
     optics: Option<crate::api::Optics>,
     mesh: Mesh,
+    terrain: Option<(super::Pos, u64, bool)>,
+    submitted: usize,
 }
 static CLIENT: LazyLock<Mutex<Client>> = LazyLock::new(|| Mutex::new(Client::default()));
 
@@ -51,18 +53,22 @@ impl IPayloadHandler for Receive {
             return Ok(());
         }
         let now = picture(&bytes.0).ok_or_else(fail)?;
-        acoustics(&now);
+        if now.distant {
+            crate::soundscape::shore(Default::default());
+        } else {
+            acoustics(&now);
+        }
         crate::menu::observe(
             bytes.0.len(),
             now.cells.iter().filter(|c| c.depth > 0.).count(),
             now.air.len(),
         );
         let mut c = CLIENT.lock().map_err(|_| fail())?;
-        let prev = c
-            .frame
-            .take()
-            .map(|f| f.now)
-            .filter(|p| p.origin == now.origin && now.step > p.step && now.step - p.step <= 8);
+        let prev = c.frame.take().map(|f| f.now).filter(|p| {
+            p.origin == now.origin
+                && now.step > p.step
+                && now.step - p.step <= if p.distant || now.distant { 20 } else { 8 }
+        });
         c.frame = Some(Frame {
             now,
             prev,
@@ -124,6 +130,8 @@ pub fn clear() {
     crate::soundscape::shore(Default::default());
     if let Ok(mut c) = CLIENT.lock() {
         c.frame = None;
+        c.terrain = None;
+        c.submitted = 0;
         c.mesh.bubbles = Default::default();
         c.light.clear();
         c.replacement = None;
@@ -157,6 +165,65 @@ pub fn resolve(host: &dyn ClientHost) {
     }
 }
 
+pub fn status() -> String {
+    let Ok(c) = CLIENT.try_lock() else {
+        return "busy".into();
+    };
+    let Some(f) = c.frame.as_ref() else {
+        return "idle".into();
+    };
+    if f.at.elapsed().as_secs_f32() > 4. {
+        return "expired".into();
+    }
+    let stream = if !f.now.distant {
+        "local"
+    } else if c
+        .terrain
+        .is_some_and(|(o, _, ready)| o == f.now.origin && ready)
+    {
+        "ridge"
+    } else {
+        "pending"
+    };
+    format!("{stream} step={} quads={}", f.now.step, c.submitted)
+}
+
+// Read only retained terrain. Far tiles can describe the unedited generator,
+// so also look for a supporting crest behind the source, not just a tile id.
+fn covered(h: &dyn ClientHost, p: &Picture) -> bool {
+    let [a, b, c] = p.origin;
+    let mut sites = vec![(a + 16, c + 20)];
+    if let Some([x, _, z]) = p.mouth {
+        for dz in [0, 2, 4, 8] {
+            sites.push((a + x.floor() as i32, c + z.floor() as i32 - dz));
+        }
+    }
+    let read = h
+        .client_surface_columns(&sites, Heightmap::OceanFloor)
+        .unwrap_or_default();
+    let far = if read.len() != sites.len() || read.iter().any(Option::is_none) {
+        h.client_far_surface(&sites).unwrap_or_default()
+    } else {
+        Vec::new()
+    };
+    let top = |i: usize| {
+        read.get(i)
+            .and_then(Option::as_ref)
+            .map(|s| s.height)
+            .or_else(|| {
+                far.get(i)
+                    .and_then(Option::as_ref)
+                    .map(|s| s.height.max(s.water.unwrap_or(s.height)))
+            })
+    };
+    top(0).is_some_and(|y| y >= b - 20)
+        && p.mouth.is_none_or(|[_, y, _]| {
+            (1..sites.len())
+                .filter_map(top)
+                .any(|h| h >= b + y as i32 - 16)
+        })
+}
+
 pub fn extend(h: &mut dyn ClientHost) {
     super::hulls::prepare(h);
     use crate::api::{OPTICS, Optics};
@@ -165,10 +232,22 @@ pub fn extend(h: &mut dyn ClientHost) {
     };
     client.optics = None;
     client.replacement = None;
-    let Client { frame, light, .. } = &mut *client;
+    let Client {
+        frame,
+        light,
+        terrain,
+        ..
+    } = &mut *client;
     let Some(frame) = frame else {
         return;
     };
+    if frame.now.distant {
+        if !terrain.is_some_and(|(o, t, _)| o == frame.now.origin && t == frame.now.step) {
+            *terrain = Some((frame.now.origin, frame.now.step, covered(h, &frame.now)));
+        }
+        return;
+    }
+    *terrain = None;
     let Some(quality) = crate::surface::live_quality() else {
         return;
     };
@@ -282,6 +361,9 @@ fn plane_at(v: [[f32; 3]; 4], x: f32, z: f32) -> Option<f32> {
 }
 
 fn sample_at(p: &Picture, camera: [f64; 3], top: Option<f32>) -> Option<(Sample, [f32; 3], bool)> {
+    if p.distant {
+        return None;
+    }
     let [x, y, z] = std::array::from_fn(|k| (camera[k] - f64::from(p.origin[k])) as f32);
     let slot = crate::surf::cell_at(x, z)?;
     if !y.is_finite() {
@@ -651,6 +733,88 @@ impl Mesh {
         }
     }
 
+    // A one-block neighbour needs the same midpoint as a two-block face.
+    // Move all four copies together, only when both edges lead to identical
+    // endpoints. A dry or divided corner keeps its original geometry.
+    fn align_ridge(&mut self) {
+        for z in 1..H {
+            for x in (1 + (z & 1)..W).step_by(2) {
+                let i = z * W + x;
+                let ids = [i, i - W, i - W - 1, i - 1];
+                if ids.iter().any(|&j| self.cell[j].depth <= 0.) {
+                    continue;
+                }
+                let pivot = self.rims[i][0].point;
+                if !(1..4).all(|k| self.rims[ids[k]][k].point == pivot) {
+                    continue;
+                }
+                // Horizontal edges cross corners 0/3 and 1/2. Vertical
+                // edges cross corners 0/1 and 3/2.
+                let flip = if x & 1 != 0 { 3 } else { 1 };
+                let rim = |k: usize| self.rims[ids[k]][k ^ flip];
+                let a = rim(0);
+                let b = rim(flip);
+                if a.point != rim(2 ^ flip).point || b.point != rim(2).point {
+                    continue;
+                }
+                let mid = mix3(a.point, b.point, 0.5);
+                if (0..3).any(|axis| (mid[axis] - pivot[axis]).abs() > 0.18) {
+                    continue;
+                }
+                for (k, id) in ids.into_iter().enumerate() {
+                    self.rims[id][k] = Rim {
+                        point: mid,
+                        air: 0.5 * (a.air + b.air),
+                    };
+                }
+            }
+        }
+    }
+
+    // Collapse only complete groups with matching outer edges. At a bank,
+    // a thin stream, or a discontinuity retain the original one-block quads.
+    fn distant_sheet(&mut self, mat: Material) {
+        self.align_ridge();
+        for z in (0..H).step_by(2) {
+            for x in (0..W).step_by(2) {
+                let i = z * W + x;
+                let ids = [i, i + W, i + W + 1, i + 1];
+                let all = ids.iter().all(|&k| self.cell[k].depth > 0.);
+                let corners = std::array::from_fn(|k| self.rims[ids[k]][k]);
+                let can_join = all
+                    && (0..4).all(|k| {
+                        let next = (k + 1) % 4;
+                        let shared = self.rims[ids[k]][next].point;
+                        let middle = mix3(corners[k].point, corners[next].point, 0.5);
+                        let center = self.rims[ids[k]][(k + 2) % 4].point;
+                        shared == self.rims[ids[next]][k].point
+                            && center == self.rims[ids[0]][2].point
+                            && (0..3).all(|axis| (middle[axis] - shared[axis]).abs() < 0.00001)
+                            && (center[1] - 0.5 * (corners[0].point[1] + corners[2].point[1])).abs()
+                                < 0.1
+                    });
+                for k in ids {
+                    let c = self.cell[k];
+                    if c.depth == 0. {
+                        continue;
+                    }
+                    let rim = if can_join { corners } else { self.rims[k] };
+                    let vs = rim.map(|q| q.point);
+                    let uv = vs.map(|v| [v[0], v[2]]);
+                    let packed = water_color(rim.map(|q| q.air), c.fresh, c.mud, c.velocity);
+                    self.quads.push(mat.quad(vs, uv, 0, packed));
+                    if c.frost > 0. {
+                        let ice = vs.map(|[x, y, z]| [x, y + 0.012, z]);
+                        self.quads.push(mat.quad(ice, uv, 6, [c.frost, 0., 0., 0.]));
+                    }
+                    if can_join {
+                        break;
+                    }
+                }
+            }
+        }
+    }
+
     fn assemble(&mut self, frame: &Frame, mat: Material, alpha: f32) {
         self.observation = Some((frame.now.origin, frame.now.step));
         self.alpha = alpha;
@@ -688,6 +852,12 @@ impl Mesh {
             for x in 0..=W {
                 self.join(x, z, mat.style == 3);
             }
+        }
+        if now.distant {
+            self.distant_sheet(mat);
+            self.sheet = self.quads.len();
+            self.fall(frame, mat, alpha);
+            return;
         }
         for i in 0..N {
             let c = self.cell[i];
@@ -1130,6 +1300,7 @@ impl Mesh {
                 };
                 let pos = [first.pos[0], p[1], p[2]];
                 self.tracks[lane * TRACK] = Some(Bead {
+                    linked: true,
                     pos,
                     age: 0,
                     lane: lane as u8,
@@ -1214,9 +1385,13 @@ impl Mesh {
                 a.pos[1] = p[1] - 0.095;
                 segment(a, b);
             }
-            for pair in path[..=end].windows(2) {
-                if let [Some(a), Some(b)] = pair {
-                    segment(*a, *b);
+            let mut points = path[..=end].iter().flatten().copied();
+            if let Some(mut a) = points.next() {
+                for b in points {
+                    if b.linked && (now.distant || b.age == a.age + 1) {
+                        segment(a, b);
+                    }
+                    a = b;
                 }
             }
             if let Some(last) = path[end]
@@ -1353,7 +1528,10 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
         optics,
         replacement,
         mesh,
+        terrain,
+        submitted,
     } = &mut *c;
+    *submitted = 0;
     let enabled = crate::surface::effect("optics");
     let shader = if enabled {
         replacement.or(*pipeline)
@@ -1366,7 +1544,11 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
     let [x, y, z] = f.now.origin;
     let elapsed = f.at.elapsed().as_secs_f32();
     let eye = e.view.camera;
-    if elapsed > 4. || (eye[0] - f64::from(x)).abs() > 300. || (eye[2] - f64::from(z)).abs() > 300.
+    let limit = if f.now.distant { 1088. } else { 300. };
+    if elapsed > 4.
+        || (eye[0] - f64::from(x)).abs() > limit
+        || (eye[2] - f64::from(z)).abs() > limit
+        || (f.now.distant && !terrain.is_some_and(|(o, _, ok)| o == f.now.origin && ok))
     {
         let _ = crate::surface::shoreline(None);
         return;
@@ -1424,6 +1606,7 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
         let mut start = 0;
         let boundary = mesh.sheet.min(n);
         if enabled
+            && !f.now.distant
             && replacement.is_none()
             && boundary > 0
             && let Some(lit) = light.prepare(e, &f.now, optics.as_ref(), quality)
@@ -1433,10 +1616,11 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
             }
             if e.draw.pipeline_quads(lit, &mesh.quads[..boundary]).is_ok() {
                 start = boundary;
+                *submitted += boundary;
             }
         }
-        if start < n {
-            let _ = e.draw.pipeline_quads(handle, &mesh.quads[start..n]);
+        if start < n && e.draw.pipeline_quads(handle, &mesh.quads[start..n]).is_ok() {
+            *submitted += n - start;
         }
     }
 }
@@ -1490,6 +1674,7 @@ mod tests {
     #[test]
     fn diving_through_a_plume_shortens_visibility_only_within_water() {
         let mut p = Picture {
+            distant: false,
             gravity: 1.,
             discharge: 3,
             origin: [-16, 63, -12],
@@ -1557,6 +1742,7 @@ mod tests {
     }
     fn water_scene() -> (Frame, Material) {
         let make = |y: f32| Picture {
+            distant: false,
             gravity: 1.,
             discharge: 3,
             origin: [-16, 63, -12],
@@ -1663,6 +1849,7 @@ mod tests {
                 },
             );
             f.now.air.push(Bead {
+                linked: true,
                 pos: [x as f32 + 0.5, 23., 8.5],
                 age: 27,
                 jet: 9,
@@ -1698,6 +1885,7 @@ mod tests {
         );
         f.now.air = (0..5)
             .map(|i| Bead {
+                linked: true,
                 age: i,
                 lane: FREE,
                 jet: 2,
@@ -1724,6 +1912,74 @@ mod tests {
         assert_eq!(mesh.rivulets(&f, mat, 1.), vec![false; 2]);
         f.now.ledges.clear();
         assert_eq!(mesh.rivulets(&f, mat, 1.), vec![false; 2]);
+    }
+
+    #[test]
+    fn distant_mesh_keeps_one_cell_channels_and_the_end_of_an_interrupted_fall() {
+        let (mut f, mut mat) = water_scene();
+        mat.optics = false;
+        f.now.distant = true;
+        f.prev = None;
+        let mut m = Mesh::default();
+        m.assemble(&f, mat, 1.);
+        assert_eq!(m.sheet, N / 4);
+        for (i, c) in f.now.cells.iter_mut().enumerate() {
+            c.depth = if i % W == 2 { 1. } else { 0. };
+        }
+        f.now.mouth = Some([2.5, 105., 1.5]);
+        f.now.air = [1, 4, 8, 12]
+            .into_iter()
+            .map(|age| Bead {
+                age,
+                pos: [2.5, 105. - age as f32, 1.5],
+                lane: 2,
+                linked: age != 8,
+                speed: [0.; 3],
+                jet: 8,
+                spill: None,
+            })
+            .collect();
+        m.assemble(&f, mat, 1.);
+        assert_eq!(m.sheet, H);
+        assert_eq!(m.quads.len(), H + 4, "lip, launch, two intact segments");
+        assert!(m.quads[..H].iter().all(|q| {
+            q.corners
+                .iter()
+                .all(|v| (2.0..=3.0).contains(&(v[0] - mat.origin[0])))
+        }));
+        assert!(
+            sample_at(
+                &f.now,
+                [
+                    mat.origin[0] + 2.5,
+                    mat.origin[1] - 0.1,
+                    mat.origin[2] + 0.5
+                ],
+                None
+            )
+            .is_none()
+        );
+    }
+
+    #[test]
+    fn aligned_ridge_faces_share_the_edge_with_unmerged_neighbours() {
+        let (mut f, mat) = water_scene();
+        f.now.distant = true;
+        f.prev = None;
+        let mut mesh = Mesh::default();
+        let k = 4 * W + 4;
+        f.now.cells[k].height = 0.12;
+        f.now.cells[k + 3].depth = 0.;
+        f.now.cells[k + 3 + W].depth = 0.;
+        mesh.assemble(&f, mat, 1.);
+        let a = mesh.rims[k + 1][3].point;
+        let b = mesh.rims[k + 1 + W][2].point;
+        let mid = mix3(a, b, 0.5);
+        assert_eq!(mid, mesh.rims[k + 2][1].point);
+        assert_eq!(mid, mesh.rims[k + 2 + W][0].point);
+        assert_eq!(mid, mesh.rims[k + 1][2].point);
+        assert_eq!(mid, mesh.rims[k + 1 + W][3].point);
+        assert_eq!(mesh.sheet, N / 4 + 1);
     }
 
     #[test]

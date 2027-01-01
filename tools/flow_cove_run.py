@@ -123,6 +123,95 @@ def shelf(c, report, frames=None):
             c.call("key", "f1", "tap")
 
 
+def ridge(c, report, frames=None):
+    """Compare the normal, reduced and reentered stream on one disposable client."""
+    c.call("wait-for", "loaded", "--timeout", 60)
+    c.command("gamemode spectator @s")
+    c.command("weather clear 12000")
+    c.command("time set noon")
+    c.command("flowstyle smooth")
+    home = "tp @s 4.5 68 14"
+    c.command(home)
+    c.call("wait", 130)
+    report["start"] = start = status(c)
+    require(start["mapped"], "incomplete shore map")
+    if frames:
+        frames.mkdir()
+        c.call("key", "f1", "tap")
+
+    def check(key, target):
+        observations = report[key] = []
+        for _ in range(12):
+            c.call("wait", 25)
+            marker = c.call("events", "--limit", 1)["last"]
+            c.command("flowstyle status")
+            c.call(
+                "wait-for",
+                "chat",
+                "disabled effects",
+                "--since",
+                marker,
+                "--timeout",
+                8,
+            )
+            lines = [
+                e["text"]
+                for e in c.call("events", "--since", marker)["events"]
+                if e["event"] == "chat" and "disabled effects" in e["text"]
+            ]
+            row = status(c, travelling=True)
+            observations.append({"client": lines, "server": row})
+            m = re.search(
+                r"shore (local|ridge) step=(\d+) quads=(\d+)", " ".join(lines)
+            )
+            expected = "ridge" if key == "approach" and row["distant"] else target
+            if (
+                m
+                and m[1] == expected
+                and int(m[3]) > 0
+                and abs(row["step"] - int(m[2])) <= 30
+            ):
+                if frames:
+                    c.call("screenshot", frames / (key + ".png"))
+                return row
+        raise AssertionError(
+            f"no fresh {target} draw at {key}, inspect terrain coverage and LOD"
+        )
+
+    try:
+        c.call("look-at", 0, 102, -11)
+        check("pool", "local")
+        for name, z, stream in [
+            ("approach", 236, "local"),
+            ("edge", 259, "ridge"),
+            ("high", 340, "ridge"),
+        ]:
+            c.command(f"tp @s 3.5 185 {z}")
+            c.call("wait", 8)
+            c.call("look-at", 0, 114, -11)
+            row = check(name, stream)
+            discharge(start, row)
+        c.call("wait", 120)
+        report["budget"] = last = status(c, travelling=True)
+        ticks = discharge(row, last)
+        updates = last["ridge_updates"] - row["ridge_updates"]
+        delta = last["ridge_bytes"] - row["ridge_bytes"]
+        require(0 < updates <= ticks // 10 + 1, "wrong observation rate")
+        require(
+            0 < delta < updates * 5600 and delta == last["bytes"] - row["bytes"],
+            "unexpected packets on the distant connection",
+        )
+        c.command(home)
+        c.call("wait", 35)
+        c.call("look-at", 0, 102, -11)
+        back = check("return", "local")
+        discharge(last, back)
+    finally:
+        c.command(home)
+        if frames:
+            c.call("key", "f1", "tap")
+
+
 def travel(c, report):
     """Leave an elevated waterfall on a disposable copy. Require actual unload."""
     c.call("wait-for", "loaded", "--timeout", 60)
@@ -301,18 +390,25 @@ def main():
     modes.add_argument(
         "--gates", action="store_true", help="test both showcase gates on a fresh copy"
     )
+    modes.add_argument(
+        "--ridge",
+        action="store_true",
+        help="check LOD handoff from the pool to a ridge and back",
+    )
     modes.add_argument("--shelf", action="store_true", help="sustained spring test")
     modes.add_argument(
         "--distant", action="store_true", help="unload a wet shelf and return"
     )
-    parser.add_argument("--frames", type=Path, help="new folder for shelf views")
+    parser.add_argument(
+        "--frames", type=Path, help="new folder for shelf or ridge views"
+    )
     parser.add_argument(
         "--observer-socket", help="second operator for the showcase gate test"
     )
     parser.add_argument("--disposable", action="store_true", required=True)
     args = parser.parse_args()
-    if args.frames and not args.shelf:
-        parser.error("--frames needs --shelf")
+    if args.frames and not (args.shelf or args.ridge):
+        parser.error("--frames needs --shelf or --ridge")
     if args.observer_socket and not args.gates:
         parser.error("--observer-socket needs --gates")
     c = Client(args.ctl, args.socket)
@@ -329,6 +425,8 @@ def main():
                 report["gates"] = gates(c, g)
             elif args.shelf:
                 shelf(c, report, args.frames)
+            elif args.ridge:
+                ridge(c, report, args.frames)
             elif args.distant:
                 travel(c, report)
             else:

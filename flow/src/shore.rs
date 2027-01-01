@@ -47,6 +47,9 @@ pub struct Shore {
     pub(crate) requests: u8,
     wake: u64,
     last_sent: u64,
+    last_ridge: u64,
+    ridge_bytes: u64,
+    ridge_updates: u64,
 }
 
 fn valid([x, y, z]: Pos) -> bool {
@@ -78,6 +81,9 @@ impl Shore {
             requests: 0,
             wake: 0,
             last_sent: 0,
+            last_ridge: 0,
+            ridge_bytes: 0,
+            ridge_updates: 0,
         }
     }
     pub fn active(&self) -> bool {
@@ -274,7 +280,7 @@ impl Shore {
             "active"
         };
         format!(
-            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={} shelves={} perched={} remote_steps={} mapped={}",
+            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={} shelves={} perched={} remote_steps={} mapped={} ridge_bytes={} ridge_updates={}",
             p.step,
             p.stored(),
             f.start,
@@ -305,7 +311,9 @@ impl Shore {
             p.ledges.len(),
             p.perched(),
             self.relief.ticks,
-            u8::from(self.relief.ready())
+            u8::from(self.relief.ready()),
+            self.ridge_bytes,
+            self.ridge_updates
         )
     }
     pub(crate) fn write(&self, h: &dyn ServerHost) -> bool {
@@ -854,6 +862,9 @@ impl Shore {
                 if level.block_state(h, [a + dx, b, c + dz]).is_none() {
                     self.waiting = Some([a + dx, b, c + dz]);
                     self.away();
+                    if self.can_run_away() {
+                        self.broadcast(h, level, now, false);
+                    }
                     return;
                 }
             }
@@ -900,22 +911,52 @@ impl Shore {
             return;
         }
         self.project(h, level, palette);
-        if now.saturating_sub(self.last_sent) < 3 && now >= self.last_sent {
+        self.broadcast(h, level, now, true);
+    }
+
+    fn broadcast(&mut self, h: &mut dyn ServerHost, level: LevelRef, now: u64, resident: bool) {
+        let due = |last: u64, interval| now < last || now - last >= interval;
+        let detail = resident && due(self.last_sent, 3);
+        let distant = due(self.last_ridge, 10);
+        if !detail && !distant {
             return;
         }
-        self.last_sent = now;
-        let players: Vec<_> = h
-            .players()
-            .server_players()
-            .into_iter()
-            .filter(|p| {
-                p.entity().level(h) == Some(level)
-                    && p.entity().position(h).is_some_and(|pos| {
-                        (pos[0] - f64::from(a + 16)).abs() < 240.
-                            && (pos[2] - f64::from(c + 20)).abs() < 240.
-                    })
-            })
-            .collect();
+        if detail {
+            self.last_sent = now;
+        }
+        if distant {
+            self.last_ridge = now;
+        }
+        let [a, _, c] = self.origin;
+        let mut players = Vec::new();
+        let mut observers = Vec::new();
+        for player in h.players().server_players() {
+            if player.entity().level(h) != Some(level) {
+                continue;
+            }
+            let Some([x, _, z]) = player.entity().position(h) else {
+                continue;
+            };
+            let radius = (x - f64::from(a + 16))
+                .abs()
+                .max((z - f64::from(c + 20)).abs());
+            if resident && radius < 240. {
+                if detail {
+                    players.push(player);
+                }
+            } else if distant && radius < 1024. {
+                observers.push(player);
+            }
+        }
+        if !observers.is_empty() {
+            let packet = codec::overview(self);
+            let length = packet.len() as u64;
+            let sent = h.send_payload_to_players(&observers, &channel(), PayloadBytes(packet));
+            let total = length * sent.iter().filter(|r| r.is_ok()).count() as u64;
+            self.bytes += total;
+            self.ridge_bytes += total;
+            self.ridge_updates += u64::from(total > 0);
+        }
         if players.is_empty() {
             return;
         }

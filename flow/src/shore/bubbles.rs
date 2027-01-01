@@ -185,6 +185,7 @@ mod tests {
     use super::*;
     fn tank() -> Picture {
         Picture {
+            distant: false,
             origin: [0; 3],
             step: 30,
             cells: vec![

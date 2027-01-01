@@ -1,0 +1,21 @@
+
+running 3 tests
+test shore::view::tests::aligned_ridge_faces_share_the_edge_with_unmerged_neighbours ... ok
+test shore::view::tests::distant_mesh_keeps_one_cell_channels_and_the_end_of_an_interrupted_fall ... ok
+test shore::view::tests::inspect_played_state ... step=0, detail=17879, far=4035, wet=970, far_quads=730, surface=637
+step=0, packet=17879, shelf_candidates=57, joined_cells=52, elevated=162938, closing=false
+step=45, packet=17919, shelf_candidates=52, joined_cells=48, elevated=164813, closing=false
+step=60, detail=17871, far=4035, wet=970, far_quads=748, surface=655
+step=90, packet=17919, shelf_candidates=55, joined_cells=44, elevated=163961, closing=false
+step=120, detail=17911, far=4035, wet=970, far_quads=733, surface=640
+step=135, packet=17919, shelf_candidates=58, joined_cells=55, elevated=163700, closing=false
+step=180, detail=17919, far=4035, wet=970, far_quads=724, surface=631
+step=180, packet=17919, shelf_candidates=52, joined_cells=49, elevated=166020, closing=true
+step=225, packet=17919, shelf_candidates=0, joined_cells=0, elevated=62111, closing=true
+step=239, detail=17887, far=4305, wet=970, far_quads=798, surface=655
+checked 307200 columns, 24990 combined faces, 99960 edge midpoints
+step=239, packet=17887, shelf_candidates=0, joined_cells=0, elevated=56599, closing=true
+180 wet, 60 released: 180 steps linked 8967/9836
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 52 filtered out; finished in 1.83s
