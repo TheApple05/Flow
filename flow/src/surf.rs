@@ -15,6 +15,7 @@ pub const MIN_BED: i32 = -8;
 
 #[derive(Clone, Copy, Default, Debug)]
 pub struct Column {
+    pub film: crate::film::Contact,
     pub bed: i32,
     pub mass: i32,
     pub fresh: i32,
@@ -38,7 +39,7 @@ impl Column {
         self.q
             .map(|q| (q * UNIT as f32 / self.mass.max(UNIT / 4) as f32).clamp(-5., 5.))
     }
-    fn take(&mut self, n: i32) -> i32 {
+    pub(crate) fn take(&mut self, n: i32) -> i32 {
         debug_assert!(n >= 0 && n <= self.mass);
         let fresh = ((i64::from(n) * i64::from(self.fresh) + i64::from(self.mass / 2))
             / i64::from(self.mass.max(1))) as i32;
@@ -46,7 +47,7 @@ impl Column {
         self.fresh -= fresh;
         fresh
     }
-    fn add(&mut self, n: i32, fresh: i32, foam: f32, mud: f32) {
+    pub(crate) fn add(&mut self, n: i32, fresh: i32, foam: f32, mud: f32) {
         let share = n as f32 / (self.mass + n).max(1) as f32;
         self.mass += n;
         self.fresh += fresh;
@@ -110,7 +111,10 @@ impl Pool {
         assert_eq!(cell.len(), N);
         Self {
             flow: Ledger {
-                start: cell.iter().map(|c| i64::from(c.mass)).sum(),
+                start: cell
+                    .iter()
+                    .map(|c| i64::from(c.mass) + c.film.stored())
+                    .sum(),
                 ..Ledger::default()
             },
             cell,
@@ -126,7 +130,10 @@ impl Pool {
         }
     }
     pub fn stored(&self) -> i64 {
-        self.cell.iter().map(|c| i64::from(c.mass)).sum::<i64>()
+        self.cell
+            .iter()
+            .map(|c| i64::from(c.mass) + c.film.stored())
+            .sum::<i64>()
             + self.air.iter().map(|d| i64::from(d.mass)).sum::<i64>()
             + self.held.iter().map(|r| i64::from(r.1)).sum::<i64>()
     }
@@ -287,7 +294,7 @@ impl Pool {
         }
     }
 
-    fn hash(&self, i: usize) -> f32 {
+    pub(crate) fn hash(&self, i: usize) -> f32 {
         let mut x = (self.step as u32)
             .wrapping_mul(747796405)
             .wrapping_add((i as u32).wrapping_mul(2891336453));
@@ -470,7 +477,7 @@ impl Pool {
                 if d.pos[1] > self.cell[i].altitude() {
                     continue;
                 }
-                if self.cell[i].mass < UNIT / 16 && d.age < 212 {
+                if d.mass > 4 && self.cell[i].mass < UNIT / 16 && d.age < 212 {
                     // Rebound from rock toward the next free edge. Preserve
                     // horizontal momentum down a ledge, fan out on contact.
                     let next = around(i)
@@ -570,6 +577,7 @@ impl Pool {
     #[cfg(test)]
     pub fn tick(&mut self) {
         self.tick_with(|_| false);
+        crate::film::advance(self, 0);
     }
     pub fn tick_with(&mut self, solid: impl FnMut([i32; 3]) -> bool) {
         self.step = self.step.wrapping_add(1);
@@ -580,21 +588,6 @@ impl Pool {
         }
         self.fly(solid);
         self.whitewater();
-        if self.rain > 0. || self.evaporation > 0. {
-            for i in 0..N {
-                if self.cell[i].bed >= MAX_BED {
-                    continue;
-                }
-                let p = self.hash(i + 3705);
-                if p < self.rain * 0.14 && self.cell[i].mass < MAX_DEPTH {
-                    self.cell[i].add(1, 1, 0., 0.);
-                    self.flow.rain += 1;
-                } else if p > 1. - self.evaporation * 0.05 && self.cell[i].mass > 0 {
-                    self.cell[i].take(1);
-                    self.flow.evaporated += 1;
-                }
-            }
-        }
     }
 }
 pub fn around(i: usize) -> impl Iterator<Item = usize> {

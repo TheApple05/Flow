@@ -118,6 +118,9 @@ impl Shore {
     pub fn invalidate(&mut self, p: Pos) {
         if p[1] >= self.origin[1] + MAX_BED {
             self.obstacles.remove(&p);
+            if let Some(i) = self.local([p[0], self.origin[1], p[2]]) {
+                self.dirty.insert(i);
+            }
         }
     }
     fn column(
@@ -135,6 +138,7 @@ impl Shore {
         let x = a + (i % W) as i32;
         let z = c + (i / W) as i32;
         let mut has_floor = false;
+        let mut floor = None;
         // Stop at the air above the first continuous floor or liquid.
         // This leaves a bridge, cave roof or tree canopy alone.
         for j in MIN_BED..MAX_BED {
@@ -164,7 +168,38 @@ impl Shore {
                 _ => {
                     result.mass = 0;
                     result.bed = j + 1;
+                    floor = Some(b);
                     has_floor = true;
+                }
+            }
+        }
+        if let Some(name) = floor.and_then(|b| {
+            h.block_states()
+                .backend()
+                .block_metadata_name(b.block())
+                .ok()
+        }) {
+            result.film.kind = crate::film::kind(name);
+        }
+        let top = y + result.bed + (result.mass + UNIT - 1) / UNIT;
+        let pos = [x, top, z];
+        result.film.cold = level.temperature_at(h, pos).is_some_and(|v| v < 0.15);
+        result.film.arid = !matches!(
+            level.precipitation_at(h, pos),
+            Some(BiomePrecipitation::Rain | BiomePrecipitation::Snow)
+        );
+        if level.can_see_sky(h, pos) != Some(true) {
+            result.film.roof = 255;
+            for height in top..=(top + 12).min(319) {
+                let Some(b) = level.block_state(h, [x, height, z]) else {
+                    break;
+                };
+                if palette.units(b).is_none()
+                    && !palette.air.contains(&b.block())
+                    && !palette.plants.contains(&b.block())
+                {
+                    result.film.roof = (height - y - result.bed).max(1) as u8;
+                    break;
                 }
             }
         }
@@ -305,6 +340,29 @@ impl Shore {
         if matches!(action, "surf" | "status") {
             return Ok(old.report());
         }
+        if action == "phases" {
+            let mut sum = [0i64; 8];
+            for cell in &old.pool.cell {
+                let f = cell.film;
+                sum[0] += f.corners.into_iter().map(i64::from).sum::<i64>();
+                for (total, n) in sum[1..].iter_mut().zip([
+                    f.soil,
+                    f.groundwater,
+                    f.snow,
+                    f.slush,
+                    f.ice,
+                    f.vapor,
+                    f.pendant,
+                ]) {
+                    *total += i64::from(n);
+                }
+            }
+            let [film, soil, ground, snow, slush, ice, vapor, pendant] = sum;
+            return Ok(format!(
+                "Shore phases (4096 per block) film={film} soil={soil} groundwater={ground} snow={snow} slush={slush} ice={ice} vapor={vapor} pendant={pendant} effects={}",
+                old.effects
+            ));
+        }
         if action == "unshore" {
             if !old.pool.held.is_empty() {
                 return Err("Release retained water before ending simulation");
@@ -331,12 +389,15 @@ impl Shore {
                 *slot = Some(s);
                 return Ok(result);
             }
-            "effect" => {
+            "effect" | "shoreeffect" => {
                 let Some(CommandArgumentValue::String(name)) = cmd.argument("name") else {
                     return Err("Missing effect name");
                 };
                 let bit = match name.as_str() {
                     "rain" => crate::cycle::RAIN,
+                    "groundwater" => crate::cycle::GROUNDWATER,
+                    "snowmelt" => crate::cycle::SNOWMELT,
+                    "freeze" => crate::frost::FREEZE,
                     "evaporation" => crate::cycle::EVAPORATION,
                     "currents" => crate::forces::CURRENTS,
                     "boats" => crate::forces::BOATS,
@@ -344,7 +405,7 @@ impl Shore {
                     "sink" => crate::forces::SINK,
                     _ => {
                         return Err(
-                            "Shore supports currents, boats, float, sink, rain and evaporation",
+                            "Shore supports currents, boats, float, sink, rain, evaporation, groundwater, snowmelt and freeze",
                         );
                     }
                 };
@@ -420,6 +481,7 @@ impl Shore {
             .collect::<Result<Vec<_>, _>>()?;
         self.dirty.clear();
         for (i, column) in updates {
+            self.pool.cell[i].film.replace_surface(column.film);
             // Only edits against an unchanged floor are explicit water
             // transfers. A newly placed rock displaces its former contents.
             let proxy = column.bed * 8 + column.mass / (UNIT / 8);
@@ -681,6 +743,7 @@ impl Shore {
             obstacles.insert(pos, solid);
             solid
         });
+        crate::film::advance(&mut self.pool, self.effects);
         if self.pool.error() != 0 {
             self.fault = true;
             return;

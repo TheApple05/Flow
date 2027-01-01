@@ -6,7 +6,7 @@ use crate::surf::{
 };
 use std::collections::BTreeSet;
 
-const SAVE: &[u8] = b"FCS\x01";
+const SAVE: &[u8] = b"FCS\x02";
 const WIRE: &[u8] = b"FCV\x01";
 
 struct Read<'a>(&'a [u8]);
@@ -124,11 +124,27 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
     for &i in &s.dirty {
         put!(out, i as u16);
     }
+    for c in &p.cell {
+        let t = c.film;
+        out.extend([t.kind, t.roof, t.cold as u8, t.arid as u8]);
+        out.extend(t.corners);
+        put!(
+            out,
+            t.soil,
+            t.groundwater,
+            t.snow,
+            t.slush,
+            t.ice,
+            t.vapor,
+            t.pendant
+        );
+    }
     out
 }
 
 pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
-    let mut r = Read(bytes.strip_prefix(SAVE)?);
+    let legacy = bytes.starts_with(b"FCS\x01");
+    let mut r = Read(bytes.strip_prefix(if legacy { b"FCS\x01".as_slice() } else { SAVE })?);
     let origin = r.position()?;
     let enabled = r.bit()?;
     let effects = r.u16()?;
@@ -189,6 +205,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
         let bed = r.i32().filter(|v| (MIN_BED..=MAX_BED).contains(v))?;
         let (mass, fresh) = r.amount(64 * UNIT)?;
         cell.push(Column {
+            film: Default::default(),
             bed,
             mass,
             fresh,
@@ -251,9 +268,6 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
         held,
         impact,
     };
-    if pool.error() != 0 {
-        return None;
-    }
     let mut s = Shore::new(origin, pool);
     s.enabled = enabled;
     s.effects = effects;
@@ -264,7 +278,28 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
             return None;
         }
     }
-    r.0.is_empty().then_some(s)
+    if !legacy {
+        for c in &mut s.pool.cell {
+            c.film = crate::film::Contact {
+                kind: r.u8().filter(|&m| m <= crate::film::HOT)?,
+                roof: r.u8().filter(|&v| v == 255 || v <= 32)?,
+                cold: r.bit()?,
+                arid: r.bit()?,
+                corners: [r.u8()?, r.u8()?, r.u8()?, r.u8()?],
+                soil: r.u16().filter(|&a| a <= 96)?,
+                groundwater: r.u16().filter(|&a| a <= 4096)?,
+                snow: r.u16().filter(|&a| a <= 4096)?,
+                slush: r.u16().filter(|&a| a <= 256)?,
+                ice: r.u16().filter(|&a| a <= 1024)?,
+                vapor: r.u16().filter(|&a| a <= 256)?,
+                pendant: r.u16().filter(|&a| a <= 256)?,
+            };
+        }
+    } else {
+        // Re-measure materials exactly once when upgrading an existing patch.
+        s.dirty.extend(0..N);
+    }
+    (r.0.is_empty() && s.pool.error() == 0).then_some(s)
 }
 
 #[derive(Clone, Copy, Default)]
@@ -417,8 +452,26 @@ mod tests {
         s
     }
     #[test]
+    fn old_shores_refresh_materials_and_corrupt_phase_budgets_fail_closed() {
+        let mut s = running();
+        let mut old = save(&s);
+        old.truncate(old.len() - N * 22);
+        old[3] = 1;
+        let before = restore(&old).unwrap();
+        assert_eq!(before.dirty.len(), N);
+        assert_eq!(before.pool.stored(), s.pool.stored());
+        s.pool.cell[0].film.vapor = 5;
+        assert!(restore(&save(&s)).is_none());
+        s.pool.flow.rain += 5;
+        let next = restore(&save(&s)).unwrap();
+        assert_eq!(next.pool.cell[0].film.vapor, 5);
+    }
+    #[test]
     fn save_keeps_the_next_step_identical_mid_flight() {
         let mut a = running();
+        a.pool.flow.rain += 15;
+        a.pool.cell[3].film.groundwater = 7;
+        a.pool.cell[4].film.snow = 8;
         let data = save(&a);
         let mut b = restore(&data).unwrap();
         assert_eq!(data, save(&b));

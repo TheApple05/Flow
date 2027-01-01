@@ -6,6 +6,7 @@ mod basin;
 mod catchment;
 mod coast;
 mod cycle;
+mod film;
 mod forces;
 mod frost;
 mod hydraulics;
@@ -238,7 +239,16 @@ impl FlowMod {
             && !matches!(action, "region" | "auto" | "adopt" | "apply")
             || matches!(
                 action,
-                "shore" | "unshore" | "surf" | "fall" | "dryfall" | "tide" | "waves" | "splash"
+                "shore"
+                    | "unshore"
+                    | "surf"
+                    | "fall"
+                    | "dryfall"
+                    | "tide"
+                    | "waves"
+                    | "splash"
+                    | "shoreeffect"
+                    | "phases"
             )
         {
             if s.automatic
@@ -543,6 +553,8 @@ impl Hooks for FlowMod {
             "flow shore <origin:block_pos>",
             "flow show <action:word>",
             "flow surf",
+            "flow phases",
+            "flow shoreeffect <name:word> <enabled:boolean>",
             "flow unshore",
             "flow fall <pos:block_pos>",
             "flow dryfall",

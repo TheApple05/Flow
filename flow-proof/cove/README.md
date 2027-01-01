@@ -2,6 +2,16 @@
 
 [Roadmap](../../FLOW-ROADMAP.md) · [World generator](../../tools/flow_cove.py) · [Water check](../../tools/flow_cove_run.py) · [Measurements](isolated-splash.json)
 
+## Water on blocks
+
+The server counts 4,096 units per water block in an active shore. Use `/flow phases` to inspect beads, soil, groundwater, snow, slush, ice, vapor and pendant droplets. Use `/flow shoreeffect groundwater true`, `/flow shoreeffect snowmelt true` or `/flow shoreeffect freeze true` to enable the optional stores. Rain and evaporation can be changed independently, even with a different managed region selected. The material and local roof are sampled when loading the shore or changing a column.
+
+The [contact model](../../flow/src/film.rs) and [save tests](../../flow/src/shore/codec.rs) run with the [surf tests](../../flow/src/surf.rs). All 16 passed in isolation. Glass kept a six-unit bead on the lip where stone released a drop. A ceiling condensed two units by tick 30, released three together at tick 40, and returned all three to the column. The test started with three units of vapor and had no rain. Freezing six units out of twelve left six salty units. Thaw and four units of snowmelt brought the total to sixteen.
+
+The [independent reader](../../tools/flow_water_check.py) counted 15,715,841 units in liquid, 83,819 in flight, 12,286 held after an edit, seven in groundwater and eight in snow. The last two stores were seeded for the save test. The sum of 15,811,961 at step 142 matched the initial volume and all inputs and outputs. Version 2 can read a version 1 shore and refresh its material samples. An inconsistent phase count fails the load.
+
+These results cover the simulated stores in the patch. The live appearance of beads, rain on a real roof and moisture after travel need separate in-game checks. Groundwater is local to the column and can seep to its neighbor. A continuous underground aquifer across the entire map remains open.
+
 ## Showcase survey
 
 [Terrain measurements](survey.json) · [Survey and clean export](../../tools/flow_showcase.py) · [Upstream integration](upstream.md)

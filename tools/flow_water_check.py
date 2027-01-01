@@ -24,7 +24,7 @@ def read(data):
         return range(n)
 
     magic, *origin = take("4s3i")
-    require(magic == b"FCS\x01", "unrecognized shore save")
+    require(magic in (b"FCS\x01", b"FCS\x02"), "unrecognized shore save")
     enabled, effects, step, ocean, waves, _rain, _evap, fall = take("BHQB3fB")
     mouth = take("3i") if fall else None
     impact = take("3f")
@@ -45,6 +45,23 @@ def read(data):
     held = [take("Hii") for _ in count(1280)]
     (_cursor,) = take("H")
     dirty = [take("H")[0] for _ in count(1280)]
+    films = [take("8B7H") for _ in columns] if magic == b"FCS\x02" else []
+    stores = {
+        key: sum(row[idx] for row in films)
+        for idx, key in enumerate(
+            ("soil", "groundwater", "snow", "slush", "ice", "vapor", "pendant"), start=8
+        )
+    }
+    stores["beads"] = sum(sum(row[4:8]) for row in films)
+    for row in films:
+        require(row[0] <= 5 and max(row[2:4]) <= 1, "invalid material or climate")
+        require(
+            all(
+                n <= cap
+                for n, cap in zip(row[8:], (96, 4096, 4096, 256, 1024, 256, 256))
+            ),
+            "invalid phase capacity",
+        )
     require(offset == len(data), "trailing bytes")
     balance = start + feed + incoming - outgoing + rain_in - evap_out + edits
     ground = sum(row[1] for row in columns)
@@ -54,7 +71,10 @@ def read(data):
         row[6:8] for row in parcels
     ]:
         require(0 <= fresh <= volume, "composition error")
-    require(ground + air + retained == balance, "unbalanced saved volume")
+    require(
+        ground + air + retained + sum(stores.values()) == balance,
+        "unbalanced saved volume",
+    )
     return {
         "sha256": hashlib.sha256(data).hexdigest(),
         "step": step,
@@ -67,6 +87,7 @@ def read(data):
         "evap": evap_out,
         "edits": edits,
         "ground": ground,
+        "contact": stores,
         "airborne": air,
         "held": retained,
         "air": len(parcels),
