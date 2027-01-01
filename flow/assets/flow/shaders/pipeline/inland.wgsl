@@ -171,6 +171,17 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let lace=0.17*shear+0.11*bow+0.12*ripple+0.078*sin(wind*11.0+3.12*bow);
     let foam=select(0.0,smoothstep(0.52,1.06,0.94*impact+0.68*crest+lace*detail*max(roughness,impact)),foam_enabled);
     color=mix(color,vec3<f32>(0.76,0.91,0.95)*(daylight+glow),foam);
+    if voxel && detail>0.0 {
+        // Match the falling and shore water. Keep the shelf's shadow
+        // and the light emitted by blocks under the surface.
+        let face=clamp((micro.x-micro.y)*0.48,-1.0,1.0);
+        let energy=clamp(roughness+impact,0.0,1.0)*banks[1].w;
+        let sheen=step(0.57,face)*energy;
+        let wet=color*(1.0+0.12*floor(face*2.5+0.5)*energy);
+        let sky=daylight*shadow+glow;
+        let blocks=mix(wet+vec3<f32>(0.09,0.17,0.19)*sheen*sky,vec3<f32>(0.82,0.96,0.99)*sky,step(0.23,foam)*0.4);
+        color=mix(color,blocks,detail);
+    }
     let alpha=select(1.0,clamp(opacity+0.52*foam+glint,0.0,1.0),transparent);
     // The low-cost fallback receives three discrete rings of alpha. The
     // bank buffer lets us replace them with a continuous per-pixel blend.

@@ -310,6 +310,19 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
             opacity=clamp(opacity*(0.71+0.53*scatter)*mix(1.0,tear,entrained)+
                           mask*0.27*ridge*(0.32+0.68*shreds),0.0,0.96);
         }
+        if cube {
+            // Follow flight time and the real edge breakup. Stretch the
+            // highlights in falling columns and break them into bright
+            // square patches of spray close to impact.
+            let panel=floor((0.55*fold+0.45*roll)*4.0)*0.25;
+            let jet=smoothstep(0.34,0.67,broken+0.21*(fold-0.5));
+            let milk=floor(clamp(jet*0.77+0.23*thread+0.12*u,0.0,1.0)*4.0+0.5)*0.25;
+            let flux=mix(vec3<f32>(0.018,0.13,0.22),vec3<f32>(0.097,0.48,0.63),panel);
+            let blocks=mix(flux*light,mist,milk)*(0.68+0.27*panel+0.11*backlight);
+            let edge_fill=smoothstep(0.22,0.32,mask+0.16*thread);
+            col=mix(col,blocks,detail);
+            opacity=mix(opacity,min(0.97,(0.42+0.48*milk)*edge_fill*(0.46+info.y)),detail);
+        }
         if opacity<0.022 { discard; }
         return PipelineSurface(vec4<f32>(col,opacity),input.position);
     }
@@ -402,6 +415,14 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     col=mix(col,mist*(0.80+0.20*froth),aeration);
     let clear=select(1.0,clamp(0.11+0.83*scattering+0.83*interfacial+0.24*lip+0.39*glint,0.14,0.995),(effects&8u)!=0u);
     var alpha=mix(clear,1.0,aeration);
+    if cube && detail>0.0 {
+        let facet=clamp((ripple.x-ripple.y)*0.48,-1.0,1.0);
+        let energy=select(0.0,motion,slope>0.0);
+        let sheen=step(0.57,facet)*energy;
+        let wet=col*(1.0+0.12*floor(facet*2.5+0.5)*energy);
+        let blocks=mix(wet+vec3<f32>(0.09,0.17,0.19)*sheen*light,mist,step(0.23,aeration)*0.4);
+        col=mix(col,blocks,detail);
+    }
     if offshore {
         // The cheaper shader has no biome buffer.
         let section=sea_section(sea.z,vec3<f32>(0.247,0.463,0.894),light);

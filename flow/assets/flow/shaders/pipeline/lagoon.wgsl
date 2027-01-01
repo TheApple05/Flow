@@ -291,6 +291,24 @@ fn sea_section(depth:f32,biome:vec3<f32>,light:vec3<f32>)->vec4<f32> {
     return vec4<f32>(tint*tint*vec3<f32>(0.81,0.94,0.86)*light,coverage);
 }
 
+// Preserve the hue and attenuation of the actual water. Group the
+// value into a few perceptual steps, then put broken, light-catching
+// facets on the same 16-texel grid as the moving water and foam.
+fn block_paint(tint:vec3<f32>,sky:vec3<f32>,ripple:vec2<f32>,energy:f32,air:f32,near:f32)->vec3<f32> {
+    let lightness=sqrt(max(0.0,dot(tint,vec3<f32>(0.21,0.72,0.07))));
+    let band=floor(lightness*9.0+0.5)/9.0;
+    let value=mix(lightness,band,0.72);
+    let enamel=tint*((0.018+value*value)/(0.018+lightness*lightness));
+    let plane=clamp((ripple.x-ripple.y)*0.48,-1.0,1.0);
+    let edge=step(0.57,plane)+0.69*step(0.78,plane);
+    let facet=floor(plane*2.5+0.5);
+    let water=enamel*(1.0+facet*0.12*energy);
+    let flash=vec3<f32>(0.33,0.64,0.71)*edge*0.27*energy;
+    let froth=step(0.18,air)*0.26+step(0.52,air)*0.44;
+    let blocks=mix(water+flash*sky,sky*vec3<f32>(0.82,0.96,0.99),froth);
+    return mix(tint,blocks,near);
+}
+
 fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let group=vec2<u32>(floor((input.uv+vec2<f32>(8.0))/64.0));
     let uv=input.uv-64.0*vec2<f32>(group);
@@ -557,6 +575,11 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         aeration=clamp(0.14*foam+0.88*lather,0.0,1.0);
         let shadow=0.56+0.44*light_through;
         col=mix(col,light*(0.72+0.26*bead)*vec3<f32>(0.89,0.96,1.0)*shadow,aeration);
+    }
+    if square && detail>0.0 {
+        let energy=select(0.0,activity,perturb>0.0);
+        let exposure=light*(0.36+0.64*light_through);
+        col=block_paint(col,exposure,ripples,energy,aeration,detail);
     }
     if offshore {
         // Depth and material come from the live offshore survey. A wet
