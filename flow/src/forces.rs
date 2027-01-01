@@ -18,6 +18,9 @@ type Pos = [i32; 3];
 type Water = BTreeMap<Pos, u8>;
 const MAX_VISITS: usize = 128;
 
+mod current;
+pub(crate) use current::Currents;
+
 // Only the most recent four-tick interval, owned by this simulation.
 #[derive(Default)]
 pub struct Hazards(Vec<u128>);
@@ -50,7 +53,7 @@ struct Hull {
 
 // The stock boat's server handle accepts impulses but rejects set_rotation.
 // Sample the moving pressure gradient at opposite edges and resolve it into
-// side slip and heave. No rotation packets, rider teleports or cosmetic rolls.
+// side slip and heave. The current module turns unoccupied hulls separately.
 fn hull(water: &Water, previous: &Water, [min, max]: [[f64; 3]; 2]) -> Hull {
     let mut motion = Hull::default();
     let mid = [
@@ -213,8 +216,9 @@ pub fn pressure(h: &dyn ServerHost, e: &mut ExplosionKnockbackEvent<'_>, sim: &S
     );
 }
 
-// Two volume snapshots cannot recover exact face fluxes. Only infer motion
-// between a local loss and a matching gain. An isolated source has no direction.
+// Pressure through a distant pipe, apertures and surge fronts can transfer
+// volume outside the face sweep. Only infer these from matching changes
+// where the solver did not already report movement.
 fn transfer(water: &Water, previous: &Water, p: Pos) -> [f64; 3] {
     let change = |q| f64::from(units(water, q)) - f64::from(units(previous, q));
     let here = change(p);
@@ -276,7 +280,12 @@ impl Contact {
 
 // Sample at the body's centre line. An adjacent water cell outside the dry
 // bank must never accelerate someone walking next to the channel.
-fn contact(water: &Water, previous: &Water, bounds: [[f64; 3]; 2]) -> Option<Contact> {
+fn sample(
+    water: &Water,
+    previous: &Water,
+    currents: &Currents<'_>,
+    bounds: [[f64; 3]; 2],
+) -> Option<Contact> {
     let [min, max] = bounds;
     if !(0..3)
         .all(|i| min[i].abs() <= 30_000_000.0 && max[i].abs() <= 30_000_000.0 && min[i] < max[i])
@@ -308,8 +317,11 @@ fn contact(water: &Water, previous: &Water, bounds: [[f64; 3]; 2]) -> Option<Con
         }
         let share = overlap / height;
         wet.fraction += share;
-        if !previous.is_empty() {
-            for (v, flow) in wet.velocity.iter_mut().zip(transfer(water, previous, p)) {
+        if !previous.is_empty() || currents.moving() {
+            let velocity = currents
+                .velocity(p, water, previous)
+                .unwrap_or_else(|| transfer(water, previous, p));
+            for (v, flow) in wet.velocity.iter_mut().zip(velocity) {
                 *v += flow * share;
             }
         }
@@ -412,6 +424,7 @@ pub fn apply(
     level: LevelRef,
     water: &Water,
     previous: &Water,
+    currents: &Currents<'_>,
     options: u16,
     hazards: &mut Hazards,
 ) {
@@ -419,9 +432,10 @@ pub fn apply(
     if options == 0 || water.is_empty() {
         return;
     }
-    let moving = !previous.is_empty()
-        && options & (CURRENTS | UNDERTOW | ROCKING | CAPSIZE | DROWNING) != 0
-        && water != previous;
+    let moving = currents.moving()
+        || (!previous.is_empty()
+            && options & (CURRENTS | UNDERTOW | ROCKING | CAPSIZE | DROWNING) != 0
+            && water != previous);
     if options & (BOATS | FLOAT | SINK) == 0 && !moving {
         return;
     }
@@ -457,7 +471,7 @@ pub fn apply(
         let Some(bounds) = e.bounding_box(host) else {
             continue;
         };
-        let Some(wet) = contact(water, previous, bounds) else {
+        let Some(wet) = sample(water, previous, currents, bounds) else {
             continue;
         };
         if e.is_passenger(host) == Some(true)
@@ -476,6 +490,9 @@ pub fn apply(
             && let Some(player) = host.living(e).and_then(|living| living.player(host))
         {
             hazards.0.push(player.uuid());
+        }
+        if matches!(body, Body::Boat) {
+            currents.steer(host, e, bounds, v, water, previous);
         }
         let boat = moving && matches!(body, Body::Boat) && options & (ROCKING | CAPSIZE) != 0;
         let mut delta = impulse(wet, body, v, options);
@@ -506,6 +523,10 @@ pub fn apply(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn contact(water: &Water, previous: &Water, bounds: [[f64; 3]; 2]) -> Option<Contact> {
+        sample(water, previous, &Currents::default(), bounds)
+    }
 
     #[test]
     fn a_crossing_crest_rocks_the_hull_but_still_water_and_dry_banks_do_not() {

@@ -129,6 +129,7 @@ def instance(
             # state. Headless clients only receive the simulation packet.
             or getattr(args, "boats", False)
             or getattr(args, "swimmers", False)
+            or (getattr(args, "dam_boat", False) and label == "visit")
             or (args.permissions and label == "reload" and kind == PLAYERS[1])
         )
         width, height = getattr(args, "capture_size", (960, 540))
@@ -300,6 +301,11 @@ def main():
         help="dedicated boat load, restart, capsize and recovery test",
     )
     parser.add_argument(
+        "--dam-boat",
+        action="store_true",
+        help="observe an unoccupied boat during the two-player showcase gate test",
+    )
+    parser.add_argument(
         "--resume-capsize",
         type=lambda p: Path(p).resolve(),
         help="with --boats, retest both clicks on a copy of a stopped --boats output",
@@ -329,6 +335,8 @@ def main():
         parser.error("the dedicated test requires --server and --config")
     if args.swimmers and (args.showcase or args.lan or args.permissions or args.boats):
         parser.error("--swimmers requires a fresh dedicated test with no other scenarios")
+    if args.dam_boat and (not args.showcase or args.lan or args.boats):
+        parser.error("--dam-boat runs only with the dedicated --showcase gate test")
     if args.panel and not args.permissions:
         parser.error("--panel requires --permissions on a disposable showcase")
     if args.graphs and not args.permissions:

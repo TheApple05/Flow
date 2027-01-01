@@ -48,7 +48,7 @@ def read_state(c):
     return dict(values, remote="Flow distant" in row)
 
 
-def resumed(c, g, report):
+def resumed(c, g, report, *, dam_boat=False):
     visit((c, g), "lab", 30)
     server = c.status()
     require(server["units"] == 800, "resumed lab mass")
@@ -65,6 +65,10 @@ def resumed(c, g, report):
     report["gauge"] = feedback(c, "sample -105 65 18", "Flow gauge")
     report["dam_live"] = "loaded=true" in report["gauge"]
     require(report["dam_live"], "missing dam instance after rejoin")
+    if dam_boat:
+        from flow_boats import dam_pose
+
+        report["dam_boat"] = dam_pose(g)
     visit((c, g), "cove", 26)
     report["shore"] = run.status(c)
 
@@ -285,6 +289,7 @@ def check_tray(c, g, out):
 
 def exercise(args, report, instance, connected):
     report["world_sha256"] = install(args.showcase, args.output / "session/world")
+    dam_boat = getattr(args, "dam_boat", False)
     with instance(args, "cove", "server"):
         with connected(args, "visit") as (c, g):
             c.call("wait", 64)
@@ -294,7 +299,15 @@ def exercise(args, report, instance, connected):
                 report["guest"]["step"] >= report["host"]["step"],
                 "server clock moved backwards",
             )
-            report["gates"] = run.gates(c, g)
+            track = None
+            if dam_boat:
+                from flow_boats import dam_travel, observe_dam
+
+                poses = report["dam_boat"] = []
+                track = observe_dam(c, g, args.output, poses)
+            report["gates"] = run.gates(c, g, observe_dam=track)
+            if dam_boat:
+                report["dam_travel"] = dam_travel(poses)
             visit((g, c), "dam", 50)
             prior = read_state(c)
             # Natural unload time is engine-dependent. Measure it, never assume
@@ -312,14 +325,14 @@ def exercise(args, report, instance, connected):
             )
             print("Two gate sites and distant observations", report["away"], flush=True)
         with connected(args, "return") as (c, g):
-            resumed(c, g, report.setdefault("rejoined", {}))
+            resumed(c, g, report.setdefault("rejoined", {}), dam_boat=dam_boat)
             if "shelves" in report["host"]:
                 hold_water(c, g, report.setdefault("tray", {}))
     if "tray" in report:
         path = args.output / "session/world/horizon-mod-data/flow/shore.bin"
         report["tray"]["disk"] = read_shore(path.read_bytes(), shelf=INTERIOR)
     with instance(args, "disk", "server"), connected(args, "reload") as (c, g):
-        resumed(c, g, report.setdefault("restarted", {}))
+        resumed(c, g, report.setdefault("restarted", {}), dam_boat=dam_boat)
         if "tray" in report:
             check_tray(c, g, report["tray"])
         require(
@@ -337,6 +350,10 @@ def exercise(args, report, instance, connected):
             report["permissions"] = authority(
                 c, g, getattr(args, "graphs", False), getattr(args, "panel", False)
             )
+        if dam_boat:
+            travel = report["dam_travel"]
+            require(travel["downstream_blocks"] > 0.15, "boat did not drift downstream")
+            require(travel["heading_change_degrees"] > 0.3, "no measurable turn at the dam")
         print(
             "Paired restart passed. Distant steps observed",
             report["distant_verified"],

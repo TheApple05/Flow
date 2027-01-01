@@ -83,6 +83,50 @@ def motion(c, fields=("Pos", "Motion", "Rotation")):
     return row
 
 
+def dam_pose(c):
+    """Read the server's boat. Client blocks and pictures are separate measurements."""
+    at = motion(c, ("Pos", "Rotation"))
+    require(
+        len(at.get("Pos", ())) == 3
+        and len(at.get("Rotation", ())) == 2
+        and all(math.isfinite(v) for values in at.values() for v in values),
+        f"missing dam boat or incomplete pose {at}",
+    )
+    return at
+
+
+def observe_dam(c, g, folder, snapshots):
+    """Return a gate observer that keeps using the two real operators."""
+
+    def record(step):
+        if step == 0:
+            for client, x, y, z in ((c, -91.5, 70.4, 24.5), (g, -95.0, 70.3, 11.5)):
+                client.command(f"tp @s {x} {y} {z}")
+                client.call("wait", 8)
+                client.call("look-at", -97.4, 67.0, 18.2)
+            c.command("summon minecraft:oak_chest_boat -96.5 66.1 18.5")
+            c.call("wait", 24)
+        at = dam_pose(c)
+        snapshots.append(at)
+        for client, name in ((c, "near"), (g, "far")):
+            client.call("screenshot", folder / f"sluice-{step}-{name}.png")
+        print("Gate boat", step, at, flush=True)
+
+    return record
+
+
+def dam_travel(poses):
+    """Does the hull respond to the release, beyond resting contact on gravel?"""
+    x = poses[0]["Pos"][0]
+    yaw = poses[0]["Rotation"][0]
+    return {
+        "downstream_blocks": max(p["Pos"][0] - x for p in poses),
+        "heading_change_degrees": max(
+            abs((p["Rotation"][0] - yaw + 180) % 360 - 180) for p in poses
+        ),
+    }
+
+
 def broadside(entity):
     """Aim the same radius-two pulse across both supports on one rail.
 

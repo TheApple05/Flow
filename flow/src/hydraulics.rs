@@ -65,6 +65,18 @@ fn head(p: Pos, units: u8) -> i64 {
 /// Advance one tick. The input contains only wet cells with amounts 1..=8.
 /// A cell outside the active region is left untouched, even if it is wet.
 pub fn step(water: &mut BTreeMap<Pos, u8>, open: &BTreeSet<Pos>, phase: u64) {
+    transport(water, open, phase, |_, _, _| {});
+}
+
+/// Observe the actual face transfers without changing sweep order or volume.
+/// A pressure correction may connect distant endpoints. It has no known
+/// direction in the intervening cells, so report only adjacent endpoints.
+pub fn transport(
+    water: &mut Water,
+    open: &BTreeSet<Pos>,
+    phase: u64,
+    mut observe: impl FnMut(Pos, Pos, u8),
+) {
     // Array keys sort bottom first within each vertical column. A falling
     // parcel moves at most one block even when several cells above it follow.
     let mut active: Vec<_> = water.keys().copied().filter(|p| open.contains(p)).collect();
@@ -74,6 +86,7 @@ pub fn step(water: &mut BTreeMap<Pos, u8>, open: &BTreeSet<Pos>, phase: u64) {
             let units = amount(water, p).min(FULL - amount(water, down));
             if units != 0 {
                 transfer(water, p, down, units);
+                observe(p, down, units);
             }
         }
     }
@@ -93,7 +106,7 @@ pub fn step(water: &mut BTreeMap<Pos, u8>, open: &BTreeSet<Pos>, phase: u64) {
     }
     active.clear();
     active.extend(wet.iter().copied());
-    equalize_pressure(water, open, wet, phase);
+    equalize_pressure(water, open, wet, phase, &mut observe);
 
     // Equalize locally across each exposed face. Alternate the sweep and
     // rotate outgoing faces so a symmetric spill has no permanent first side.
@@ -113,6 +126,7 @@ pub fn step(water: &mut BTreeMap<Pos, u8>, open: &BTreeSet<Pos>, phase: u64) {
             let units = (here.saturating_sub(there) / 2).min(2);
             if units != 0 {
                 transfer(water, p, q, units);
+                observe(p, q, units);
                 here -= units;
             }
         }
@@ -120,6 +134,7 @@ pub fn step(water: &mut BTreeMap<Pos, u8>, open: &BTreeSet<Pos>, phase: u64) {
             && let Some(q) = spill(water, open, p, phase)
         {
             transfer(water, p, q, 1);
+            observe(p, q, 1);
         }
     }
 }
@@ -128,7 +143,13 @@ pub fn step(water: &mut BTreeMap<Pos, u8>, open: &BTreeSet<Pos>, phase: u64) {
 // pipe. Route one additional pulse per connected wet body, from its highest
 // surface to its lowest available outlet. A dry face is a terminal, never
 // part of the pressure path. A falling jet cannot pressurize the pool below.
-fn equalize_pressure(water: &mut Water, open: &BTreeSet<Pos>, mut wet: BTreeSet<Pos>, phase: u64) {
+fn equalize_pressure(
+    water: &mut Water,
+    open: &BTreeSet<Pos>,
+    mut wet: BTreeSet<Pos>,
+    phase: u64,
+    observe: &mut impl FnMut(Pos, Pos, u8),
+) {
     let mut stack = Vec::new();
     while let Some(start) = wet.pop_first() {
         let mut source = start;
@@ -158,6 +179,12 @@ fn equalize_pressure(water: &mut Water, open: &BTreeSet<Pos>, mut wet: BTreeSet<
             }
         }
         if let Some(to) = outlet {
+            let mut send = |water: &mut Water, n| {
+                transfer(water, source, to, n);
+                if (0..3).map(|i| source[i].abs_diff(to[i])).sum::<u32>() == 1 {
+                    observe(source, to, n);
+                }
+            };
             let difference = high - low;
             if difference >= 2 {
                 // Half the head difference prevents overshoot. Never drain
@@ -166,7 +193,7 @@ fn equalize_pressure(water: &mut Water, open: &BTreeSet<Pos>, mut wet: BTreeSet<
                 let units = units
                     .min(amount(water, source))
                     .min(FULL - amount(water, to));
-                transfer(water, source, to, units);
+                send(water, units);
             } else if difference == 1
                 && !water.contains_key(&to)
                 && spill(water, open, source, phase).is_none()
@@ -174,7 +201,7 @@ fn equalize_pressure(water: &mut Water, open: &BTreeSet<Pos>, mut wet: BTreeSet<
             {
                 // At a riser's rim the last eighth can advance level across
                 // the pipe, provided it has a downhill exit on the far side.
-                transfer(water, source, to, 1);
+                send(water, 1);
             }
         }
     }

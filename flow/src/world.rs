@@ -554,6 +554,7 @@ impl Simulation {
                 level,
                 &self.last,
                 &self.last,
+                &crate::forces::Currents::default(),
                 r.effects,
                 &mut self.hazards,
             );
@@ -683,7 +684,10 @@ impl Simulation {
         let (source_in, source_out) = crate::basin::exchange(r, &open, &mut water);
         let supply = exchange.supplied + source_in;
         let outflow = exchange.returned + source_out;
-        hydraulics::step(&mut water, &open, self.ticks / 4);
+        let mut currents = crate::forces::Currents::new(r);
+        hydraulics::transport(&mut water, &open, self.ticks / 4, |a, b, n| {
+            currents.observe(a, b, n)
+        });
         crate::aperture::pass(
             replacement.as_deref().unwrap_or(&self.basin.openings),
             &mut water,
@@ -732,7 +736,15 @@ impl Simulation {
             self.basin.freeze(p);
             self.geometry = None;
         }
-        crate::forces::apply(h, level, &water, &self.last, r.effects, &mut self.hazards);
+        crate::forces::apply(
+            h,
+            level,
+            &water,
+            &self.last,
+            &currents,
+            r.effects,
+            &mut self.hazards,
+        );
         self.supplied += supply;
         self.returned += outflow;
         self.still =

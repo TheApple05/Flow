@@ -379,7 +379,7 @@ def exercise(c, report):
     )
 
 
-def gates(c, guest=None):
+def gates(c, guest=None, *, observe_dam=None):
     out = {}
     for place, box, wall, total, aperture, opening, closing in [
         ("dam", DAM, -99, 4488, (-99, 69, 18), "open", "close"),
@@ -400,6 +400,8 @@ def gates(c, guest=None):
             if p[0] != wall and not v.startswith("water")
         }
         observations = out[place] = []
+        if place == "dam" and observe_dam:
+            observe_dam(0)
         for action, ticks, actor in [
             (opening, 36, guest or c),
             (closing, 28, c),
@@ -443,6 +445,8 @@ def gates(c, guest=None):
                 "steps": server["steps"],
             }
             observations.append(row)
+            if place == "dam" and observe_dam:
+                observe_dam(len(observations))
             print(place, row, flush=True)
     return out
 
