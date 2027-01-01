@@ -2989,17 +2989,24 @@ mod tests {
 
     #[test]
     fn channel_codes_match_rounding_at_every_encoding_boundary() {
-        // The Windows GNU runtime rounded the f32 just below 0.5 to
-        // one. Widen the input before computing the reference so a
-        // half-unit increment cannot erase that bit in the oracle.
-        let nearest = |v: f32, upper: u32| f64::from(v).round().clamp(0., f64::from(upper)) as u32;
+        // The Windows GNU build lowers even a widened round() here to
+        // roundf. Use exact code boundaries, independent of that routine
+        // and of the renderer's integer shift. Ties select the upper code.
+        let thresholds: [f32; 255] = std::array::from_fn(|i| i as f32 + 0.5);
+        let nearest = |v: f32, upper: u32| {
+            thresholds[..upper as usize].partition_point(|&edge| edge <= v) as u32
+        };
         assert_eq!(nearest(0.5f32.next_down(), 7), 0);
         assert_eq!(nearest(0.5, 7), 1);
         for max in [7u32, 31, 255] {
             for n in 0..=max {
                 let half = n as f32 + 0.5;
                 for value in [half.next_down(), half, half.next_up(), n as f32, -half] {
-                    assert_eq!(quantize(value, max), nearest(value, max));
+                    assert_eq!(
+                        quantize(value, max),
+                        nearest(value, max),
+                        "value={value:?} limit={max}"
+                    );
                 }
             }
             for value in [f32::NEG_INFINITY, -0., 0., f32::INFINITY, f32::NAN] {
