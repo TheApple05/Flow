@@ -1,0 +1,13 @@
+
+running 3 tests
+test shore::view::banks::tests::a_missing_or_distant_frame_does_not_paint_a_bank_on_return ... ok
+test shore::view::banks::tests::stone_holds_a_waterline_longer_than_glass_and_a_removed_wall_holds_none ... ok
+test shore::view::tests::inspect_played_state ... step 0: 87 menisci, 1 stains
+step 60: 96 menisci, 30 stains
+step 120: 98 menisci, 38 stains
+step 180: 95 menisci, 36 stains
+step 237: 95 menisci, 34 stains
+80 views, 80 with high marks, 7634 contact strips and 2493 wall stains
+ok
+
+test result: ok. 3 passed; 0 failed; 0 ignored; 0 measured; 54 filtered out; finished in 1.28s

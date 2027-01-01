@@ -6,6 +6,9 @@ use crate::surf::{FREE, H, LANES, N, W};
 use mod_api::*;
 use std::sync::{LazyLock, Mutex};
 
+#[path = "banks.rs"]
+mod banks;
+
 const ID: &str = "flow:shore";
 const TRACK: usize = 256;
 pub struct Receive;
@@ -69,6 +72,7 @@ impl IPayloadHandler for Receive {
                 && now.step > p.step
                 && now.step - p.step <= if p.distant || now.distant { 20 } else { 8 }
         });
+        c.mesh.banks.see(&now);
         c.frame = Some(Frame {
             now,
             prev,
@@ -133,6 +137,7 @@ pub fn clear() {
         c.terrain = None;
         c.submitted = 0;
         c.mesh.bubbles = Default::default();
+        c.mesh.banks = Default::default();
         c.light.clear();
         c.replacement = None;
         c.optics = None;
@@ -516,6 +521,7 @@ struct Mesh {
     observation: Option<([i32; 3], u64)>,
     alpha: f32,
     bubbles: super::bubbles::Cloud,
+    banks: banks::Banks,
     sheet: usize,
     rims: Vec<[Rim; 4]>,
     cell: Vec<Sample>,
@@ -1016,6 +1022,10 @@ impl Mesh {
         self.ledges(frame, mat, alpha, wet_edges);
         self.fall(frame, mat, alpha);
         self.air(frame, mat, alpha);
+        if wet_edges {
+            self.banks
+                .draw(&self.cell, &self.rims, mat, &mut self.quads);
+        }
     }
 
     fn air(&mut self, frame: &Frame, mat: Material, alpha: f32) {
@@ -1740,7 +1750,7 @@ mod tests {
             assert!(underwater(&p, outside, fx, None).is_none());
         }
     }
-    fn water_scene() -> (Frame, Material) {
+    pub(super) fn water_scene() -> (Frame, Material) {
         let make = |y: f32| Picture {
             distant: false,
             gravity: 1.,

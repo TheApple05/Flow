@@ -102,6 +102,40 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let lens=mix(vec3<f32>(0.037,0.27,0.31)*light,mist,0.34+0.56*ring-0.19*f.y);
         return PipelineSurface(vec4<f32>(lens+shine*light,0.43+0.35*ring+0.2*shine),input.position);
     }
+    if kind==3u && local.x>=41.5 {
+        // Reserve two narrow UV bands outside the 32-column ground sheet.
+        // One hugs the bank. The other folds the water up toward the stone.
+        let glass=abs(info.x-0.60)<0.09;
+        let soil=abs(info.x-0.20)<0.09;
+        let view=abs(dot(geom,face));
+        let film=mix(vec3<f32>(0.006,0.014,0.019),vec3<f32>(0.093,0.22,0.25),
+                     0.28+0.38*pow(1.0-view,3.0));
+        if local.x>43.5 {
+            let y=clamp(p.y,0.0,1.0);
+            let bent=normalize(geom+vec3<f32>(0.0,1.4*(1.0-y),0.0));
+            let spark=pow(max(0.0,dot(reflect(-face,bent),sun)),48.0)*(1.0-storm);
+            let line=smoothstep(0.53,0.96,y);
+            let cloudy=select(0.0,info.z,(effects&1u)!=0u);
+            let color=mix(film*light,mist,0.14+0.48*line+0.21*cloudy)+0.66*spark*light;
+            return PipelineSurface(vec4<f32>(color,age*(0.10+0.42*line+0.30*spark)),input.position);
+        }
+        // A cutout or missing wall must show through even if a higher
+        // solid block in this column was present at the last observation.
+        if depth*max(view,0.12)>0.029 || view<0.028 {discard;}
+        let u=p.x-42.0+info.y*13.0;
+        let down=(1.0-clamp(p.y,0.0,1.0))*max(0.04,info.z*8.0);
+        let edge=cove_noise(vec2<f32>(11.0*u,1.72*down));
+        let trails=cove_noise(vec2<f32>(u*43.0+0.73*edge,down*2.9));
+        let run=smoothstep(0.63,0.90,trails+0.18*edge);
+        let retained=smoothstep(0.0,0.29,age+0.32*run-0.32*edge);
+        let border=1.0-smoothstep(0.0,0.046,down);
+        let sheen=pow(1.0-view,3.0)+0.14*border;
+        let tint=mix(film,vec3<f32>(0.50,0.74,0.87),0.19*sheen+0.12*run)*light;
+        let darkness=select(0.33,0.45,soil);
+        let opacity=age*retained*(select(darkness,0.07,glass)+0.21*run+0.19*border);
+        if opacity<0.02 {discard;}
+        return PipelineSurface(vec4<f32>(tint,opacity),input.position);
+    }
     if kind==3u {
         let edging=cove_noise(p*3.2);
         let q=fract(p);

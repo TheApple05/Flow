@@ -1,0 +1,11 @@
+# The line a wave leaves on the bank
+
+[Surface contacts](../../Flow.md#22-contact-with-minecraft-blocks) · [Client history](../../flow/src/shore/banks.rs) · [Shader](../../flow/assets/flow/shaders/pipeline/shore.wgsl)
+
+Stand beside a rock at the inlet, wait for a wave to rise and look at the rock as the water drops. A narrow curved reflection should connect the surface to the block. The wet side should hold its last observed high point above the receding water. Toggle **Wet edges** or use `/flowstyle effect wetness false` to compare. Place a block of glass alongside the stone. Try the same wave and remove the blocks while the water is moving.
+
+The client tracks incoming water samples by cell and side. A dry, raised neighbour can retain the line while its material and elevation match. Stone dries over 420 simulation steps and glass over 130. Those are appearance choices. The [contact grid](../../flow/src/film.rs) separately accounts for real water in rain, beads, pores, runoff and vapor. No additional mass, block writes, messages or save data are introduced by the drawing history. A distant observation or a gap of over 20 steps clears the history.
+
+We replayed a cliff and pool from the [saved shelf intervention](spillways.md). The [isolated test](banks.txt) collected the same strip corners sent to the shader at each three-step observation. All 80 views had at least one high mark. Over the run the test counted 7,634 contacts and 2,493 residual marks, including repeated observations. It checked for finite positions, positive heights, vertical edges and a maximum of 260 extra faces per observation at the tested setting. Separate cases compare stone and glass, remove a block, cross the ends of a row and invalidate missing observations.
+
+The surface shader passed Naga validation. The test used in-memory quad coordinates without a graphics device. It leaves material response, clipping at grazing angles, the appearance of the contact in motion and GPU cost open. The shader checks scene depth at the wall to reject missing surfaces. The wall material comes from the upper surface of the adjacent column. A stack of different blocks can need different treatments along its height. The history is local to the current observation and cannot restore a previous session's wet line.
