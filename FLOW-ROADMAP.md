@@ -4,7 +4,9 @@
 
 **Current release · [0.1.0-alpha.3](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3) · Experimental**
 
-**In development · [Cascade Cove trials](flow-proof/cove/README.md) · [Development branch](https://github.com/TheApple05/Flow/tree/develop/cascade-cove)**
+**In development · [Cascade Cove trials](flow-proof/cove/README.md) · [Current work](https://github.com/TheApple05/Flow/tree/develop/living-water) · [First circuit](https://github.com/TheApple05/Flow/tree/develop/cascade-cove)**
+
+The [next build candidate](https://github.com/TheApple05/Flow/tree/6047e81b8eb3f885b560981140dfeff2f3b1b6c8) adds [separate pools on high ledges](flow-proof/cove/README.md#pools-above-the-shore), a camera crossing that follows the rendered surface, an optics switch and [protection for existing streams](flow-proof/cove/legacy-streams.md). Isolated tests cover conservation, transfer, migration and body contact. The next in-game check uses two players to capture a falling stream on a stone shelf, restart the server, and remove the shelf. See [the test procedure](tools/flow_cove_server.py).
 
 The [first packaged showcase circuit](flow-proof/cove/integrated.json) ran on the stock native SDK. All nine locations, the camera tours and both gates worked. A midair shelf moved the waterfall impact by 63.44 blocks. The sealed restart kept 13,990,239 units. Renderer work, wider physics coverage, candidate multiplayer, installation and performance checks remain open.
 

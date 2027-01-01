@@ -12,6 +12,8 @@ from pathlib import Path
 
 from flow_basin import Client, require, setup, sides, volume
 
+ACTIVE = ("flow", "simulation", "geometry")
+
 
 def working_set(process):
     """Read the Windows client's current and high-water resident bytes."""
@@ -92,9 +94,18 @@ def cove(c, mode, quality):
     if mode == "disabled":
         c.command("flow disable")
         c.command("flowstyle off")
-    elif mode == "flow":
-        c.command("flowstyle smooth")
+    elif mode in ACTIVE:
+        from flow_take import settings
+
+        style = "off" if mode == "simulation" else "smooth"
+        c.command("flowstyle " + style)
         c.command("flowstyle quality " + quality)
+        if mode == "geometry":
+            c.command("flowstyle effect optics false")
+        require(
+            settings(c) == (style, quality, mode != "geometry"),
+            "wrong Cove presentation",
+        )
     c.call("wait", 100)
     require(
         c.call("state")["player"]["block_pos"] == [8, 65, 18], "cove camera mismatch"
@@ -103,7 +114,7 @@ def cove(c, mode, quality):
         from flow_review import feedback
 
         feedback(c, "surf", "paused")
-    if mode == "flow":
+    if mode in ACTIVE:
         start = status(c)
         require(start["impacts"] > 0, "no working curtain")
         return start
@@ -173,7 +184,7 @@ def trial(args, mode, run):
         "maxFps:260\nenableVsync:false\nrenderDistance:4\n"
     )
     sock = str(folder / "control.sock")
-    wasm = args.wasm if mode in ("disabled", "flow") else None
+    wasm = args.wasm if mode == "disabled" or mode in ACTIVE else None
     exe = {
         "stock": args.stock,
         "baseline": args.baseline,
@@ -187,6 +198,7 @@ def trial(args, mode, run):
         "mode": mode,
         "scenario": "cove" if args.showcase else "gate",
         "quality": args.quality,
+        "seconds_per_window": args.seconds,
         "loader": "stock" if mode == "stock" else ("wasm" if wasm else "native"),
     }
     if wasm:
@@ -301,7 +313,7 @@ def trial(args, mode, run):
             if os.name == "nt":
                 result["memory"] = working_set(proc)
             if args.showcase:
-                if mode == "flow":
+                if mode in ACTIVE:
                     from flow_cove_run import status
 
                     after = result["after"] = status(c)
@@ -366,9 +378,18 @@ def main():
         help="include the earlier native Flow client in every gate rotation",
     )
     p.add_argument(
-        "--single", choices=["disabled", "flow", "stock"], help="test one condition"
+        "--single", choices=["disabled", "stock", *ACTIVE], help="test one condition"
+    )
+    p.add_argument(
+        "--split",
+        action="store_true",
+        help="include simulation with stock graphics and with unshaded geometry in each Cove rotation",
     )
     args = p.parse_args()
+    if (args.single in ("geometry", "simulation") or args.split) and not args.showcase:
+        p.error("the additional presentation controls require --showcase")
+    if args.split and (args.empty or args.single):
+        p.error("use --split only with a complete rotation")
     if args.quality != "auto" and not args.showcase:
         p.error("use --showcase to qualify a specific Cove preset")
     if args.empty and args.wasm or args.empty and args.single:
@@ -383,6 +404,8 @@ def main():
     order = ["empty"] if args.empty else ["stock", "disabled", "flow"]
     if args.control:
         order.insert(1, "empty")
+    if args.split:
+        order.extend(["simulation", "geometry"])
     if args.baseline:
         order.append("baseline")
     if args.single:

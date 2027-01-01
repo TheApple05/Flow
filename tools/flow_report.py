@@ -19,13 +19,16 @@ for filename in sys.argv[1:]:
                 value.get("scenario", "gate"),
                 value.get("quality", "auto"),
                 value.get("world_sha256"),
+                value.get("seconds_per_window"),
                 json.dumps(value.get("graphics"), sort_keys=True),
             )
         )
 if len(conditions) != 1 or set(records.get("stock", {})) != set(range(1, 6)):
     raise ValueError("require one setup with the same map and five stock trials")
-scenario, quality, world, graphics = conditions.pop()
+scenario, quality, world, seconds, graphics = conditions.pop()
 print(f"{scenario}  preset {quality}  map {world or 'generated'}")
+if seconds is not None:
+    print(f"{seconds} seconds per window")
 for scene in ("clear", "storm") if scenario == "cove" else ("closed", "opening"):
     print(scene)
     for name, runs in records.items():

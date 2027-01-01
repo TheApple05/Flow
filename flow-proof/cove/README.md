@@ -99,6 +99,8 @@ On an enabled shore, hold a single plain empty bucket in the main hand and leave
 
 ## Repeatable footage and timing
 
+For the Cove, `--split` adds two performance controls to the normal rotation. The **simulation** run keeps server physics and replication active and switches the client to stock graphics. The **geometry** run draws the same water with fixed light and no optical detail. Both must record a live curtain, continuing impacts, rain and network traffic. Use the **flow** run with the full presentation to judge play performance. Each window records its duration and the report rejects mixed settings. The raw clips and counters are independent evidence.
+
 Open a fresh copy for each comparison. The [camera table](../../tools/flow_take.py) uses world coordinates and look targets so the same composition can be compared on stock, with Flow disabled and with each style. The first integrated trial showed continuous bright strands in the fall, a broad white patch at the rocks and little moving light below. Those observations set the following checks.
 
 | View | What to follow at normal speed | Reference |
