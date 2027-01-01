@@ -21,7 +21,7 @@ VIEWS = {
     "channel": ((2.8, 65.1, 10.9), (0.0, 68.0, -9.6)),
     "impact": ((1.7, 59.8, 0.4), (0.0, 61.5, -6.4)),
     "shelf": ((8.5, 123.5, 0.5), (0.0, 125.0, -8.0)),
-    "waterline": ((-4.5, 62.05, 12.5), (1.0, 64.0, -8.0)),
+    "waterline": ((1.5, 61.42, 16.5), (1.0, 64.0, -8.0)),
     "below": ((2.5, 59, 17.5), (0.0, 63.0, 3.0)),
     "gravel": ((2.5, 59.8, 17.5), (-1.0, 57.5, 11.0)),
     "window": ((2.5, 59.0, 17.5), (1.0, 65.5, 14.0)),
@@ -29,6 +29,27 @@ VIEWS = {
     "crest": ((-3.5, 63.2, 11.4), (1.0, 63.0, 27.0)),
     "cliffs": ((12.0, 78.0, 36.0), (0.0, 112.0, -11.0)),
 }
+
+
+def view_clearance(c, point):
+    """Reject spectator views in walls, including the edge of the near plane."""
+    from math import floor
+
+    x, y, z = point
+    here = c.call("state")["player"]["block_pos"]
+    require(here == [floor(a) for a in point], f"camera did not reach {point}, at {here}")
+    box = (floor(x - .16), floor(y + 1.44), floor(z - .16),
+           floor(x + .16), floor(y + 1.80), floor(z + .16))
+    cells = c.blocks(box)
+    count = (box[3] + 1 - box[0]) * (box[4] + 1 - box[1]) * (box[5] + 1 - box[2])
+    # horizon-ctl returns only non-air cells of this loaded box.
+    visible = {s.split("[")[0] for s in cells.values()}
+    if len(cells) < count:
+        visible.add("air")
+    clear = {"air", "cave_air", "water", "bubble_column", "seagrass", "tall_seagrass",
+             "kelp", "kelp_plant"}
+    require(not visible - clear, f"blocked view at {point} by {sorted(visible - clear)}")
+    return sorted(visible)
 
 
 def record(c, opts, report):
@@ -141,6 +162,7 @@ def capture(c, opts, report):
     c.call("look-at", *target)
     c.call("wait", 100)
     report.update(
+        eye_volume=view_clearance(c, start),
         view=opts.view,
         style=opts.style,
         quality=opts.quality,

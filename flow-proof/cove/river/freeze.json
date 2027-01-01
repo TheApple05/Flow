@@ -1,0 +1,158 @@
+{
+  "warm": {
+    "counters": {
+      "units": 64,
+      "supplied": 0,
+      "springs": 0,
+      "steps": 12,
+      "returned": 0,
+      "effects": 16399,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 6,
+      "frozen": 0,
+      "reserve": 0,
+      "coast_in": 0,
+      "coast_out": 0,
+      "sealed": 0,
+      "far": 0,
+      "far_sleep": 0,
+      "reunions": 0,
+      "managed": 0,
+      "ice": 0,
+      "thawed": 0
+    },
+    "ice": [
+      [
+        0,
+        146,
+        0
+      ]
+    ],
+    "water": 64
+  },
+  "cold": {
+    "counters": {
+      "units": 24,
+      "supplied": 0,
+      "springs": 0,
+      "steps": 44,
+      "returned": 0,
+      "effects": 15,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 11,
+      "frozen": 40,
+      "reserve": 0,
+      "coast_in": 0,
+      "coast_out": 0,
+      "sealed": 0,
+      "far": 0,
+      "far_sleep": 0,
+      "reunions": 0,
+      "managed": 0,
+      "ice": 40,
+      "thawed": 0
+    },
+    "ice": [
+      [
+        -1,
+        146,
+        -1
+      ],
+      [
+        -1,
+        146,
+        0
+      ],
+      [
+        -1,
+        146,
+        1
+      ],
+      [
+        0,
+        146,
+        -1
+      ],
+      [
+        0,
+        146,
+        0
+      ],
+      [
+        0,
+        146,
+        1
+      ]
+    ],
+    "water": 24
+  },
+  "replaced": {
+    "counters": {
+      "units": 24,
+      "supplied": 0,
+      "springs": 0,
+      "steps": 51,
+      "returned": 0,
+      "effects": 15,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 13,
+      "frozen": 40,
+      "reserve": 0,
+      "coast_in": 0,
+      "coast_out": 0,
+      "sealed": 0,
+      "far": 0,
+      "far_sleep": 0,
+      "reunions": 0,
+      "managed": 0,
+      "ice": 32,
+      "thawed": 0
+    },
+    "ice": [
+      [
+        -1,
+        146,
+        -1
+      ],
+      [
+        -1,
+        146,
+        0
+      ],
+      [
+        -1,
+        146,
+        1
+      ],
+      [
+        0,
+        146,
+        -1
+      ],
+      [
+        0,
+        146,
+        0
+      ],
+      [
+        0,
+        146,
+        1
+      ]
+    ],
+    "water": 24
+  },
+  "ok": true
+}

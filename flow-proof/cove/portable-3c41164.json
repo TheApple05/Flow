@@ -1,0 +1,8 @@
+{
+  "source": "3c411640d69467a0be4adba2bd98896103130b21",
+  "sha256": "e12ab833dcc61a2bdbf2bff970ed7c3db6fe7ff7c55ebe0967325f71d8d5d137",
+  "module": {
+    "sha512": "2e85ec8b0c9c191dbc8cbcaaddd12883bbf3daeb4ed84158acb01a1a941863c33f115421ccfe6ca2e2416b6c3ad5d80c3d6bffc52f71d0e03ba2d199eca7a028",
+    "toolchain": "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"
+  }
+}

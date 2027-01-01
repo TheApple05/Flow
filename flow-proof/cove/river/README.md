@@ -85,6 +85,8 @@ The lower feed at (12, 226, 0) kept its rate of two eighths per step across a fu
 
 [The first shallow walk](waders-stall.json) started with 2,379,776 units of water. Standing in the pool transferred six units to clothing. Holding the forward key from X −5.5 for at least 120 ticks left the player in block X −4, short of the test's X 1 target. The test stopped before it could verify the bank, armor or swimming. [The comparison](../../../tools/flow_waders.py) uses `--measure` for four walks with the same pool, comparing drag on, off, off and on. It records position, impulses and strides.
 
+[Four subsequent walks](waders-drag.json) used a one-block-deep lane with currents, tide, rain, waves and equipment load off. The player held forward for six ten-tick samples. With drag on, X advanced 0.891 and 1.131 blocks, with two strides each. With drag off, the middle walks reached 4.854 and 5.075 blocks with ten strides each. The server sent 17 and 21 pushes in the drag trials. Several client samples show negative X velocity while walking forward. All four walks conserved 2,379,776 units. The movement test remains open.
+
 ## Empty sections and a school of six
 
 Both packages used the same [0.2.0-alpha.4 source](install-9427297.json) on Horizon `0632bb9`. The [terrain run](../../../tools/flow_terrain.py) filled one cell, filled a 9 × 9 tank, switched to stock water and back, travelled 512 blocks and returned. The [habitat run](../../../tools/flow_habitat.py) cut and replaced a plant, compared fish with responses disabled, then disturbed the surface.
@@ -97,3 +99,28 @@ Both packages used the same [0.2.0-alpha.4 source](install-9427297.json) on Hori
 ¹ These are cumulative calls that skipped the water scan. Rebuilding the same dry section counts again. Both runs had zero unknown columns on return and zero final volume error. The samples end on different ticks. Compare state and conservation here. Frame cost requires a separate paired test.
 
 **Visual defect** · [Stock view](pool-stock_view.png) · [Flow on return](pool-returned.png). Looking down into this one-block pool should reveal the sandstone. Instead, the opaque surface hides the floor, and a straight seam divides the local shader from the rest of the water. The eight checks cover invalidation, water inventory and render calls. They missed this defect.
+
+## The cliff seen from under the water
+
+[First camera log](coast-4791743.json) · [Revised camera log](coast-3c41164.json) · [Client and server](install-3c41164.json) · [Portable build](../portable-3c41164.json)
+
+We took the same 15 views on two fresh copies of the public Cascade Cove world. Both native builds used unmodified Horizon `0632bb9`, Windows, Vulkan, 1024 × 576, seven chunks and a 24 FPS cap. The camera coordinates and weather commands match. The simulation continued, so individual waves and lighting phases differ. Every sample reported zero water error. Between the first and last cameras, the spring supplied 885 units per step over 955 steps on 0.2.0-alpha.3 and 939 on 0.2.0-alpha.5. See the save at the end of each log for water on shelves, in flight and in the pool.
+
+| Smooth, High at noon | 0.2.0-alpha.3 | 0.2.0-alpha.5 |
+| --- | --- | --- |
+| Looking up at the cliffs | [Dark angular faces](before-window.png) | [Sky and rippling edge](after-window.png) |
+| Facing the bed and plants | [Hard patches under the waves](before-below.png) | [Wider reflected detail](after-below.png) |
+| Facing the sea | [Bright line near the outlet](before-crest.png) | [Distant blue band and visible bed](after-crest.png) |
+| From the bank | [Curtain](before-curtain.png) | [Curtain and overflow](after-curtain.png) |
+
+![Cliffs and canopy visible from below the rippled surface](after-window.png)
+
+The dark polygons above the swimmer have receded. The view is still too uniformly turquoise at shallow angles. A [sharp boundary toward the sea](after-estuary.png) remains. Test the next terrain material there as well as in the shallow test tank.
+
+The [low side view](inside-stone.png) was invalid on both versions. Both saved worlds contain stone at the spectator's eye in block (−5, 63, 12). That explains the view through the terrain. Keep those frames out of comparisons of the waterline. The [capture tool](../../../tools/flow_take.py) now checks the eye volume before recording. Revisit the waterline at (1.5, 61.42, 16.5) looking toward (1, 64, −8).
+
+## Who owns the ice
+
+The [winter test](../../../tools/flow_thaw.py) started with one decorative ice block and eight full water cells on the native .5 build. In the [snowy plains](freeze.json), five cells froze. The 24 remaining liquid units plus 40 frozen units accounted for the original 64 eighths. We replaced one of those ice blocks with stone, then placed decorative ice there. This removed eight units from Flow's care.
+
+[After reopening](thaw.json), the four naturally frozen blocks still held 32 units. Warm conditions alone left them intact while the freeze control was off. With it back on, 32 units thawed and the tank reached 56 liquid units. Both decorative blocks survived. A later reading confirmed that nothing thawed twice.

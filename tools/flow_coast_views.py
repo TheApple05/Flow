@@ -13,7 +13,7 @@ from flow_cove_run import discharge, status
 from flow_cove_server import install
 from flow_loopback import PLAYERS, instance
 from flow_recovery import receipt
-from flow_take import VIEWS, settings
+from flow_take import VIEWS, settings, view_clearance
 from flow_water_check import read
 
 
@@ -48,9 +48,10 @@ def views(c, output, result):
             c.call("wait", 48)
             row = status(c)
             name = style + "-" + view
+            eye = view_clearance(c, position)
             c.call("screenshot", output / (name + ".png"))
             frames.append(dict(name=name, position=position, target=target, settings=actual,
-                               water=row))
+                               water=row, eye_volume=eye))
     last = [r["water"] for r in frames]
     result["continuous_steps"] = sum(discharge(a, b) for a, b in zip(last, last[1:]))
     require(all(r["edits"] == last[0]["edits"] for r in last), "unexpected volume edits")
