@@ -134,13 +134,6 @@ TRAY = (-5, 125, -10, 5, 126, -2)
 INTERIOR = (-4, 126, -9, 4, 126, -3)
 
 
-def shelf_volume(p):
-    row = feedback(p, "shelf " + " ".join(map(str, INTERIOR)), "Flow shelf ")
-    found = re.search(r"cells=(\d+) units=(\d+) fresh=(\d+)", row)
-    require(found is not None, "missing shelf inventory")
-    return dict(zip(("cells", "units", "fresh"), map(int, found.groups()), strict=True))
-
-
 def tray(players, expected):
     for c in players:
         cells = c.blocks(TRAY)
@@ -176,7 +169,7 @@ def hold_water(c, g, out):
     require(a["stored"] == b["stored"] and a["feed"] == b["feed"], "open boundary")
     # Perched counts the whole cliff, including other wet ledges.
     # Only this sealed volume must stay fixed across ticks and restarts.
-    here, there = out["selected"] = [shelf_volume(p) for p in (c, g)]
+    here, there = out["selected"] = [run.shelf_volume(p, INTERIOR) for p in (c, g)]
     require(here == there and here["units"] > 4096, "empty or leaking tray")
     require(here["units"] == here["fresh"], "seawater in a spring-fed tray")
     require(min(a["perched"], b["perched"]) >= here["units"], "bad ledge total")
@@ -195,14 +188,14 @@ def check_tray(c, g, out):
     for reading in (out["disk"], run.status(c), run.status(g)):
         for k in ("feed", "stored", "in", "out", "edits", "rain", "evap"):
             require(reading[k] == before[k], "changed sealed " + k)
-    restored = out["restored"] = [shelf_volume(p) for p in (c, g)]
+    restored = out["restored"] = [run.shelf_volume(p, INTERIOR) for p in (c, g)]
     for reading in [out["disk"]["selected"], *restored]:
         require(reading == out["selected"][0], "tray changed on disk or reload")
     g.command("fill -5 125 -10 5 126 -2 air replace stone")
     c.call("wait", 135)
     tray((c, g), 0)
     out["released"] = [run.status(p) for p in (c, g)]
-    out["drained"] = [shelf_volume(p) for p in (c, g)]
+    out["drained"] = [run.shelf_volume(p, INTERIOR) for p in (c, g)]
     for r, box in zip(out["released"], out["drained"], strict=True):
         require(r["stored"] == before["stored"], "lost shelf water")
         require(box == {"cells": 0, "units": 0, "fresh": 0}, "water above removed tray")

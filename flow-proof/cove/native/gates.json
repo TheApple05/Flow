@@ -1,0 +1,73 @@
+{
+  "gates": {
+    "dam": [
+      {
+        "action": "open",
+        "downstream": [
+          147
+        ],
+        "server": 4488,
+        "steps": 9
+      },
+      {
+        "action": "close",
+        "downstream": [
+          165
+        ],
+        "server": 4488,
+        "steps": 17
+      },
+      {
+        "action": "open",
+        "downstream": [
+          650
+        ],
+        "server": 4488,
+        "steps": 50
+      },
+      {
+        "action": "close",
+        "downstream": [
+          650
+        ],
+        "server": 4488,
+        "steps": 65
+      }
+    ],
+    "lab": [
+      {
+        "action": "equalize",
+        "downstream": [
+          58
+        ],
+        "server": 800,
+        "steps": 9
+      },
+      {
+        "action": "divide",
+        "downstream": [
+          65
+        ],
+        "server": 800,
+        "steps": 17
+      },
+      {
+        "action": "equalize",
+        "downstream": [
+          162
+        ],
+        "server": 800,
+        "steps": 50
+      },
+      {
+        "action": "divide",
+        "downstream": [
+          163
+        ],
+        "server": 800,
+        "steps": 65
+      }
+    ]
+  },
+  "ok": true
+}
