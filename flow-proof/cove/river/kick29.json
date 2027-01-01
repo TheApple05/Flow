@@ -1,0 +1,190 @@
+{
+  "horizon": "0632bb989214233e82dcd837950a521c15d97d02",
+  "mod_source": "e8b717f61330ec5d270b35a8bd825133adc98f8e24745e6752e1aed8d4e6b65d",
+  "pairs": {
+    "together": {
+      "host": {
+        "drag": 55,
+        "ballast": 63
+      },
+      "guest": {
+        "drag": 36,
+        "ballast": 0
+      },
+      "step": 105,
+      "stored": 2379776
+    },
+    "just_weight": {
+      "host": {
+        "drag": 0,
+        "ballast": 63
+      },
+      "guest": {
+        "drag": 0,
+        "ballast": 0
+      },
+      "step": 224,
+      "stored": 2379776
+    },
+    "just_drag": {
+      "host": {
+        "drag": 36,
+        "ballast": 0
+      },
+      "guest": {
+        "drag": 36,
+        "ballast": 0
+      },
+      "step": 248,
+      "stored": 2379776
+    },
+    "guest_dry": {
+      "host": {
+        "drag": 55,
+        "ballast": 63
+      },
+      "guest": {
+        "drag": 0,
+        "ballast": 0
+      },
+      "step": 286,
+      "stored": 2379776
+    },
+    "both_dry": {
+      "host": {
+        "drag": 0,
+        "ballast": 0
+      },
+      "guest": {
+        "drag": 0,
+        "ballast": 0
+      },
+      "step": 339,
+      "stored": 2379776
+    }
+  },
+  "host_walk": [
+    -3,
+    176,
+    7
+  ],
+  "guest_walk": [
+    -3,
+    176,
+    10
+  ],
+  "floor": {
+    "step": 153,
+    "stored": 2379776,
+    "start": 2379776,
+    "feed": 0,
+    "in": 0,
+    "out": 0,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 0,
+    "splashes": 12,
+    "joined": 12,
+    "impacts": 0,
+    "cells": 249,
+    "crest_mm": 113,
+    "writes": 28,
+    "bytes": 999756,
+    "pushes": 0,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 552094,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 20,
+    "strides": 12,
+    "strokes": 0,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 0,
+    "breaking_units": 0,
+    "plants": 0,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 0,
+    "impact_y_cm": 0,
+    "impact_z_cm": 0
+  },
+  "kick": {
+    "host": [
+      -1,
+      177,
+      7
+    ],
+    "guest": [
+      -1,
+      178,
+      10
+    ]
+  },
+  "host_swim": [
+    1,
+    178,
+    7
+  ],
+  "guest_swim": [
+    1,
+    178,
+    10
+  ],
+  "moved": {
+    "step": 224,
+    "stored": 2379776,
+    "start": 2379776,
+    "feed": 0,
+    "in": 0,
+    "out": 0,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 0,
+    "splashes": 13,
+    "joined": 13,
+    "impacts": 0,
+    "cells": 253,
+    "crest_mm": 91,
+    "writes": 92,
+    "bytes": 1470700,
+    "pushes": 0,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 552094,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 20,
+    "strides": 14,
+    "strokes": 5,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 0,
+    "breaking_units": 0,
+    "plants": 0,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 0,
+    "impact_y_cm": 0,
+    "impact_z_cm": 0
+  }
+}

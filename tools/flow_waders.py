@@ -146,7 +146,7 @@ def pair(host, guest, report, *, reload=False):
         a, b = resistance(host), resistance(guest)
         state = status(guest)
         samples[name] = {"host": a, "guest": b, "step": state["step"], "stored": state["stored"]}
-        require(state["stored"] == mass, f"{name} changed water volume")
+        require(state["stored"] == mass and state["error"] == 0, f"{name} changed water volume")
         require((a["drag"] > 0, a["ballast"] > 0) == armored, f"{name} host {a}")
         require((b["drag"] > 0, b["ballast"] > 0) == bare, f"{name} guest {b}")
         return state
@@ -187,9 +187,29 @@ def pair(host, guest, report, *, reload=False):
     observe("guest_dry", both, off)
     station(host, -3.5, 180.05, 3.5)
     host.call("wait", 36)
-    dry = observe("both_dry", off, off)
-    require(dry["coating"] == 0 and dry["drips"] > wet["drips"],
+    # The two long teleports intentionally break contact. Any stored
+    # coating goes back at its last position instead of crossing the map.
+    skipped = report["teleport"] = observe("both_dry", off, off)
+    require(skipped["coating"] == 0 and skipped["drips"] == moved["drips"],
+            "teleport left a coating or carried a trail to a different lane")
+
+    # Check an actual exit separately. Walk through the shallow lane,
+    # climb the one-block lip and let the observer count the drips.
+    station(host, -5.5, 179.04, -1.5)
+    host.call("wait", 18)
+    wading = report["wading"] = status(guest)
+    require(wading["coating"] > 0 and wading["stored"] == mass, "dry wader")
+    with key(host, "w"):
+        report["approach"] = tick_until(host, 1)
+        with key(host, "space"):
+            report["exit"] = tick_until(host, 2)
+        report["bank"] = tick_until(host, 6)
+    host.call("wait", 72)
+    dry = report["dry"] = observe("bank", off, off)
+    require(dry["coating"] == 0 and dry["drips"] > wading["drips"],
             "carried water failed to drain on the bank")
+    require(dry["strides"] > wading["strides"] and dry["prints"] > wading["prints"],
+            "no connected wet walk and footprint")
     report["ok"] = True
 
 

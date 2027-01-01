@@ -446,3 +446,19 @@ The [updated harness](https://github.com/TheApple05/Flow/tree/f5efbce3d21e4318b7
 The [local sweep](../../../flow/src/lee.rs) starts at the upwind side and interpolates between cells for diagonal winds. A low overhang shelters its own water and reduces wind downwind. The full local grid drives current, foam and spray. For the high-detail shader, each 4 by 4 tile transmits mean exposure over its wet cells. Together with the incident vector and identifier this costs 86 bytes on windy updates with room. Older frames and crowded messages can omit the effect. Save data and the authority for water volumes remain unchanged.
 
 [The two-pool test](../../../tools/flow_wind.py) starts with level water. A two-block bank borders one basin. Measure both currents with a 12-block-per-second wind for 15 water steps, then reverse it for 26 steps. The initial state must be still. The sheltered water must move more slowly under the first wind, and both currents must reverse. The exposed and sheltered pools must retain their combined volume. The client test is pending.
+
+## Water on the leaves after three days
+
+| [Alpha.26](under-leaves26.json) | [Alpha.33](under-leaves33.json) |
+| --- | --- |
+| ![Blue squares under the branches](under-leaves26.png) | ![Wet foliage seen from below](under-leaves33.png) |
+
+The [return test](../../../tools/flow_canopy.py) starts each client with a fresh copy of the public Cove and the same day-three water save. It looks up at noon from (2.8, 65.1, 10.9) using High detail at 1,024 × 576. The [shading change](https://github.com/TheApple05/Flow/commit/eb02cf1a96575a9b24662576aa829fda682f6f30) keeps shallow films on elevated blocks separate from deep immersion.
+
+The two flanks contained 4,723 strongly cyan pixels before the change and zero afterwards. Switching off optics and returning to Smooth gave 4,714 and zero. The bright center of the falls stayed visible at 8,242 and 8,765 pixels on the first pass. The two launches froze at steps 73,393 and 73,412. This compares repeated views with 381 shelves each. It does not establish pixel equality between simulation steps. Pale angular edges under the leaves are still visible in the second picture and with geometry alone.
+
+## Bottom steps, strokes and leaving water
+
+[Dedicated run on alpha.29](kick29.json) with the [kick test](https://github.com/TheApple05/Flow/blob/e9fc2a9f9345b554ab1933f8458e1150c0813045/tools/flow_waders.py). Two players walked on the bed, then held jump and moved forward. The first section ended with 12 strides and zero strokes. After the kick the observer read 14 strides and five strokes. The two lanes held 2,379,776 units throughout. Disabling drag left the armored player's ballast at 63. Disabling equipment gave both players drag 36 and ballast zero.
+
+**The exit check failed.** The test teleported both players several blocks onto the bank. Coating fell from 20 to 11 to zero without a drip. [Trail tracking](../../../flow/src/waders.rs) returns the remaining film at the last contact when consecutive positions differ by more than 1.6 blocks horizontally or 2.5 vertically. The original criterion confused that safeguard with a continuous walk. The [revised two-player trial](../../../tools/flow_waders.py) checks the teleport separately, then walks one player through the shallow lane and up onto dry stone. The observer must see drips and a footprint while the balance remains exact.
