@@ -9,10 +9,11 @@ import math
 import re
 import shutil
 
-from flow_basin import require
+from flow_basin import require, volume
 from flow_cove_run import status
 from flow_cove_server import install
 from flow_review import feedback
+from flow_waders import key
 from flow_water_check import read
 
 BOAT = "@e[type=oak_chest_boat,limit=1]"
@@ -100,16 +101,25 @@ def observe_dam(c, g, folder, snapshots):
 
     def record(step):
         if step == 0:
-            for client, x, y, z in ((c, -91.5, 70.4, 24.5), (g, -95.0, 70.3, 11.5)):
+            # The northwest roof reaches Y 73. A creative operator falls
+            # into the eaves while the sluice runs. Keep both cameras aloft.
+            for client, x, y, z in ((c, -91.5, 71.4, 26.0), (g, -94.5, 76.0, 13.5)):
+                client.command("gamemode spectator @s")
                 client.command(f"tp @s {x} {y} {z}")
                 client.call("wait", 8)
-                client.call("look-at", -97.4, 67.0, 18.2)
+                client.call("key", "f1", "tap")
             c.command("summon minecraft:oak_chest_boat -96.5 66.1 18.5")
             c.call("wait", 24)
         at = dam_pose(c)
         snapshots.append(at)
         for client, name in ((c, "near"), (g, "far")):
+            x, y, z = at["Pos"]
+            client.call("look-at", (x - 98.5) * 0.5, (y + 68) * 0.5, (z + 18.5) * 0.5)
+            client.call("wait", 3)
             client.call("screenshot", folder / f"sluice-{step}-{name}.png")
+            if step == 4:
+                client.call("key", "f1", "tap")
+                client.command("gamemode creative @s")
         print("Gate boat", step, at, flush=True)
 
     return record
@@ -362,13 +372,64 @@ def rescue(c, g, out, folder):
     )
 
 
+def contact(c, g):
+    """Compare a server sample with the water the driver receives just after it."""
+    x, y, z = motion(g, ("Pos",))["Pos"]
+    # Stock oak chest boat width 1.375, height 0.5625. Query the whole
+    # footprint, including columns the rail only just overlaps. A full
+    # cell under another water cell reaches its upper face. At the free
+    # surface Horizon uses ninths for the height, even for sources.
+    low = math.floor(y)
+    rail = y + 0.5625
+    top = math.floor(rail)
+    bounds = (math.floor(x - 0.6875), low, math.floor(z - 0.6875),
+              math.ceil(x + 0.6875) - 1, top + 1, math.ceil(z + 0.6875) - 1)
+    water = volume(c.blocks(bounds))
+    clearance = []
+    for (i, j, k), amount in water.items():
+        if j == top:
+            height = 1.0 if (i, j + 1, k) in water else amount / 9
+            clearance.append(rail - (j + height))
+    return {
+        "pos": [x, y, z],
+        "bounds": bounds,
+        "water": [[*p, amount] for p, amount in sorted(water.items())],
+        "rail_clearance": min(clearance, default=None),
+    }
+
+
+def row(c, g, out, folder):
+    """Exercise steering after boarding without another mount or teleport."""
+    start = motion(g)
+    with key(c, "w"):
+        c.call("wait", 9)
+        with key(c, "d"):
+            c.call("wait", 5)
+    c.call("wait", 23)
+    stop = follow(g, folder, "rowing")
+    shift = [b - a for a, b in zip(start["Pos"], stop["Pos"])]
+    turn = (stop["Rotation"][0] - start["Rotation"][0] + 180) % 360 - 180
+    out["rowing"] = {
+        "from": start, "to": stop, "distance": math.hypot(shift[0], shift[2]),
+        "turn": turn, "hull": hull(g), "contact": contact(c, g),
+    }
+    require(out["rowing"]["distance"] >= 0.6 and abs(turn) >= 1, "no paddle response")
+    require(out["rowing"]["hull"]["riders"] == 1, "passenger lost while steering")
+
+
 def board(c, g, out, folder):
     click_hull(c, g, out, folder, "boarding")
-    c.call("wait", 12)
+    trace = out["contact"] = [contact(c, g)]
+    c.call("wait", 8)
     out["boarded"] = hull(g)
     require(out["boarded"]["riders"] == 1, "recovered hull refused the passenger")
+    trace.append(contact(c, g))
     out["berth_restored"] = follow(g, folder, "righted")
-    c.call("wait", 50)
+    # Each Pos sample waits four ticks. Retain at least 50 ticks after
+    # the first photo, including the interval when a dry hull sank.
+    for _ in range(5):
+        trace.append(contact(c, g))
+        c.call("wait", 6)
     position = out["seated_position"] = follow(g, folder, "seated")["Pos"]
     out["seated"] = hull(g)
     # The spectator has the boat and its seat in frame. Check the submitted
@@ -378,6 +439,7 @@ def board(c, g, out, folder):
     out["waterline"] = feedback(g, f"sample {x} 63 {z}", "Flow gauge")
     require(out["seated"]["riders"] == 1, "passenger lost after boarding")
     require(out["hull_cells"], "the water surface did not follow the visible hull")
+    row(c, g, out, folder)
 
 
 def recovery(c, g, out, folder):
