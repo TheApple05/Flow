@@ -70,4 +70,10 @@ foreach ($scene in "gate", "cove") {
 
 Each comparison pairs the five trial numbers. The report uses the mean of five percentage changes with a two-sided 95% Student t interval, four degrees of freedom. Acceptance requires the **entire interval** within ±1% average FPS and ±3% for 1% low FPS, p99 frame time and p95 tick time separately. The server query samples the most recent 100 completed ticks after a timer. It counts only if at least 105 game ticks elapsed. Individual server tick series are unavailable. CPU and GPU timers can overlap. Phase means and paired microseconds help locate work. No single phase identifies the responsible function.
 
-Further checks include the portable loader, larger resolutions, cold starts, other presets and devices, a dedicated server, network traffic, interaction latency, travel and sustained storms. Keep missed frames and visibly missing work in the comparison. Artificially capping FPS cannot establish parity.
+## Portable worker stop
+
+On 1 January 2027, the fifth active gate run with the public 0.2.0-alpha.1 WebAssembly package stopped during world setup. The fourth round and earlier active runs completed with 800 units. The original 13 completed clients include four stock, five disabled and four active. The fifth stock client had not launched when the runner stopped. This series cannot establish equivalence.
+
+Horizon reported `Worker, depth 1, active epoch budget 100`. Its diagnostic names a 100 ms thread CPU budget or a wall-clock backstop. The trace enters the [water section renderer](https://github.com/TheApple05/Flow/blob/fbe2a9f2eabe15f980e92adfbdee8b9a528ac098/flow/src/terrain.rs) through wasm function 3105 and reads a block state through 8041. A worker visits all 4,096 positions in each section even on dry land. The trace identifies where the interruption occurred, but it does not distinguish between the two limits. Prefer the **native** release for now. Preserve this failure alongside any repeat.
+
+Further checks include repeat portable measurements, larger resolutions, cold starts, other presets and devices, a dedicated server, network traffic, interaction latency, travel and sustained storms. Keep missed frames and visibly missing work in the comparison. Artificially capping FPS cannot establish parity.
