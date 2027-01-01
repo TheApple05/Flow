@@ -7,6 +7,7 @@ one using the client's own movement keys. Use a fresh profile and no other mods.
 
 import argparse
 import json
+import re
 from contextlib import contextmanager
 from pathlib import Path
 
@@ -37,6 +38,18 @@ def tick_until(c, x):
     raise RuntimeError(f"walk stopped at {pos}, wanted x >= {x}")
 
 
+def resistance(c):
+    marker = c.call("events", "--limit", 1)["last"]
+    c.command("flowstyle status")
+    c.call("wait-for", "chat", "ballast=", "--since", marker, "--timeout", 8)
+    for e in c.call("events", "--since", marker)["events"]:
+        if e["event"] == "chat":
+            pair = re.search(r"drag=(\d+) ballast=(\d+)", e["text"])
+            if pair:
+                return {"drag": int(pair[1]), "ballast": int(pair[2])}
+    raise RuntimeError("client has no travel sample")
+
+
 def measure(c, report):
     """Keep the pool and camera fixed and alternate the drag treatment."""
     rows = report["runs"] = []
@@ -46,8 +59,10 @@ def measure(c, report):
         station(c, -5.5, 179.04, -1.5)
         c.command("gamemode survival @s")
         c.call("wait", 28)
+        local = resistance(c)
         s = status(c)
-        rows.append({"drag": drag, "start": s, "track": []})
+        rows.append({"drag": drag, "resistance": local, "start": s, "track": []})
+        require((local["drag"] > 0) == drag and local["ballast"] == 0, "unexpected client coefficients")
         path = rows[-1]["track"]
 
         def observe():
@@ -72,6 +87,9 @@ def measure(c, report):
         require(end["stored"] == report["start"]["stored"] and not end["error"],
                 "lost water during walk")
         require(row["ticks"] > 0 and row["advance"] > 0, "no movement")
+    speed = [row["advance"] / row["ticks"] for row in rows]
+    report["relative_speed"] = ratio = (speed[0] + speed[3]) / (speed[1] + speed[2])
+    require(0.6 < ratio < 1.1, "wading blocked or accelerated by passive resistance")
     report["measured"] = True
 
 
@@ -122,6 +140,8 @@ def run(c, r, compare=False):
     require(dry["drips"] > wet["drips"], "no water shed off the body")
     require(dry["prints"] > wet["prints"], "no water carried onto dry stone")
     require(dry["coating"] == 0, "clothing did not drain")
+    r["on_land"] = resistance(c)
+    require(not any(r["on_land"].values()), "resistance followed the player onto dry land")
     station(c, -5.5, 177.8, 9.5)
     bare = r["bare"] = status(c)
     for slot, item in (
@@ -132,6 +152,8 @@ def run(c, r, compare=False):
     c.call("wait", 12)
     steel = r["iron"] = status(c)
     require(steel["coating"] > bare["coating"], "wet equipment made no difference")
+    r["equipped"] = resistance(c)
+    require(r["equipped"]["ballast"] > 0, "no additional downward force from equipment")
     with key(c, "w"):
         r["dive"] = tick_until(c, -2)
     swim = r["swimming"] = status(c)

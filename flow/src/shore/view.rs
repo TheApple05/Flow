@@ -58,6 +58,9 @@ impl IPayloadHandler for Receive {
         _: &mut dyn IPayloadContext,
     ) -> Result<(), PayloadHandleError> {
         let fail = || PayloadHandleError::Failed("Invalid Flow shore message".into());
+        if let Some(valid) = super::travel::accept(&bytes.0) {
+            return valid.then_some(()).ok_or_else(fail);
+        }
         if let Some(valid) = super::hulls::accept(&bytes.0) {
             return valid.then_some(()).ok_or_else(fail);
         }
@@ -170,6 +173,7 @@ fn acoustics(p: &Picture) {
 }
 pub fn clear() {
     super::hulls::clear();
+    super::travel::clear();
     crate::soundscape::shore(Default::default());
     if let Ok(mut c) = CLIENT.lock() {
         c.frame = None;
@@ -232,13 +236,14 @@ pub fn status() -> String {
         "pending"
     };
     let (drift, held, rings) = c.mesh.drift.counts();
+    let motion = super::travel::display();
     let coverage = c
         .terrain
         .filter(|_| f.now.distant)
         .map(|site| format!(" pool_y={:?} crest_y={:?}", site.pool, site.crest))
         .unwrap_or_default();
     format!(
-        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={}{coverage}",
+        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} {motion}{coverage}",
         f.now.step, c.submitted, c.mesh.veil.fog, c.mesh.veil.steam, c.mesh.luminous
     )
 }
@@ -308,6 +313,7 @@ fn covered(h: &dyn ClientHost, p: &Picture) -> Support {
 }
 
 pub fn extend(h: &mut dyn ClientHost) {
+    super::travel::tick();
     super::hulls::prepare(h);
     use crate::api::{OPTICS, Optics};
     let Ok(mut client) = CLIENT.try_lock() else {

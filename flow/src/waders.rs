@@ -201,14 +201,19 @@ pub fn weight(item: &str) -> f32 {
     }
 }
 
+pub fn resistance(depth: f32, height: f32, load: f32) -> (f32, f32) {
+    let covered = (depth / height.max(0.1)).clamp(0., 1.);
+    let weight = load.clamp(0., 1.5);
+    ((0.036 + 0.019 * weight) * covered, 0.005 * weight * covered)
+}
+
 /// Oppose movement relative to the local current. Convert water velocity
 /// from blocks/second to the entity's blocks/tick before matching the two.
 pub fn drag(body: [f32; 3], water: [f32; 2], depth: f32, height: f32, load: f32) -> [f64; 3] {
-    let covered = (depth / height.max(0.1)).clamp(0., 1.);
-    let drag = (0.036 + 0.019 * load) * covered;
+    let (drag, gravity) = resistance(depth, height, load);
     [
         ((water[0] * crate::surf::DT - body[0]) * drag).clamp(-0.015, 0.015) as f64,
-        (-body[1] * drag * 0.6 - 0.005 * load * covered).clamp(-0.019, 0.012) as f64,
+        (-body[1] * drag * 0.6 - gravity).clamp(-0.019, 0.012) as f64,
         ((water[1] * crate::surf::DT - body[2]) * drag).clamp(-0.015, 0.015) as f64,
     ]
 }

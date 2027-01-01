@@ -9,6 +9,7 @@ mod glow;
 pub mod hulls;
 mod light;
 mod relief;
+pub(crate) mod travel;
 pub mod view;
 
 use crate::surf::{Column, H, MAX_BED, MIN_BED, N, Pool, UNIT, W, cell_at};
@@ -38,6 +39,7 @@ pub struct Shore {
     // Only cells traced by falling water, rebuilt from loaded blocks on restore.
     obstacles: BTreeMap<Pos, bool>,
     relief: relief::Relief,
+    swimmers: travel::Swimmers,
     /// Next column on first visit to a pre-vegetation save. N means complete.
     growth: Option<usize>,
     offset: usize,
@@ -74,6 +76,7 @@ impl Shore {
             dirty: BTreeSet::new(),
             obstacles: BTreeMap::new(),
             relief: relief::Relief::new(origin),
+            swimmers: Default::default(),
             growth: None,
             waiting: None,
             fault: false,
@@ -376,6 +379,7 @@ impl Shore {
             return Err("Cannot persist shore mode");
         }
         if paused {
+            self.swimmers.clear();
             self.clear_view(h);
         } else {
             self.dirty.extend(0..N);
@@ -833,19 +837,27 @@ impl Shore {
                 }
                 if submerged && (self.effects & crate::waders::NO_DRAG == 0 || load > 0.) {
                     let dragging = self.effects & crate::waders::NO_DRAG == 0;
-                    let delta = crate::waders::drag(
-                        if dragging { vel } else { [0.; 3] },
-                        if dragging && currents {
-                            c.velocity()
-                        } else {
-                            [0.; 2]
-                        },
-                        depth as f32,
-                        height,
-                        load,
-                    );
-                    for (value, delta) in push.iter_mut().zip(delta) {
-                        *value += delta;
+                    if id == "minecraft:player" {
+                        let sample =
+                            travel::Resistance::sample(depth as f32, height, load, dragging);
+                        if sample != travel::Resistance::default() {
+                            self.swimmers.insert(e.id(), sample);
+                        }
+                    } else {
+                        let delta = crate::waders::drag(
+                            if dragging { vel } else { [0.; 3] },
+                            if dragging && currents {
+                                c.velocity()
+                            } else {
+                                [0.; 2]
+                            },
+                            depth as f32,
+                            height,
+                            load,
+                        );
+                        for (value, delta) in push.iter_mut().zip(delta) {
+                            *value += delta;
+                        }
                     }
                 }
             }
@@ -985,9 +997,22 @@ impl Shore {
         palette: &crate::world::Palette,
         extensions: bool,
     ) {
-        if !self.active() {
-            return;
+        let previous = std::mem::take(&mut self.swimmers);
+        if self.active() {
+            self.advance(h, level, palette, extensions);
         }
+        if !self.active() || self.waiting.is_some() {
+            self.swimmers.clear();
+        }
+        self.bytes += travel::publish(h, &previous, &self.swimmers, self.pool.step);
+    }
+    fn advance(
+        &mut self,
+        h: &mut dyn ServerHost,
+        level: LevelRef,
+        palette: &crate::world::Palette,
+        extensions: bool,
+    ) {
         let [a, b, c] = self.origin;
         self.pool.rain = if self.effects & crate::cycle::RAIN != 0 {
             level.weather(h).map_or(0., |v| v.0)

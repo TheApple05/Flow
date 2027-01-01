@@ -892,6 +892,9 @@ impl Hooks for FlowMod {
             forces::pressure(h, e, &s);
         }
     }
+    fn living_fluid_travel(&self, context: &dyn LoopContext, e: &mut LivingFluidTravelEvent<'_>) {
+        shore::travel::travel(&self.simulation, context.side(), e);
+    }
     fn living_breathe(&self, h: &mut dyn ServerHost, e: &mut LivingBreatheEvent) {
         if !e.can_breathe
             && e.consume == 1
