@@ -38,6 +38,23 @@ In wire version 2, a dry block carries a material code and four corner amounts i
 
 On an enabled shore, hold a single plain empty bucket in the main hand and leave the offhand empty. Crouch and use it on water to draw up to 256 units per use. Stand and use the measured bucket in the patch to return that amount. A final dip can contain less. The [server interaction](../../flow/src/bucket.rs) checks build and interaction rights, the hand and the selected column before updating inventory. The measured item carries the amount and freshwater portion. Return it to the shore before using ordinary bucket mechanics or removing Flow. Keep it out of dispensers and crafting grids. The inventory path is under test.
 
+## Repeatable footage and timing
+
+For footage, use a fresh copy of the world in a stock offscreen single-player instance. [The capture tool](../../tools/flow_take.py) asks Horizon to export the actual frames at a fixed rate. Begin with a few frames to check the view. Repeat in a fresh world with `--style stock` in an unmodified client. The `off` option disables the visual style in a gameplay client and keeps its physics.
+
+```sh
+python tools/flow_take.py --ctl HORIZON_CTL --socket ENDPOINT --name fall --view curtain --style smooth --frames 96 --fps 24 --report fall.json --disposable
+```
+
+Run [performance comparisons](../../tools/flow_perf.py) separately. Each trial opens an independent process. Use `--preview` with a separate output folder for framing. Omit `--showcase` for the gate. Add it to measure the Cove from the same position in clear weather and rain. The harness copies a pristine world into every game, verifies impact and rainfall counters with Flow active and keeps recording out of timed trials. Use `--wasm PATH` only for the portable build. An absent tick-time measurement leaves parity unverified.
+
+```sh
+python tools/flow_perf.py --stock STOCK_EXE --mod NATIVE_EXE --ctl HORIZON_CTL --resources CLIENT_RESOURCES --root TRIALS --showcase CascadeCove.zip --count 5 --seconds 6 --raw
+python tools/flow_report.py TRIALS/summary.jsonl
+```
+
+The [report](../../tools/flow_report.py) rejects mixed maps, graphics settings and duplicate runs. It reproduces the [Alpha 3 frame-rate results](../uncapped.md) from the [published samples](../alpha3/public-bench.jsonl). New performance results require the current build and fresh trials.
+
 ## Showcase survey
 
 [Terrain measurements](survey.json) · [Survey and clean export](../../tools/flow_showcase.py) · [Upstream integration](upstream.md)

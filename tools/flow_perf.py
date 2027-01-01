@@ -1,10 +1,13 @@
 """Run one uncapped, disposable Horizon process per trial, in a quiet GPU lane."""
+
 import argparse
+import hashlib
 import json
 import os
-from pathlib import Path
+import shutil
 import subprocess
 import time
+from pathlib import Path
 
 from flow_basin import Client, require, setup, sides, volume
 
@@ -15,9 +18,13 @@ def working_set(process):
     from ctypes import wintypes as win
 
     class Counters(ct.Structure):
-        _fields_ = [("cb", win.DWORD), ("PageFaultCount", win.DWORD),
-                    ("PeakWorkingSetSize", ct.c_size_t), ("WorkingSetSize", ct.c_size_t),
-                    ("quotas_and_pagefile", ct.c_size_t * 6)]
+        _fields_ = [
+            ("cb", win.DWORD),
+            ("PageFaultCount", win.DWORD),
+            ("PeakWorkingSetSize", ct.c_size_t),
+            ("WorkingSetSize", ct.c_size_t),
+            ("quotas_and_pagefile", ct.c_size_t * 6),
+        ]
 
     counters = Counters()
     counters.cb = ct.sizeof(counters)
@@ -26,7 +33,10 @@ def working_set(process):
     read.restype = win.BOOL
     if not read(int(process._handle), ct.byref(counters), counters.cb):
         raise ct.WinError(ct.get_last_error())
-    return {"resident_bytes": counters.WorkingSetSize, "peak_bytes": counters.PeakWorkingSetSize}
+    return {
+        "resident_bytes": counters.WorkingSetSize,
+        "peak_bytes": counters.PeakWorkingSetSize,
+    }
 
 
 def scene(c, mode):
@@ -45,9 +55,13 @@ def scene(c, mode):
         c.command("tp @s 0.5 188 12.5")
         c.call("wait", 5)
         c.call("wait-for", "loaded", "--timeout", 45)
-        for cmd in ("fill -6 179 -3 6 187 3 barrier", "fill -6 179 -3 6 179 3 bedrock",
-                    "fill -5 180 -2 5 187 2 air", "fill 0 180 -2 0 184 2 bedrock",
-                    "fill 0 185 -2 0 187 2 barrier"):
+        for cmd in (
+            "fill -6 179 -3 6 187 3 barrier",
+            "fill -6 179 -3 6 179 3 bedrock",
+            "fill -5 180 -2 5 187 2 air",
+            "fill 0 180 -2 0 184 2 bedrock",
+            "fill 0 185 -2 0 187 2 barrier",
+        ):
             c.command(cmd)
         c.call("wait", 16)
     c.command("tp @s 0.5 185.0 7.5 180 32")
@@ -59,25 +73,150 @@ def scene(c, mode):
     require(sides(volume(c.blocks())) == [800, 0], "initial tank mismatch")
 
 
+def cove(c, mode, quality):
+    from flow_cove_run import status
+
+    c.call("wait-for", "loaded", "--timeout", 55)
+    for command in (
+        "gamemode spectator @s",
+        "weather clear 600",
+        "time set noon",
+        "tp @s 8.5 65 18.5",
+    ):
+        c.command(command)
+    c.call("wait", 8)
+    c.call("look-at", 0.5, 67.5, -9.5)
+    c.call("key", "f1", "tap")
+    c.call("wait-for", "loaded", "--timeout", 55)
+    if mode == "disabled":
+        c.command("flow disable")
+        c.command("flowstyle off")
+    elif mode == "flow":
+        c.command("flowstyle smooth")
+        c.command("flowstyle quality " + quality)
+    c.call("wait", 100)
+    require(
+        c.call("state")["player"]["block_pos"] == [8, 65, 18], "cove camera mismatch"
+    )
+    if mode == "disabled":
+        from flow_review import feedback
+
+        feedback(c, "surf", "paused")
+    if mode == "flow":
+        start = status(c)
+        require(start["impacts"] > 0, "no working curtain")
+        return start
+    return {}
+
+
+def timed(c, seconds, raw, folder, key):
+    stats = c.call("bench", seconds, *(["raw"] if raw else []))
+    result = {
+        name: stats[name]
+        for name in (
+            "frames",
+            "avg_fps",
+            "low_1pct_fps",
+            "max_ms",
+            "p50_ms",
+            "p95_ms",
+            "p99_ms",
+            "seconds",
+        )
+    }
+    for name in ("cpu", "gpu", "input_age", "phases_avg_ms", "slow_phases_avg_ms"):
+        if name in stats:
+            result[name] = stats[name]
+    if raw:
+        data = {name: stats.get(name, []) for name in ("frame_ms", "cpu_ms", "gpu_ms")}
+        require(len(data["frame_ms"]) == stats["frames"], "truncated frame series")
+        with (folder / f"{key}.json").open("x", encoding="utf8") as out:
+            json.dump(data, out, separators=(",", ":"), allow_nan=False)
+    return result
+
+
 def trial(args, mode, run):
     folder = args.root / f"{run}-{mode}"
     folder.mkdir()
     game = folder / "game"
     game.mkdir()
-    (game / "options.txt").write_text("maxFps:260\nenableVsync:false\nrenderDistance:4\n")
+    (game / "options.txt").write_text(
+        "maxFps:260\nenableVsync:false\nrenderDistance:4\n"
+    )
     sock = str(folder / "control.sock")
-    exe = args.stock if mode == "stock" else args.mod
+    exe = args.stock if mode == "stock" or args.wasm else args.mod
+    if args.wasm and mode != "stock":
+        (game / "horizon-mods").mkdir()
+        shutil.copyfile(args.wasm, game / "horizon-mods" / "Flow.hmod")
+    result = {
+        "run": run,
+        "mode": mode,
+        "scenario": "cove" if args.showcase else "gate",
+        "quality": args.quality,
+        "loader": "stock" if mode == "stock" else ("wasm" if args.wasm else "native"),
+    }
+    if args.wasm and mode != "stock":
+        result["package_sha256"] = hashlib.sha256(args.wasm.read_bytes()).hexdigest()
+    if result["loader"] == "native":
+        manifest = json.loads(
+            (exe.parent / "native-mods.json").read_text(encoding="utf8")
+        )
+        require(
+            not manifest.get("left_out") and not manifest.get("trial_build"),
+            "unqualified client",
+        )
+        mods = manifest["mods"]
+        require(
+            len(mods) == 1 and (mode == "empty" or mods[0]["id"] == "flow"),
+            "unexpected native mod set",
+        )
+        result["native_source"] = mods[0]["sha256"]
+        result["horizon"] = manifest["horizon"]
+    if args.showcase:
+        from flow_cove_server import install
+
+        result["world_sha256"] = install(args.showcase, game / "saves" / "Perf")
+    terrain = [] if args.showcase else ["--test-terrain"]
     c = Client(args.ctl, sock)
-    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0)
+    flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
+        subprocess, "BELOW_NORMAL_PRIORITY_CLASS", 0
+    )
     with (folder / "client.log").open("w") as log:
-        proc = subprocess.Popen([exe, "--offscreen", "--width", "960", "--height", "540",
-                                 "--control-socket", sock, "--no-pause", "--world", "Perf",
-                                 "--creative", "--seed", "42", "--test-terrain", "--game-dir", game,
-                                 "--home", folder / "home", "--resources", args.resources,
-                                 "--name", "FlowHost", "--render-distance", "4", "--no-experimental-warning"],
-                                stdout=log, stderr=subprocess.STDOUT, cwd=folder,
-                                creationflags=flags, env=dict(os.environ, HORIZON_NO_AUDIO="1",
-                                                             HORIZON_TEST_LOOPBACK="1"))
+        proc = subprocess.Popen(
+            [
+                exe,
+                "--offscreen",
+                "--width",
+                "960",
+                "--height",
+                "540",
+                "--control-socket",
+                sock,
+                "--no-pause",
+                "--world",
+                "Perf",
+                "--creative",
+                "--seed",
+                "42",
+                *terrain,
+                "--game-dir",
+                game,
+                "--home",
+                folder / "home",
+                "--resources",
+                args.resources,
+                "--name",
+                "FlowHost",
+                "--render-distance",
+                "4",
+                "--no-experimental-warning",
+            ],
+            stdout=log,
+            stderr=subprocess.STDOUT,
+            cwd=folder,
+            creationflags=flags,
+            env=dict(os.environ, HORIZON_NO_AUDIO="1", HORIZON_TEST_LOOPBACK="1"),
+        )
         try:
             deadline = time.monotonic() + 105
             while time.monotonic() < deadline and proc.poll() is None:
@@ -90,20 +229,50 @@ def trial(args, mode, run):
                 time.sleep(0.5)
             else:
                 raise RuntimeError(f"start failed in {folder.name}")
-            scene(c, mode)
-            if run == 1:
+            result["startup_seconds"] = time.monotonic() - (deadline - 105)
+            if args.showcase:
+                result["before"] = cove(c, mode, args.quality)
+            else:
+                scene(c, mode)
+            renderer = c.call("status").get("renderer") or {}
+            result["graphics"] = {
+                key: renderer.get(key)
+                for key in (
+                    "gpu",
+                    "driver",
+                    "size",
+                    "backend",
+                    "msaa_samples",
+                    "present_mode",
+                    "resolution_scale",
+                    "dynamic_resolution",
+                )
+            }
+            require(renderer.get("size") == [960, 540], "unexpected render target")
+            result["sections"] = renderer.get("drawn_sections")
+            if args.preview:
                 c.call("screenshot", folder / "scene.png")
-                c.call("wait", 10)
-            result = {"run": run, "mode": mode}
-            for key in ("closed", "opening"):
+                return result
+            for key in ("clear", "storm") if args.showcase else ("closed", "opening"):
                 if key == "opening":
                     c.command("fill 0 180 -1 0 180 1 air")
-                stats = c.call("bench", args.seconds)
-                result[key] = {k: stats[k] for k in ("frames", "avg_fps", "low_1pct_fps",
-                                                     "max_ms", "p50_ms", "p95_ms", "p99_ms", "seconds")}
+                if key == "storm":
+                    c.command("weather rain 600")
+                    c.call("wait", 120)
+                result[key] = timed(c, args.seconds, args.raw, folder, key)
             # Sample once after both timers stop, before more controller traffic.
             if os.name == "nt":
                 result["memory"] = working_set(proc)
+            if args.showcase:
+                if mode == "flow":
+                    from flow_cove_run import status
+
+                    after = result["after"] = status(c)
+                    for field in ("step", "impacts", "rain", "feed", "bytes"):
+                        require(
+                            after[field] > result["before"][field], "inactive " + field
+                        )
+                return result
             wet = volume(c.blocks())
             result["total"] = sum(wet.values())
             result["sides"] = sides(wet)
@@ -129,9 +298,36 @@ def main():
     p.add_argument("--seconds", type=int, default=6)
     p.add_argument("--start", type=int, default=1)
     p.add_argument("--count", type=int, default=1)
-    p.add_argument("--empty", action="store_true", help="measure a control mod without listeners")
-    p.add_argument("--single", choices=["disabled","flow","stock"], help="test one condition")
+    p.add_argument(
+        "--showcase", type=Path, help="install the pristine Cove in each new process"
+    )
+    p.add_argument(
+        "--wasm", type=Path, help="test this portable package in the stock game"
+    )
+    p.add_argument(
+        "--raw", action="store_true", help="save all available frame, CPU and GPU times"
+    )
+    p.add_argument(
+        "--preview", action="store_true", help="take one setup image, without timing"
+    )
+    p.add_argument(
+        "--quality",
+        choices=["auto", "potato", "low", "balanced", "high", "cinematic"],
+        default="auto",
+    )
+    p.add_argument(
+        "--empty", action="store_true", help="measure a control mod without listeners"
+    )
+    p.add_argument(
+        "--single", choices=["disabled", "flow", "stock"], help="test one condition"
+    )
     args = p.parse_args()
+    if args.quality != "auto" and not args.showcase:
+        p.error("use --showcase to qualify a specific Cove preset")
+    if args.empty and args.wasm or args.empty and args.single:
+        p.error("empty runs require the isolated no-listener native build")
+    if not 1 <= args.seconds <= 45 or args.count < 1 or args.start < 1:
+        p.error("use positive run numbers and 1 to 45 seconds per scene")
     args.root.mkdir(exist_ok=True)
     order = ["empty"] if args.empty else ["stock", "disabled", "flow"]
     if args.single:
@@ -140,10 +336,15 @@ def main():
         i = (run - 1) % len(order)
         for mode in order[i:] + order[:i]:
             result = trial(args, mode, run)
+            if args.preview:
+                print(run, mode, "preview only", flush=True)
+                continue
             with (args.root / "summary.jsonl").open("a", encoding="utf-8") as f:
                 print(json.dumps(result), file=f)
-            print(run, mode, round(result["closed"]["avg_fps"], 1),
-                  round(result["opening"]["avg_fps"], 1), result["total"], flush=True)
+            keys = ("clear", "storm") if args.showcase else ("closed", "opening")
+            print(
+                run, mode, *(round(result[k]["avg_fps"], 1) for k in keys), flush=True
+            )
             if (args.root / "stop").exists():
                 return
 
