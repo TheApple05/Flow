@@ -345,3 +345,11 @@ In the [alpha.26 preservation run](cave26.json), the stock generator at seed 42 
 The [exterior mesh](../../../flow/src/shore/offshore.rs) now measures distance to the nearest end or side of every surveyed strip. The calculation follows a shoal between open channels. It reuses the field while coverage is unchanged. Both surface shaders receive four corner weights, the actual sample spacing, two rim foam readings and a surveyed depth in the original four color bytes. The lighting approaches the section material near the edges. This adds no server state or network bytes.
 
 Reproduce the [alpha.27 seam](offshore-swell27.png) on the same inlet. Compare the roll and crest of the wave inside, the side of the island, both far edges and the underwater band. Check the wall, restored channel and closed tide again. The candidate needs an in-game comparison.
+
+## Crossing a sloping wave
+
+On the [alpha.27 waterline](offshore-waterline27.png) the bright strip begins at pixel row 284. Between that row and the one above, at least one channel jumps by 32 or more out of 255 in 721 of the middle 768 columns. The longest uninterrupted run spans 690 pixels. The same scan over the [view from above](offshore-swell27.png) finds at most 91 columns and a longest run of 20. These are diagnostic counts from different cameras.
+
+A tilted face has vertices above and below the camera. A test against the vertical component of the viewing direction alone can light its upper half as submerged and its lower half as open air. The geometric normal and the direction to the camera give the side of the triangle. Apply the optical perturbation after that decision. The cheap, inland and full lighting paths need the same behavior.
+
+Use [the same coastal route](../../../tools/flow_coast_views.py) with `--offshore --transect` for both builds. Hold the incident wave and point the camera level at 62.12, 62.89, 63.12 and 64.35 blocks. Record Smooth, Realistic and geometry at each height and verify the water remains held before resuming. Read the full image as well as the central 19 row differences. A real crest or a distant shore can also make a horizontal line.

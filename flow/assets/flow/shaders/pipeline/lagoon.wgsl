@@ -330,7 +330,10 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let day=mix(vec3<f32>(0.07,0.12,0.23),vec3<f32>(1.0),noon);
     let dusk=1.0-smoothstep(0.05,0.47,abs(sun.y));
     let light=day*mix(vec3<f32>(1.0),vec3<f32>(0.36,0.43,0.54),storm);
-    let under=eye.y<0.0;
+    // Classify the side of the geometric plane once per triangle.
+    // Comparing sampled height with the eye cuts a single tilted wave
+    // into two materials along the middle of the screen.
+    let under=select(eye.y<0.0,dot(geom,eye)<0.0,kind==0u && geom.y>0.0001);
     let lip=kind==4u;
     let info=pow(clamp(input.color.rgb,vec3<f32>(0.0),vec3<f32>(1.0)),vec3<f32>(1.0/2.2));
     if kind==7u {

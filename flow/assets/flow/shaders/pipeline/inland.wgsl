@@ -161,7 +161,9 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let glint=clamp(0.35*glare,0.0,1.0);
     let silver=clamp((fresnel+glint)/opacity,0.0,1.0);
     var color=mix(water,mirror,silver);
-    if eye.y<0.0 {
+    // A sloping surface can pass through eye height without crossing
+    // the camera. Its geometric plane determines which side we see.
+    if dot(up,eye)<0.0 {
         let total=1.0-smoothstep(0.62,0.72,cosine);
         color=mix(0.66*sky*weather,water*0.67+0.11*daylight,total);
     }

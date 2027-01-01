@@ -1,6 +1,6 @@
 [package]
 name = "mod-flow"
-version = "0.2.0-alpha.38"
+version = "0.2.0-alpha.39"
 edition = "2024"
 
 [dependencies]

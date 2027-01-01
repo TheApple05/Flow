@@ -192,6 +192,85 @@ def offshore(c, output, result):
     c.command("flowstyle reset")
 
 
+def scan_horizon(path):
+    """Measure a step at the level camera's horizon, retaining nearby rows for context."""
+    from PIL import Image
+
+    with Image.open(path) as im:
+        w, h = im.size
+        require((w, h) == (1024, 576), "unexpected viewport")
+        cut = im.convert("RGB").crop((w // 8, h // 2 - 10, 7 * w // 8, h // 2 + 10))
+    def change(row):
+        return [max(abs(a-b) for a, b in zip(cut.getpixel((x, row-1)), cut.getpixel((x, row))))
+                for x in range(cut.width)]
+    rows = [change(i) for i in range(1, 20)]
+    jumps = [sum(v >= 32 for v in row) for row in rows]
+    longest = 0
+    for row in rows:
+        run = 0
+        for v in row:
+            run = run + 1 if v >= 32 else 0
+            longest = max(longest, run)
+    return dict(width=cut.width, above_31=jumps, centre=jumps[9], peak=max(jumps),
+                peak_row=h//2 - 9 + jumps.index(max(jumps)), contiguous=longest,
+                adjacent_peak=max(jumps[8:11]), other_peak=max(jumps[:8]+jumps[11:]))
+
+
+def transect(c, output, result):
+    """Move a level eye through one frozen swell. Do not infer immersion from the feet."""
+    group = result["transect"] = dict(poses=[])
+    c.command("flowstyle smooth")
+    c.command("flowstyle quality high")
+    c.command("flowstyle effect droplets false")
+    c.command("tick freeze")
+    try:
+        c.call("wait", 8)
+        before = status(c)
+        # Arrival time can vary on a slow client. Match the incident
+        # wave phase where possible and always report the observed step.
+        target = max(480, ((before["step"] + 119) // 120) * 120)
+        gap = target - before["step"]
+        if gap:
+            c.command(f"tick step {gap}")
+            c.call("wait", gap + 15)
+        frozen = group["water"] = status(c)
+        require(frozen["step"] == target, f"expected step {target}")
+        if gap:
+            require(discharge(before, frozen) == gap, "interrupted tide during alignment")
+        packet = None
+        for name, height in (("under", 62.12), ("level", 62.89), ("lip", 63.12), ("high", 64.35)):
+            pose = (10.5, height, 32.5, 0, 0)
+            c.call("camera", "pose", *pose, "--fov", 70)
+            c.call("wait", 14)
+            for style in ("smooth", "realistic", "geometry"):
+                lit = style != "geometry"
+                aim = style if lit else "smooth"
+                c.command("flowstyle " + aim)
+                c.command("flowstyle effect optics " + str(lit).lower())
+                c.call("wait", 8)
+                marker = c.call("events", "--limit", 1)["last"]
+                require(settings(c) == (aim, "high", lit), f"missed {style}")
+                chat = " ".join(event["text"] for event in c.call("events", "--since", marker)["events"]
+                                if event["event"] == "chat" and "disabled effects" in event["text"])
+                m = re.search(r"shore local step=(\d+) quads=(\d+).*?offshore=(\d+)", chat)
+                require(m and int(m[3]) > 0, f"missing swell {chat}")
+                step, draw, outside = map(int, m.groups())
+                if packet is None:
+                    packet = step
+                require(packet == step and 0 <= target-step <= 8, "missed the held observation")
+                path = output / f"plane-{name}-{style}.png"
+                c.call("screenshot", path)
+                group["poses"].append(dict(file=path.name, eye=pose, fov=70, packet=step, draw=draw,
+                                           outside=outside, scan=scan_horizon(path)))
+                require(status(c) == frozen, "style changed water during transect")
+    finally:
+        c.call("camera", "off")
+        c.command("tick unfreeze")
+        c.command("flowstyle reset")
+    c.call("wait", 18)
+    group["resumed"] = discharge(frozen, status(c))
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("client", "ctl", "resources", "showcase", "output"):
@@ -200,7 +279,10 @@ def main():
     test.add_argument("--matched", action="store_true", help="compare styles on a held water packet")
     test.add_argument("--offshore", action="store_true", help="interrupt incident waves in a disposable save")
     test.add_argument("--study", action="store_true", help="five close comparisons and a strict return check")
+    p.add_argument("--transect", action="store_true", help="check both faces of a held swell")
     a = p.parse_args()
+    if a.transect and not a.offshore:
+        p.error("--transect needs --offshore")
     a.lan = True
     a.capture_size = (1024, 576)
     a.render_distance = 7
@@ -215,6 +297,8 @@ def main():
                     study(c, a.output, result)
                 elif a.offshore:
                     offshore(c, a.output, result)
+                    if a.transect:
+                        transect(c, a.output, result)
                 else:
                     views(c, a.output, result)
                 if a.matched:

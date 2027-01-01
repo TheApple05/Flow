@@ -346,7 +346,9 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let ray=reflect(-face,n);
     let cosine=clamp(abs(dot(n,face)),0.0,1.0);
     let horizon=1.0-smoothstep(0.03,0.60,ray.y);
-    let under=face.y<0.0;
+    // Use the same plane-side test as the full lighting path. Tiny
+    // capillary ripples may bend light but cannot change the medium.
+    let under=select(face.y<0.0,dot(geom,face)<0.0,kind==0u && geom.y>0.0001);
     let fresnel=0.024+0.976*pow(1.0-cosine,5.0);
     let refraction=1.0-smoothstep(0.58,0.69,cosine);
     let interfacial=clamp(specular_scale*select(fresnel,max(fresnel,refraction),under),0.0,1.0);
