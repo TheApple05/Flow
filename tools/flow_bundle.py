@@ -96,7 +96,7 @@ def main():
     (out / "BUILD.json").write_text(
         json.dumps(receipt, indent=2) + "\n", encoding="utf8"
     )
-    docs = ["FLOW-GUIDE.md", "FLOW-ROADMAP.md", "Flow.md", "LICENSE"]
+    docs = ["FLOW-GUIDE.md", "FLOW-ROADMAP.md", "FLOW-SHOWCASE.md", "Flow.md", "LICENSE"]
     tools = [
         name
         for name in git("ls-tree", "-r", "--name-only", commit, "--", "tools")
@@ -121,7 +121,7 @@ def main():
             files + docs + tools + proof
         ):
             raise ValueError("source archive did not round trip")
-    for path in ["FLOW-GUIDE.md", "FLOW-ROADMAP.md"]:
+    for path in ["FLOW-GUIDE.md", "FLOW-ROADMAP.md", "FLOW-SHOWCASE.md"]:
         (out / Path(path).name).write_bytes(git("show", f"{commit}:{path}"))
     for name in (
         "Flow.hmod",

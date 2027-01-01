@@ -1,6 +1,10 @@
 # Flow
 
-Experimental water physics for Horizon, built as a native mod. Open a dam, send a boat downstream and watch the reservoir drain. Try it on a disposable world.
+Experimental water physics for Horizon. Open a dam above a village, wade into the current or move the rock that splits a waterfall. Use a disposable world.
+
+**[Cascade Cove in development](flow-proof/cove/README.md)** · [Showcase guide](FLOW-SHOWCASE.md) · [Protect existing streams](flow-proof/cove/supplies.md)
+
+The new showcase follows a river down a 112-block waterfall. The first in-game circuit covered all nine locations, both gates, measured buckets, player displacement and a sealed restart. Development results use the pinned stock SDK. The downloadable Alpha 3 below predates the cove.
 
 [![The dam releases water and a boat into the village](flow-proof/alpha3/preview.png)](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/Flow-dam.mp4)
 

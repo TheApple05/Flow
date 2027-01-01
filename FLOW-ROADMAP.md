@@ -6,9 +6,9 @@
 
 **In development · [Cascade Cove trials](flow-proof/cove/README.md) · [Development branch](https://github.com/TheApple05/Flow/tree/develop/cascade-cove)**
 
-The new shoreline runs on the stock native SDK. The [closed pool test](flow-proof/cove/isolated-splash.json) kept 13,447,992 units through a splash, then restarted the waterfall and sea exchange. The showcase, fine geometry and standalone package still need validation.
+The [first packaged showcase circuit](flow-proof/cove/integrated.json) ran on the stock native SDK. All nine locations, the camera tours and both gates worked. A midair shelf moved the waterfall impact by 63.44 blocks. The sealed restart kept 13,990,239 units. Renderer work, wider physics coverage, candidate multiplayer, installation and performance checks remain open.
 
-The alpha moves real water on stock Horizon, but the vanilla surface still dominates. Existing streams can drain, the last dedicated two-player test used alpha 2 and the alpha 3 FPS test failed. **Use a disposable save.**
+Alpha 3 moves real water on stock Horizon. Its [dedicated two-player retest](flow-proof/cove/alpha3-dedicated.json) passed. Existing streams can drain and its FPS test failed. **Use a disposable save.**
 
 [Evidence](#current-evidence) · [Five milestones](#delivery-plan) · [Performance](#m4-performance-throughout-development) · [Release checks](#m5-standalone-release) · [Future work](#future-work) · [Engine dependencies](#engine-dependencies) · [Revisions](#revision-history)
 
@@ -29,6 +29,8 @@ The results below are attached to specific versions. [Original acceptance notes]
 
 | What ran | Observed result | Limit of the evidence |
 | --- | --- | --- |
+| [Cascade Cove circuit](flow-proof/cove/README.md#first-circuit-on-the-packaged-world) | Both control paths reached the nine sites. A 256-unit dip and pour balanced. The independent reader found the same total before and after restart. | Integrated server, audio disabled, capped Vulkan client. Wet edges and falling water still need visual work. |
+| [Alpha 3 two-client retest](flow-proof/cove/README.md#two-operators-and-a-restart) | The server and both players kept the laboratory and village totals through a shutdown and restart. | This provides the earlier package baseline for the new controls. |
 | [Alpha 1 basin](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/README.md) and [comparison](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/performance.md) | The packaged client kept 800 units through the gate test and reached 860 with 60 supplied. Development LAN and restart checks also ran. | The capped comparison cannot establish FPS parity. A jet cell was missing in one earlier restore check. |
 | [Alpha 2 dedicated server](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/dedicated.md) | Two independent clients operated both gates. The dam retained 4,488 units and 730 remained downstream after closure. Rejoin, travel and restart agreed with the supply counts. Village solids stayed intact. | Loopback on one PC. When both players left, unloaded water paused. Retest the pair on alpha 3 and every release candidate. |
 | [Alpha 2 hydraulic tests](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/dam/README.md) | Spring diversion, fixed ocean return flow, canal isolation, rain, pressure fountain and cross-chunk drop ran. A submerged pipe lifted 16 of 80 units to a collector. | Selected fixtures cover short distances. Long rivers, complete seasons and automatic preservation remain open. |
@@ -43,7 +45,7 @@ The results below are attached to specific versions. [Original acceptance notes]
 
 **Alpha installation.** [Flow.hmod](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/Flow.hmod) is the gameplay project. [Flow-Visuals.hmod](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/Flow-Visuals.hmod) is client-only. They share an ID. Choose separate instances. A stock server refused the gameplay package even with simulation disabled. Both packages are unsigned native code. Follow the [guide](https://github.com/TheApple05/Flow/blob/flow/FLOW-GUIDE.md) to check the [digests](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/SHA256SUMS.txt), review the code, extract and build with explicit trust through the stock launcher. Dropping the archive into a mods folder was insufficient on the tested build.
 
-**Repository check.** At this baseline the [whole-tree check](https://github.com/TheApple05/Flow/blob/flow/tools/check_public_tree.py) flags Flow's existing [surface shader](https://github.com/TheApple05/Flow/blob/flow/flow/assets/flow/shaders/pipeline/surface.wgsl). The check treats unlisted `assets` directories as private. Resolve the classification of this mod-owned file while preserving the exclusions for game assets. Check both the full project and the exact changes being published.
+**Repository check.** The [public tree check](tools/check_public_tree.py) permits the specific Flow-owned shader files. It still excludes private game assets. Check the full tree and the exact outgoing range for every publication.
 
 ## Delivery plan
 
