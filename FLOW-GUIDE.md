@@ -10,6 +10,10 @@ Flow changes water in the Overworld. In an ordinary world you choose where physi
 
 ## Install
 
+Choose **one** build per instance. The main `Flow.hmod` is for Horizon's native launcher. If a release includes `Flow-Portable.zip`, it contains a different `Flow.hmod` for the stock WebAssembly loader. `Flow-Visuals.zip` is a separate client-only option for ordinary servers. All three use the same mod ID.
+
+### Native gameplay
+
 1. Use a separate Horizon 26.4.1 instance with [Windows SDK 66610a2](https://github.com/horizon-rust/horizon/releases/tag/sdk-66610a21ef0f07dd79a9c333f58d96a10c3b4186), the only build tested.
 2. Download the package, then compare `Get-FileHash .\Flow.hmod -Algorithm SHA256` against the release checksum. Review the contents. Native code runs with your account permissions. Copying an archive into the mods folder alone did not enable it in our launcher.
 3. Use the [stock launcher](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/native-mods.md) with the extracted package. The following commands assume Python 3 and the launcher are on PATH. Use a new folder and instance. Start that instance after the build. Repeat for each player.
@@ -22,6 +26,12 @@ horizon-launcher native-build FlowPackage --instance PublicFlow --version nightl
 ```
 
 4. For a server, use the launcher native server export. After review, run `horizon-launcher native-build PATH_TO_EXTRACTED_MOD --server-output EMPTY_DIRECTORY --version nightly-2026-12-30-66610a2 --trust-native-code`. Point `engine.path` in the server’s `server.toml` at the exported `horizon-engine.exe`. Follow normal server setup including the EULA. Use the same gameplay version on the server and clients. See the [two-player gate, flood and restart test](flow-proof/dedicated.md).
+
+### Portable gameplay
+
+Use this option only when the release includes `Flow-Portable.zip` and lists your Horizon version. Check the ZIP against `SHA256SUMS.txt` first. Unzip it into a new folder and compare the inner `Flow.hmod` against `wasm.sha256` in `BUILD.json`. That hash differs from the native download.
+
+In a separate, stopped stock instance, place the extracted `Flow.hmod` in `horizon-mods` inside its game folder. Enable the `flow` entry in the launcher. If you manage the folder manually, use a single `mod.flow:true` line in `horizon-mods.txt` alongside any other mod entries. Keep the native build and the portable build in separate instances. Check `/flowstyle status` after joining. Use a disposable world with commands enabled and try `/flow status` to check the server.
 
 ### Check the full release against Git
 

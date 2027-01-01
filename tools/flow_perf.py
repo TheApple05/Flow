@@ -193,6 +193,7 @@ def trial(args, mode, run):
     if wasm:
         (game / "horizon-mods").mkdir()
         shutil.copyfile(wasm, game / "horizon-mods" / "Flow.hmod")
+        (game / "horizon-mods.txt").write_text("mod.flow:true\n", encoding="utf8")
     result = {
         "run": run,
         "mode": mode,
@@ -314,9 +315,10 @@ def trial(args, mode, run):
                 result["memory"] = working_set(proc)
             if args.showcase:
                 if mode in ACTIVE:
-                    from flow_cove_run import status
+                    from flow_cove_run import discharge, status
 
                     after = result["after"] = status(c)
+                    result["supplied_steps"] = discharge(result["before"], after)
                     for field in ("step", "impacts", "rain", "feed", "bytes"):
                         require(
                             after[field] > result["before"][field], "inactive " + field

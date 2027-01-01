@@ -123,11 +123,18 @@ def main():
     parser.add_argument("package", type=Path)
     parser.add_argument("out", type=Path)
     parser.add_argument("--visuals", type=Path, required=True)
+    parser.add_argument(
+        "--wasm", type=Path, help="also package the tested portable mod"
+    )
     parser.add_argument("--clip", type=Path)
     parser.add_argument("--cove-clip", type=Path)
     parser.add_argument("--showcase", type=Path)
     args = parser.parse_args()
-    commit = git("rev-parse", "--verify", args.revision + "^{commit}").decode().strip()
+    commit = (
+        git("rev-parse", "--verify", "--end-of-options", args.revision + "^{commit}")
+        .decode()
+        .strip()
+    )
     files, archive_names = revision_files(commit)
     sources = {p[5:]: git("show", f"{commit}:{p}") for p in files}
     layouts = verify(args.package, sources)
@@ -148,6 +155,11 @@ def main():
         receipt["layouts"] = layouts
     if args.showcase:
         receipt["showcase_sha256"] = checked_world(args.showcase, commit)
+    if args.wasm:
+        import flow_wasm
+
+        portable = args.wasm.read_bytes()
+        receipt["wasm"] = flow_wasm.receipt(portable, args.package, sources)
     out = args.out
     out.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(args.package, out / "Flow.hmod")
@@ -155,6 +167,11 @@ def main():
     # Both variants use the same asset namespace. Keep one unambiguous
     # gameplay entry and offer the client project as a normal ZIP.
     shutil.copyfile(args.visuals, out / "Flow-Visuals.zip")
+    if args.wasm:
+        with ZipFile(out / "Flow-Portable.zip", "w") as z:
+            z.writestr(ZipInfo("Flow.hmod"), portable)
+        if flow_wasm.portable(out, args.package, sources) != receipt["wasm"]:
+            raise ValueError("Portable archive did not round trip")
     if args.clip:
         shutil.copyfile(args.clip, out / "Flow-dam.mp4")
     if args.cove_clip:
