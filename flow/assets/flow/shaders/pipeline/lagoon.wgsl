@@ -64,6 +64,25 @@ fn water_depth(p:vec3<f32>)->f32 {
     return mix(mix(bed_clearance(cell),bed_clearance(cell+vec3<f32>(1,0,0)),f.x),
                mix(bed_clearance(cell+vec3<f32>(0,0,1)),bed_clearance(cell+vec3<f32>(1,0,1)),f.x),f.y);
 }
+// Outer water uses Horizon's static section mesh. Approach the same
+// biome and depth response before reaching a loaded source on that mesh.
+// An unobserved exterior, a dry cell or a disconnected shelf has weight 0.
+fn outside_light(k:i32,light:vec3<f32>)->vec4<f32> {
+    let a=cove[6756+k];
+    let gain=(0.12+0.88*a.w)*light;
+    return vec4<f32>(rgb(a.y)*gain*vec3<f32>(0.81,0.94,0.86),a.z);
+}
+fn adjacent(uv:vec2<f32>,y:f32,light:vec3<f32>,source:vec4<f32>,air:f32)->vec4<f32> {
+    let u=clamp(uv,vec2<f32>(0.0),vec2<f32>(31.999,39.999));
+    let west=min(u.x,32.0-u.x);
+    let south=min(u.y,40.0-u.y);
+    var k=select(32,0,u.y>20.0)+i32(u.x);
+    if west<south {k=select(64,104,u.x>16.0)+i32(u.y);}
+    let edge=outside_light(k,light);
+    let distance=min(west,south);
+    let contact=(1.0-smoothstep(0.0,5.75,distance))*(1.0-smoothstep(0.55,1.5,abs(cove[6756+k].x-y)));
+    return mix(source,edge,select(0.0,contact*(1.0-air),edge.a>0.0));
+}
 fn dye(p:vec2<i32>)->vec4<f32>{
     let q=clamp(p,vec2<i32>(0),vec2<i32>(31,39));
     return cove[4116+q.y*32+q.x];
@@ -234,6 +253,11 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let under=eye.y<0.0;
     let lip=kind==4u;
     let info=pow(clamp(input.color.rgb,vec3<f32>(0.0),vec3<f32>(1.0)),vec3<f32>(1.0/2.2));
+    if kind==7u {
+        let k=clamp(i32(round(uv.y))*32+i32(round(uv.x)),0,143);
+        let outside=outside_light(k,light);
+        return PipelineSurface(vec4<f32>(outside.rgb,select(1.0,outside.a,(effects&8u)!=0u)),input.position);
+    }
     if kind==5u {
         // The card lies just above an actual opaque face. Reject gaps
         // across stairs, moving blocks or an occupied water column.
@@ -406,6 +430,13 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         aeration=clamp(0.14*foam+0.88*lather,0.0,1.0);
         let shadow=0.56+0.44*light_through;
         col=mix(col,light*(0.72+0.26*bead)*vec3<f32>(0.89,0.96,1.0)*shadow,aeration);
+    }
+    if kind==0u && !under && (s.y>34.25 || s.x<5.75 || s.x>26.25 || s.y<5.75) {
+        // Keep the aerated rim. A wave reaching the boundary should
+        // still show the foam that arrived with it.
+        let edge=adjacent(s,point.y,light,vec4<f32>(col,opacity),aeration);
+        col=edge.rgb;
+        opacity=edge.a;
     }
     let clear=select(1.0,opacity,(effects&8u)!=0u);
     return PipelineSurface(vec4<f32>(col,mix(clear,1.0,aeration)),input.position);

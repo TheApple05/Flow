@@ -13,7 +13,8 @@ const HEADER: usize = 4 + BODIES * 2;
 const MATERIALS: usize = HEADER + SIDE * SIDE;
 const ROW_BYTES: usize = 16 * SIDE;
 const SLOPES: usize = MATERIALS + N + super::codec::SWATCHES;
-const BYTES: u32 = ((SLOPES + N) * 16) as u32;
+const CONTACTS: usize = SLOPES + N;
+const BYTES: u32 = ((CONTACTS + super::fringe::COUNT) * 16) as u32;
 type Vec4 = [f32; 4];
 fn encode(out: &mut Vec<u8>, v: Vec4) {
     for value in v {
@@ -82,6 +83,7 @@ pub struct Field {
     filled: bool,
     dirty: u8,
     stamp: Option<(u64, crate::surface::WaterEffects)>,
+    pub(super) fringe: super::fringe::Fringe,
     land: Vec<u8>,
     dye: Vec<u8>,
     actors: Vec<[Vec4; 2]>,
@@ -104,6 +106,7 @@ impl Field {
         self.filled = false;
         self.row = 0;
         self.stamp = None;
+        self.fringe.samples.clear();
         self.actors.clear();
         self.dirty = 0;
     }
@@ -178,7 +181,9 @@ impl Field {
             return;
         }
         self.last = Some(t);
-        if t.rem_euclid(4) == 0 {
+        if t.rem_euclid(4) == 0 || self.fringe.samples.is_empty() {
+            self.fringe.observe(h, level, scene);
+            self.stamp = None;
             self.actors(h, level, scene.origin);
             let (rain, thunder) = level.weather(h).unwrap_or_default();
             self.weather = (rain + thunder).min(1.);
@@ -359,6 +364,9 @@ impl Field {
                 &frame.cells,
                 previous.map(|p| p.cells.as_slice()),
             );
+            for &sample in &self.fringe.samples {
+                encode(&mut self.dye, sample);
+            }
             e.draw
                 .write_pipeline_buffer(pipeline, 0, (MATERIALS * 16) as u32, &self.dye)
                 .ok()?;
@@ -423,7 +431,8 @@ mod tests {
         assert_eq!(MATERIALS, 4116);
         assert_eq!(MATERIALS + crate::surf::N, 5396);
         assert_eq!(SLOPES, 5476);
-        assert_eq!(BYTES, 108096);
+        assert_eq!(CONTACTS, 6756);
+        assert_eq!(BYTES, 110400);
         assert_eq!(SIDE / ROWS, u8::BITS as usize);
         assert_eq!(ROW_BYTES * SIDE + HEADER * 16, MATERIALS * 16);
         let mut row = Vec::new();

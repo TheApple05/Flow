@@ -582,7 +582,7 @@ fn corner(
     sum / n
 }
 
-fn tint(biome: u32, depth: u32, vertical: bool) -> u32 {
+pub(crate) fn tint(biome: u32, depth: u32, vertical: bool) -> u32 {
     let b = biome & 255;
     let g = (biome >> 8) & 255;
     let r = (biome >> 16) & 255;

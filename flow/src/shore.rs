@@ -4,6 +4,7 @@
 //! separately. No preset or graphics state is read by this code.
 mod bubbles;
 mod codec;
+mod fringe;
 pub mod hulls;
 mod light;
 mod relief;

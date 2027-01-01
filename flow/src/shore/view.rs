@@ -809,6 +809,43 @@ impl Mesh {
         }
     }
 
+    // Continue the rim down (or up, in a trough) to the outside surface.
+    // Both endpoints use the very same vertices as the last liquid cell.
+    // These faces have no footprint and never change the swimming surface.
+    fn close_seams(&mut self, mat: Material, samples: &[[f32; 4]]) {
+        for (k, &[water, _, opacity, _]) in samples.iter().enumerate() {
+            if opacity <= 0. {
+                continue;
+            }
+            let (i, side, _) = super::fringe::outside(k);
+            let c = self.cell[i];
+            if c.depth <= 0. || c.height - c.depth >= water {
+                continue;
+            }
+            let a = self.rims[i][side].point;
+            let b = self.rims[i][(side + 1) & 3].point;
+            let p = [a, b, [b[0], water, b[2]], [a[0], water, a[2]]];
+            if ((a[1] - water).abs() < 0.001 && (b[1] - water).abs() < 0.001)
+                || self.frustum.as_ref().is_some_and(|f| f.excludes(&p))
+            {
+                continue;
+            }
+            // Give k a constant UV inside the shader's 64 by 64 atlas tile.
+            let uv = [(k % W) as f32, (k / W) as f32];
+            if (a[1] - water) * (b[1] - water) < 0. {
+                // A wave crossing the outer level splits the side into two
+                // triangles. One quad would fold over and overlap itself.
+                let mut q = mix3(a, b, (water - a[1]) / (b[1] - a[1]));
+                q[1] = water;
+                for corners in [[a, q, q, p[3]], [q, b, p[2], q]] {
+                    self.floor.push(mat.packed(corners, [uv; 4], 7, u32::MAX));
+                }
+            } else {
+                self.floor.push(mat.packed(p, [uv; 4], 7, u32::MAX));
+            }
+        }
+    }
+
     // Project onto the submerged block faces, including when the camera
     // is below the free surface. These optional tiles never take capacity
     // away from liquid boundaries or the moving spray.
@@ -1678,8 +1715,10 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
                 quality,
             )
         {
-            if !mesh.floor.is_empty() && mesh.floor.len() <= capacity - n {
-                let _ = e.draw.pipeline_quads(lit, &mesh.floor);
+            mesh.close_seams(mat, &light.fringe.samples);
+            let remaining = mesh.floor.len().min(capacity - n);
+            if remaining > 0 {
+                let _ = e.draw.pipeline_quads(lit, &mesh.floor[..remaining]);
             }
             if e.draw.pipeline_quads(lit, &mesh.quads[..boundary]).is_ok() {
                 start = boundary;
@@ -1969,6 +2008,35 @@ mod tests {
         };
         (f, mat)
     }
+    #[test]
+    fn a_wave_crossing_the_exterior_level_has_no_folded_face_or_dry_skirt() {
+        let (f, mat) = water_scene();
+        let mut m = Mesh::default();
+        m.assemble(&f, mat, 1.);
+        m.floor.clear();
+        let mut contact = [[0.; 4]; super::super::fringe::COUNT];
+        let i = N - W;
+        let base = m.cell[i].height;
+        contact[0] = [-0.125, 0., 0.5, 0.7];
+        m.close_seams(mat, &contact);
+        assert_eq!(m.floor.len(), 1);
+        let p = m.floor[0].corners;
+        assert!(p.iter().all(|v| v[2] == mat.origin[2] + H as f64));
+        assert_eq!(p[2][1], mat.origin[1] - 0.125);
+        m.floor.clear();
+        m.rims[i][1].point[1] = -0.25;
+        m.rims[i][2].point[1] = 0.;
+        m.close_seams(mat, &contact);
+        assert_eq!(m.floor.len(), 2);
+        assert_eq!(m.floor[0].corners[1], m.floor[1].corners[0]);
+        assert_eq!(m.floor[1].corners[0][0], mat.origin[0] + 0.5);
+        assert_eq!(m.cell[i].height, base);
+        m.cell[i].depth = 0.;
+        m.floor.clear();
+        m.close_seams(mat, &contact);
+        assert!(m.floor.is_empty());
+    }
+
     #[test]
     fn the_lip_uses_live_positions_without_optics_and_tears_across_a_missing_step() {
         let (mut f, mut mat) = water_scene();
