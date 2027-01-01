@@ -127,8 +127,26 @@ The [file record](clip.json) gives the H.264 checksum, captions and cut times. A
 | --- | --- | --- |
 | ![Pale straight edges on either side of the central swell](plane-high-realistic.png) | ![The wave rises above the camera](plane-level-realistic.png) | ![A flat blue band below the surface](plane-under-realistic.png) |
 
-On the [offshore route](coast.json), replacing the full width of the fourth water row with a wall took the incident strip from 336 quads to zero. Removing the wall [restored all 336](offshore-reopened.png). The tide switch also removed and restored that strip. These counts describe the drawn swell. A separate pressure and connectivity test is needed for a sealed bay in an ordinary world.
+On the [offshore route](coast.json), replacing the full width of the fourth water row with a wall took the incident strip from 336 quads to zero. Removing the wall [restored all 336](offshore-reopened.png). Turning the tide off took the count to zero. After re-enabling it and moving the camera to the waterline, 217 offshore quads were visible. These counts describe the drawn swell. A separate pressure and connectivity test is needed for a sealed bay in an ordinary world.
 
 The shore continued for 286 measured steps. All 12 crossings, covering four eye heights and three views each, held water packet 478 at server step 480. After release the simulation advanced 22 steps. The stopped save decoded at step 503. The measured 13,948,647 units equal the starting 13,070,336 plus 445,155 from the spring and 5,630,175 from the sea less 5,197,019 sent back.
 
 The camera test still shows straight pale strips beside the swell and a broad blue band underwater. Smoothing the join and matching the submerged light remain open.
+
+## Upgrading a copy
+
+The [recovery check](upgrade.json) started with the public alpha.1 on its original nightly `66610a2`. We made a test world with a protected fountain, stream, gated basin and spring. Horizon in the new instance offered to back up the save. All 27 entries matched the stopped world byte for byte, excluding the session lock.
+
+The original tank held 1,084 eighths, of which 284 came from the spring. After upgrading to alpha.50 on `0632bb9` it held 1,128, including 328 from the spring. Restoring the original backup in the older client gave 1,132 with 332 supplied. The closed side held 378 on all three readings.
+
+The [test](../../../tools/flow_recovery.py) adopted and released the stream, restarted, disabled and re-enabled Flow, confirmed fresh spring supply and reopened a disabled copy in stock Horizon. The stream had 50 wet cells before adoption, after disabling and on stock. The fountain stayed unchanged. Stock opened the disabled world without offering a backup. Keep the entire old world with its matching mod and game before upgrading. This is a single-player recovery test.
+
+## Joining a server without Flow
+
+| [Guest · Realistic](guest-realistic.png) | [Same guest · Off](guest-off.png) |
+| --- | --- |
+| ![The client draws pale translucent water against a bedrock gate](guest-realistic.png) | ![The same gate with Horizon blue water](guest-off.png) |
+
+The launcher built **Flow Visuals** in its own instance from the [client-only archive](visuals.json). A second, unmodified Horizon client hosted the [loopback session](guest.json). The guest cycled through Smooth, Realistic, Voxel, Off and Smooth while both sides retained exactly the same water blocks. After the stock host opened a gap, the two clients agreed on 128 wet cells, 25 downstream.
+
+Only the appearance changes on that connection. The guest does not control a Flow solver on the host. The three enhanced styles look very similar in this small stationary tank.
