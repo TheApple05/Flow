@@ -56,6 +56,26 @@ def guide(c, record, shots):
     select(c, "Details")
     report["effects"] = labels(c)
     snap("optics")
+    if "More details" in report["effects"]:
+        select(c, "More details")
+        detail = report["water_and_air"] = labels(c)
+        snap("contact")
+        before, after = "Optics  On", "Optics  Off"
+        if after in detail:
+            before, after = after, before
+        select(c, before)
+        try:
+            changed = report["toggled"] = labels(c)
+            require(after in changed and before not in changed, "optics toggle failed")
+            require(
+                [s for s in changed if s != after] == [s for s in detail if s != before],
+                "unrelated water settings changed",
+            )
+        finally:
+            if after in labels(c):
+                select(c, after)
+        require(labels(c) == detail, "original effects were not restored")
+        select(c, "Back")
     select(c, "Sound")
     report["sound"] = labels(c)
     snap("sound")
