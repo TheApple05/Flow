@@ -1,0 +1,13 @@
+running 1 test
+test shore::replay_saved_cascade ... t=1 feed=292935 air=39 shelf=150 high=8123 stale=3 impacts=1650 paused=0 peak=0
+t=600 feed=823050 air=659 shelf=314 high=117551 stale=0 impacts=4350 paused=0 peak=0
+t=1200 feed=1354050 air=678 shelf=325 high=133120 stale=0 impacts=7350 paused=0 peak=0
+t=1800 feed=1885050 air=668 shelf=337 high=141156 stale=0 impacts=10350 paused=0 peak=0
+t=2400 feed=2416050 air=651 shelf=358 high=152432 stale=0 impacts=13350 paused=0 peak=0
+t=3000 feed=2947050 air=648 shelf=366 high=161313 stale=0 impacts=16350 paused=0 peak=0
+t=3600 feed=3478050 air=640 shelf=374 high=162306 stale=0 impacts=19350 paused=0 peak=0
+t=4190 feed=4000200 air=662 shelf=302 high=24515 stale=0 impacts=22135 paused=0 peak=0
+t=4200 feed=4009050 air=662 shelf=302 high=24345 stale=0 impacts=22185 paused=0 peak=0
+ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 38 filtered out; finished in 9.30s

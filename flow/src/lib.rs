@@ -344,6 +344,7 @@ impl FlowMod {
                     | "event"
                     | "calm"
                     | "phases"
+                    | "shelf"
             )
         {
             if s.automatic
@@ -663,6 +664,7 @@ impl Hooks for FlowMod {
             "flow show <action:word>",
             "flow surf",
             "flow phases",
+            "flow shelf <min:block_pos> <max:block_pos>",
             "flow shoreeffect <name:word> <enabled:boolean>",
             "flow physics",
             "flow tune <name:word> <value:integer>",

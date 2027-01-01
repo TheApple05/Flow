@@ -88,6 +88,8 @@ In a separate, loaded test area with no active basin or automatic simulation, us
 
 Read `/flow surf` for the balance, `/flow phases` for film, soil, groundwater, snow, slush, ice, vapor and hanging drops, and `/flow composition <pos>` for a water sample. Shore measurements use **4,096 units per block**. Regional measurements use **eight**. See [Cascade Cove](FLOW-SHOWCASE.md) for currents, brushes, weather, wave events, waterfall controls and the nine-site route.
 
+For an elevated pool use `/flow shelf <min> <max>` with both opposite corners in increasing coordinate order. In Cascade Cove, `/flow shelf -4 126 -9 4 126 -3` measures the inside of the test tray. It counts only water resting on supports in the inclusive box. The `perched` reading from `/flow surf` covers the entire cliff.
+
 ## Set your own view and sound
 
 Open `/flowmenu` and choose **Water settings**. Each client can use `/flowstyle smooth`, `realistic`, `voxel` or `off`. Use `/flowstyle quality` followed by `auto`, `potato`, `low`, `balanced`, `high` or `cinematic`. Check the shader and active options with `/flowstyle status`. Use `/flowstyle reset` to restore defaults. Switching graphics off leaves server water running.

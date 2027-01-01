@@ -131,6 +131,14 @@ def authority(c, g):
 # The generator leaves these 198 cells empty. At full width the tray
 # holds 63 blocks. The rim keeps its supply separate from the sea.
 TRAY = (-5, 125, -10, 5, 126, -2)
+INTERIOR = (-4, 126, -9, 4, 126, -3)
+
+
+def shelf_volume(p):
+    row = feedback(p, "shelf " + " ".join(map(str, INTERIOR)), "Flow shelf ")
+    found = re.search(r"cells=(\d+) units=(\d+) fresh=(\d+)", row)
+    require(found is not None, "missing shelf inventory")
+    return dict(zip(("cells", "units", "fresh"), map(int, found.groups()), strict=True))
 
 
 def tray(players, expected):
@@ -166,7 +174,12 @@ def hold_water(c, g, out):
     g.call("wait", 160)
     a, b = out["settled"] = [run.status(p) for p in (c, g)]
     require(a["stored"] == b["stored"] and a["feed"] == b["feed"], "open boundary")
-    require(a["perched"] == b["perched"] > 4096, "empty or leaking tray")
+    # Perched counts the whole cliff, including other wet ledges.
+    # Only this sealed volume must stay fixed across ticks and restarts.
+    here, there = out["selected"] = [shelf_volume(p) for p in (c, g)]
+    require(here == there and here["units"] > 4096, "empty or leaking tray")
+    require(here["units"] == here["fresh"], "seawater in a spring-fed tray")
+    require(min(a["perched"], b["perched"]) >= here["units"], "bad ledge total")
     out["gauges"] = [feedback(p, "sample 0 126 -6", "Flow gauge") for p in (c, g)]
     require(
         all("surface=126." in s and "loaded=true" in s for s in out["gauges"]),
@@ -180,16 +193,19 @@ def check_tray(c, g, out):
     tray((c, g), 135)
     before = out["settled"][0]
     for reading in (out["disk"], run.status(c), run.status(g)):
-        for k in ("feed", "stored", "perched", "in", "out", "edits", "rain", "evap"):
+        for k in ("feed", "stored", "in", "out", "edits", "rain", "evap"):
             require(reading[k] == before[k], "changed sealed " + k)
+    restored = out["restored"] = [shelf_volume(p) for p in (c, g)]
+    for reading in [out["disk"]["selected"], *restored]:
+        require(reading == out["selected"][0], "tray changed on disk or reload")
     g.command("fill -5 125 -10 5 126 -2 air replace stone")
     c.call("wait", 135)
     tray((c, g), 0)
     out["released"] = [run.status(p) for p in (c, g)]
-    for r in out["released"]:
-        require(
-            r["stored"] == before["stored"] and r["perched"] == 0, "lost shelf water"
-        )
+    out["drained"] = [shelf_volume(p) for p in (c, g)]
+    for r, box in zip(out["released"], out["drained"], strict=True):
+        require(r["stored"] == before["stored"], "lost shelf water")
+        require(box == {"cells": 0, "units": 0, "fresh": 0}, "water above removed tray")
     for action in ("tide true", "waves 100", "shoreeffect rain true", "fall 0 175 -11"):
         c.command("flow " + action)
     c.call("wait", 20)
@@ -230,7 +246,7 @@ def exercise(args, report, instance, connected):
                 hold_water(c, g, report.setdefault("tray", {}))
     if "tray" in report:
         path = args.output / "session/world/horizon-mod-data/flow/shore.bin"
-        report["tray"]["disk"] = read_shore(path.read_bytes())
+        report["tray"]["disk"] = read_shore(path.read_bytes(), shelf=INTERIOR)
     with instance(args, "disk", "server"), connected(args, "reload") as (c, g):
         resumed(c, g, report.setdefault("restarted", {}))
         if "tray" in report:

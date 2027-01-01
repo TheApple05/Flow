@@ -9,7 +9,7 @@ from pathlib import Path
 from flow_basin import require
 
 
-def read(data):
+def read(data, *, shelf=None):
     offset = 0
 
     def take(layout):
@@ -82,7 +82,7 @@ def read(data):
         require(0 <= controls["left"] <= controls["duration"] <= 1200, "pulse timer")
     ledges = []
     if magic[3] >= 5:
-        ledges = [take("3Bii12f") for _ in count(144)]
+        ledges = [take("3Bii12f") for _ in count(512)]
         require(
             0 < len(ledges) and len(ledges) + len(parcels) <= 1024, "water sample limit"
         )
@@ -127,7 +127,7 @@ def read(data):
         ground + air + perched + retained + sum(stores.values()) == balance,
         "unbalanced saved volume",
     )
-    return {
+    result = {
         "sha256": hashlib.sha256(data).hexdigest(),
         "step": step,
         "stored": balance,
@@ -159,6 +159,18 @@ def read(data):
         "effects": effects,
         "impact": [round(v, 3) for v in impact],
     }
+    if shelf is not None:
+        inside = [
+            row
+            for row in ledges
+            if all(shelf[i] <= origin[i] + row[i] <= shelf[i + 3] for i in range(3))
+        ]
+        result["selected"] = {
+            "cells": len(inside),
+            "units": sum(row[3] for row in inside),
+            "fresh": sum(row[4] for row in inside),
+        }
+    return result
 
 
 def main():

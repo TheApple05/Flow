@@ -408,9 +408,47 @@ impl Pool {
             );
         }
     }
+    /// New spray and spill paths share one budget. A full primary jet
+    /// needs five slots each tick while earlier parcels finish landing.
+    pub(super) fn secondary_room(&self) -> bool {
+        let reserve = if self.feed.is_some() { 12 * LANES } else { 0 };
+        self.samples() < MAX_AIR - reserve
+    }
+    /// Under pressure combine detached water within one open block.
+    /// Keep the curtain lanes intact and upward spray separate from
+    /// downward runoff. No parcel can grow beyond the save format.
+    fn join_spray(&mut self) {
+        let mut by_cell = std::collections::BTreeMap::<_, usize>::new();
+        for i in 0..self.air.len() {
+            let d = self.air[i];
+            if d.lane != FREE {
+                continue;
+            }
+            let key = (d.pos.map(|v| v.floor() as i32), d.v[1] > 0.);
+            let first = by_cell.entry(key).or_insert(i);
+            if *first == i {
+                continue;
+            }
+            let dst = &mut self.air[*first];
+            if dst.mass + d.mass > UNIT {
+                *first = i;
+                continue;
+            }
+            dst.mass += d.mass;
+            dst.fresh += d.fresh;
+            let share = d.mass as f32 / dst.mass as f32;
+            dst.mix.mix(d.mix, share);
+            for k in 0..3 {
+                dst.pos[k] += (d.pos[k] - dst.pos[k]) * share;
+                dst.v[k] += (d.v[k] - dst.v[k]) * share;
+            }
+            dst.age = dst.age.max(d.age);
+            self.air[i].mass = 0;
+        }
+        self.air.retain(|d| d.mass > 0);
+    }
     fn launch(&mut self, i: usize, v: [f32; 3], n: i32) {
-        let reserve = if self.feed.is_some() { 4 * LANES } else { 0 };
-        if self.samples() >= MAX_AIR - reserve || self.cell[i].mass < n * 2 {
+        if !self.secondary_room() || self.cell[i].mass < n * 2 {
             return;
         }
         let pos = [
@@ -526,7 +564,17 @@ impl Pool {
                         // Deflect laterally at a wall or fan out across a shelf.
                         // A trapped droplet stays in storage until it can leave.
                         let vy = d.v[1];
-                        let top = before[1] >= (p[1] + 1) as f32;
+                        let landing = [p[0], p[1] + 1, p[2]];
+                        // Newly placed blocks can enclose a parcel that was
+                        // already in flight. Displace it to the open top of
+                        // its own block, never through another solid.
+                        let top = (before[1] >= landing[1] as f32
+                            || before.map(|v| v.floor() as i32) == p)
+                            && !solid(landing);
+                        // Preserve tangential travel along a full shelf.
+                        // Rolling back all three axes on every contact
+                        // pins rebounding drops to the same horizontal spot.
+                        let hit = d.pos;
                         d.pos = before;
                         if d.lane != FREE {
                             self.impact = before;
@@ -534,14 +582,14 @@ impl Pool {
                         }
                         d.lane = FREE;
                         if top {
-                            self.catch_on_ledge([p[0], p[1] + 1, p[2]], &mut d);
+                            self.catch_on_ledge(landing, &mut d);
                             if d.mass == 0 {
                                 self.air.swap_remove(count);
                                 continue 'drops;
                             }
                             let theta = (self.hash(count + i) - 0.5) * 3.1;
                             let out = (vy.abs() * 0.21).clamp(0.8, 6.);
-                            d.pos[1] = (p[1] + 1) as f32 + 0.003;
+                            d.pos = [hit[0], landing[1] as f32 + 0.003, hit[2]];
                             d.v = [
                                 (d.v[0] * 0.7 + theta.sin() * out).clamp(-8., 8.),
                                 (vy.abs() * 0.07).min(2.4),
@@ -670,6 +718,11 @@ impl Pool {
         self.step = self.step.wrapping_add(1);
         self.release();
         self.edges();
+        if self.samples() + LANES > MAX_AIR
+            || (self.samples() >= MAX_AIR * 7 / 8 && self.step.is_multiple_of(6))
+        {
+            self.join_spray();
+        }
         if self.feed.is_some() && (self.ocean || self.stored() < (N as i64 * UNIT as i64 * 8)) {
             self.fall();
         }
@@ -725,6 +778,57 @@ mod tests {
         ]);
         p.ocean = false;
         p
+    }
+    #[test]
+    fn compaction_keeps_momentum_heat_salinity_and_curtain_boundaries() {
+        let mut p = tank(2);
+        let a = Drop {
+            pos: [4.25, 18.5, 1.5],
+            v: [4., -2., 1.],
+            mass: 10,
+            fresh: 0,
+            mix: Blend {
+                celsius: 20.,
+                ..Blend::sea()
+            },
+            lane: FREE,
+            age: 250,
+        };
+        let b = Drop {
+            pos: [4.75, 18.5, 1.5],
+            v: [0., -6., -1.],
+            mass: 30,
+            fresh: 30,
+            mix: Blend {
+                celsius: 12.,
+                ..Blend::spring()
+            },
+            age: 20,
+            ..a
+        };
+        p.air.extend([
+            a,
+            b,
+            Drop {
+                pos: [5., 18.5, 1.5],
+                ..b
+            },
+            Drop {
+                v: [0., 1., 0.],
+                ..b
+            },
+            Drop { lane: 3, ..a },
+            Drop { mass: UNIT, ..b },
+        ]);
+        let before = p.stored();
+        p.join_spray();
+        assert_eq!((p.air.len(), p.stored()), (5, before));
+        let joined = p.air[0];
+        assert_eq!((joined.mass, joined.fresh, joined.age), (40, 30, 250));
+        assert_eq!(joined.mix.celsius, 14.);
+        assert_eq!(joined.v, [1., -5., -0.5]);
+        assert_eq!(joined.pos, [4.625, 18.5, 1.5]);
+        assert_eq!(p.air[3].lane, 3);
     }
     #[test]
     fn waves_do_not_amplify_into_a_grid_instability() {

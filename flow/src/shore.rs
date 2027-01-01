@@ -367,6 +367,27 @@ impl Shore {
         if action == "physics" {
             return Ok(old.pool.tuning.describe());
         }
+        if action == "shelf" {
+            let corner = |key| {
+                let [x, y, z] = crate::point(cmd, key)?;
+                Some([
+                    x.checked_sub(old.origin[0])?,
+                    y.checked_sub(old.origin[1])?,
+                    z.checked_sub(old.origin[2])?,
+                ])
+            };
+            let lo = corner("min").ok_or("Missing or invalid lower corner")?;
+            let hi = corner("max").ok_or("Missing or invalid upper corner")?;
+            if !crate::ledge::valid(lo) || !crate::ledge::valid(hi) || (0..3).any(|i| lo[i] > hi[i])
+            {
+                return Err("Select an ordered box above the lower shore within the patch");
+            }
+            let (cells, units, fresh) = old.pool.shelf_volume(lo, hi);
+            return Ok(format!(
+                "Flow shelf cells={cells} units={units} fresh={fresh} step={} (4096 per block)",
+                old.pool.step
+            ));
+        }
         if action == "phases" {
             let mut sum = [0i64; 8];
             for cell in &old.pool.cell {

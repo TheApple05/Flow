@@ -3,7 +3,9 @@
 //! the pool below, or with other ledges at different elevations.
 use crate::surf::{Column, DT, Drop, FREE, H, MAX_AIR, MAX_BED, Pool, UNIT, W};
 
-pub const LIMIT: usize = 144;
+// Cliff films and a player-built pool can occupy the same patch. Keep
+// at least half the shared packet available to water in flight.
+pub const LIMIT: usize = MAX_AIR / 2;
 const FACES: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];
 type Pos = [i32; 3];
 
@@ -68,6 +70,17 @@ impl Pool {
         self.ledges.values().map(|c| i64::from(c.mass)).sum()
     }
 
+    /// Water resting on supports inside an inclusive local selection.
+    /// Independent of spray, other cliffs and the pool below.
+    pub fn shelf_volume(&self, lo: Pos, hi: Pos) -> (usize, i32, i32) {
+        self.ledges
+            .iter()
+            .filter(|(p, _)| (0..3).all(|i| (lo[i]..=hi[i]).contains(&p[i])))
+            .fold((0, 0, 0), |(cells, volume, fresh), (_, c)| {
+                (cells + 1, volume + c.mass, fresh + c.fresh)
+            })
+    }
+
     pub fn high_water(&self) -> f32 {
         let ledge = self.ledges.keys().map(|p| p[1] + 1).max().unwrap_or(0) as f32;
         self.air
@@ -126,14 +139,14 @@ impl Pool {
     /// Credit a jet on first contact. A small fraction can rebound as
     /// spray. When the shelf is full, the original free parcel deflects.
     pub(super) fn catch_on_ledge(&mut self, p: Pos, d: &mut Drop) {
-        if !valid(p) || d.mass < 4 {
+        if !valid(p) || d.mass == 0 {
             return;
         }
         let new = !self.ledges.contains_key(&p);
         if new && self.ledges.len() >= LIMIT {
             return;
         }
-        let scatter = d.v[1] < -6. && d.mass >= 24 && (!new || self.samples() < MAX_AIR);
+        let scatter = d.v[1] < -6. && d.mass >= 24 && (!new || self.secondary_room());
         let n = d.mass - if scatter { d.mass / 12 } else { 0 };
         let dst = self.ledges.entry(p).or_default();
         if n + dst.mass > UNIT {
@@ -177,6 +190,15 @@ impl Pool {
                     age: 0,
                 });
                 self.flow.launched += 1;
+                continue;
+            }
+            // A sub-millimetre film clings to a supported block. Let
+            // other drops join it before forcing a one-unit edge flux.
+            // Removing the floor still releases the entire inventory.
+            if cell.mass < 4 {
+                let c = self.ledges.get_mut(&p).unwrap();
+                c.q = [0.; 2];
+                c.foam *= 0.966;
                 continue;
             }
             let h = cell.mass as f32 / UNIT as f32;
@@ -223,7 +245,13 @@ impl Pool {
                 if edges[k] {
                     // Coalesce tiny outlet flows in time. Until emitted,
                     // that volume is still visible on the shelf.
-                    let period = if n >= 100 { 2 } else { 6 };
+                    let period = if self.samples() > MAX_AIR * 3 / 4 {
+                        if n >= 100 { 4 } else { 12 }
+                    } else if n >= 100 {
+                        2
+                    } else {
+                        6
+                    };
                     if !(self.step + x as u64 * 7 + z as u64 * 3 + k as u64).is_multiple_of(period)
                     {
                         continue;
@@ -237,13 +265,21 @@ impl Pool {
                 }
             }
         }
+        // A low drip and a full outlet can compete for the last
+        // available parcel. Keep the largest discharges moving first.
+        if self.samples() + routes.len() > MAX_AIR {
+            routes.sort_by_key(|&(_, _, n, spill, _)| if spill { -n } else { 0 });
+        }
         for (p, q, desired, spill, speed) in routes {
             let Some(a) = self.ledges.get(&p) else {
                 continue;
             };
             let mut n = desired.min(a.mass);
             let new = spill || !self.ledges.contains_key(&q);
-            if new && self.samples() >= MAX_AIR {
+            if new
+                && !self.secondary_room()
+                && (!spill || n < 64 || self.samples() + 2 * crate::surf::LANES >= MAX_AIR)
+            {
                 continue;
             }
             if !spill {
@@ -398,6 +434,77 @@ mod tests {
         let fresh: i32 = pool.air.iter().map(|d| d.fresh).sum();
         assert_eq!(fresh, 1624);
         assert_eq!(pool.error(), 0);
+    }
+    #[test]
+    fn a_tiny_drop_clings_until_the_support_is_removed() {
+        let mut p = tank();
+        pour(&mut p, 3);
+        for _ in 0..24 {
+            p.tick_with(|pos| pos == [12, 31, 8]);
+        }
+        assert_eq!(p.shelf_volume([12, 32, 8], [12, 32, 8]), (1, 3, 1));
+        assert_eq!(p.shelf_volume([12, 33, 8], [12, 33, 8]), (0, 0, 0));
+        assert!(p.air.is_empty());
+        p.tick();
+        assert_eq!((p.perched(), p.air[0].mass, p.air[0].fresh), (0, 3, 1));
+        assert_eq!(p.error(), 0);
+    }
+    #[test]
+    fn placing_a_shelf_in_the_jet_displaces_the_trapped_parcel() {
+        let mut p = tank();
+        pour(&mut p, 20);
+        p.air[0].pos[1] = 31.9;
+        p.tick_with(|pos| pos == [12, 31, 8]);
+        assert_eq!((p.perched(), p.error()), (20, 0));
+    }
+    #[test]
+    fn a_saturated_save_recovers_without_missing_a_supply_tick() {
+        let mut p = tank();
+        p.feed = Some([16, 112, 1]);
+        for i in 0..99 {
+            p.ledges.insert(
+                [i % 11, 25, i / 11],
+                Column {
+                    mass: 3,
+                    ..Default::default()
+                },
+            );
+            p.flow.edits += 3;
+        }
+        for i in 0..925 {
+            pour(
+                &mut p,
+                if i < 885 {
+                    1
+                } else if i < 909 {
+                    2
+                } else {
+                    3
+                },
+            );
+            let d = p.air.last_mut().unwrap();
+            d.pos = [(i % 11) as f32 + 0.5, 25.003, ((i / 11) % 9) as f32 + 0.5];
+            d.v = [0., 0.03, 0.];
+            d.age = 255;
+        }
+        assert_eq!(p.samples(), MAX_AIR);
+        for step in 1..=800 {
+            p.tick_with(|[x, y, z]| {
+                (y == 24 && x < 11 && z < 9)
+                    || ((251..=650).contains(&step)
+                        && (11..=21).contains(&x)
+                        && (61..=62).contains(&y)
+                        && (2..=10).contains(&z))
+            });
+            assert_eq!(p.flow.supplied, 885 * step);
+            assert!(p.samples() <= MAX_AIR);
+            assert_eq!(p.error(), 0);
+            if step == 620 {
+                assert!(p.shelf_volume([11, 63, 2], [21, 63, 10]).1 > UNIT);
+            }
+        }
+        assert_eq!(p.shelf_volume([11, 63, 2], [21, 63, 10]), (0, 0, 0));
+        assert!(p.impact[1] < 10.);
     }
     #[test]
     fn a_saturated_curtain_cannot_overbook_the_network_budget() {
