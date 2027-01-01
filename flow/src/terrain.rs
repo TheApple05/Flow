@@ -345,18 +345,36 @@ pub struct Area {
     pub min: [i32; 3],
     pub max: [i32; 3],
     pub lip: Option<[i32; 3]>,
+    /// Number of full, surveyed water blocks beyond each seaward edge.
+    pub reach: [u8; 32],
+    pub water_y: i32,
 }
 impl Area {
+    fn seaward(self, x: i32, z: i32) -> bool {
+        let col = i64::from(x) - i64::from(self.min[0]);
+        let distance = i64::from(z) - i64::from(self.max[2]);
+        distance > 0
+            && self
+                .reach
+                .get(col as usize)
+                .is_some_and(|&r| distance <= i64::from(r))
+    }
+    pub fn includes_eye(self, p: [i32; 3]) -> bool {
+        self.excludes(p)
+            || (self.seaward(p[0], p[2]) && (self.min[1]..=self.max[1]).contains(&p[1]))
+    }
     pub fn excludes(self, [x, y, z]: [i32; 3]) -> bool {
         let [a, b, c] = self.min;
         let [i, j, k] = self.max;
         ((a..=i).contains(&x) && (b..=j).contains(&y) && (c..=k).contains(&z))
+            || (y == self.water_y && self.seaward(x, z))
             || self.lip.is_some_and(|[u, v, w]| {
                 x.abs_diff(u) <= 5 && (b..v - 1).contains(&y) && (w - 3..=w + 6).contains(&z)
             })
     }
     fn refresh(self, host: &mut dyn ClientHost) {
         let mut top = self.max;
+        top[2] += i32::from(self.reach.into_iter().max().unwrap_or_default());
         let mut bottom = self.min;
         if let Some([_, y, z]) = self.lip {
             top[1] = top[1].max(y);
@@ -907,8 +925,15 @@ mod tests {
             min: [-16, 55, -12],
             max: [15, 73, 27],
             lip: Some([0, 175, -11]),
+            water_y: 62,
+            reach: std::array::from_fn(|x| if x == 16 { 12 } else { 0 }),
         };
         assert!(a.excludes([0, 123, -13]));
+        assert!(a.excludes([0, 62, 28]) && a.excludes([0, 62, 39]));
+        assert!(a.includes_eye([0, 64, 33]));
+        for q in [[0, 61, 31], [0, 63, 31], [1, 62, 31], [0, 62, 40]] {
+            assert!(!a.excludes(q));
+        }
         assert!(a.excludes([-16, 63, 27]));
         assert!(!a.excludes([0, 174, -14]));
         assert!(!a.excludes([0, 49, 0]));

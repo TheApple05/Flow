@@ -20,6 +20,7 @@ const SAVE_CREST: &[u8] = b"FCS\x08";
 const SAVE_PLANTS: &[u8] = b"FCS\x09";
 const WIRE_CREST: &[u8] = b"FCV\x09";
 const WIRE_VAPOR: &[u8] = b"FCV\x0a";
+const WIRE_SEA: &[u8] = b"FCV\x0b";
 pub(super) const SHADE: u8 = 0x10;
 pub(super) const COLD: u8 = 0x20;
 pub(super) const ARID: u8 = 0x40;
@@ -862,6 +863,7 @@ fn read_crest(pos: [f32; 3], bits: u16) -> Option<Bead> {
 }
 
 pub(super) struct Picture {
+    pub sea: Option<crate::forcing::Sea>,
     pub distant: bool,
     pub origin: Pos,
     pub step: u64,
@@ -1158,10 +1160,48 @@ fn read_source(r: &mut Read<'_>, jets: bool, old: bool) -> Option<Source> {
     })
 }
 
+// A single additional header for an open sea. The liquid message
+// remains intact, including older records which have no atmosphere.
+// A full message may omit these values but never sacrifices water.
+pub(super) fn observation(s: &Shore) -> Vec<u8> {
+    let mut bytes = snapshot(s);
+    let p = &s.pool;
+    if p.ocean && bytes.len() + 24 < 18_000 {
+        let sea = crate::forcing::Sea::new(p, p.tuning.wind(p.step, p.rain));
+        bytes.extend_from_slice(WIRE_SEA);
+        put!(
+            bytes,
+            sea.level,
+            sea.amplitude,
+            sea.surge,
+            sea.limit,
+            sea.gravity
+        );
+        bytes.rotate_right(24);
+    }
+    bytes
+}
+
 pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     if let Some(data) = bytes.strip_prefix(ridge::WIRE) {
         return ridge::decode(data);
     }
+    let (bytes, sea) = if let Some(trailer) = bytes.strip_prefix(WIRE_SEA) {
+        if bytes.len() >= 18_000 {
+            return None;
+        }
+        let mut data = Read(trailer);
+        let sea = crate::forcing::Sea {
+            level: data.real(-1.501, 1.501)?,
+            amplitude: data.real(0., 10.)?,
+            surge: data.real(-0.92, 1.18)?,
+            limit: data.real(0., 6.501)?,
+            gravity: data.real(3.92, 14.72)?,
+        };
+        (data.0, Some(sea))
+    } else {
+        (bytes, None)
+    };
     let old = bytes.starts_with(b"FCV\x02");
     let atmosphere = bytes.starts_with(WIRE_VAPOR);
     if atmosphere && bytes.len() >= 18_000 {
@@ -1354,6 +1394,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         [0; SWATCHES]
     };
     Some(Picture {
+        sea,
         vapor,
         distant: false,
         origin,
@@ -1380,6 +1421,33 @@ impl Read<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn sea_header_is_bounded_and_cannot_alias_saved_water_or_a_ridge() {
+        let mut shore = Shore::new([0, 63, 0], Pool::new(vec![Column::default(); N]));
+        shore.pool.ocean = true;
+        shore.pool.step = 4317;
+        shore.pool.tuning.gravity = 40;
+        shore.pool.tuning.tidecm = 150;
+        let bare = snapshot(&shore);
+        let mut packet = observation(&shore);
+        assert_eq!(packet.len(), bare.len() + 24);
+        assert_eq!(&packet[24..], bare);
+        let sea = picture(&packet).unwrap().sea.unwrap();
+        let p = &shore.pool;
+        assert_eq!(
+            sea,
+            crate::forcing::Sea::new(p, p.tuning.wind(p.step, p.rain))
+        );
+        assert!(picture(&bare).unwrap().sea.is_none());
+        assert!(picture(&packet[..packet.len() - 1]).is_none());
+        let mut nested = packet[..24].to_vec();
+        nested.extend_from_slice(&packet);
+        assert!(picture(&nested).is_none());
+        packet[20..24].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(picture(&packet).is_none());
+        shore.pool.ocean = false;
+        assert_eq!(observation(&shore), bare);
+    }
     #[test]
     fn atmospheric_readings_are_optional_bounded_and_do_not_change_the_water() {
         let mut cells = vec![Column::default(); N];

@@ -226,6 +226,7 @@ mod tests {
 
     fn pond(step: u64) -> Picture {
         Picture {
+            sea: None,
             distant: false,
             origin: [-5, 62, 8],
             step,

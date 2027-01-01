@@ -180,6 +180,7 @@ pub(super) fn decode(data: &[u8]) -> Option<Picture> {
         });
     }
     Some(Picture {
+        sea: None,
         distant: true,
         origin,
         step,

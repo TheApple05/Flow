@@ -105,14 +105,17 @@ fn outside_light(k:i32,light:vec3<f32>)->vec4<f32> {
     return vec4<f32>(rgb(a.y)*gain*vec3<f32>(0.81,0.94,0.86),a.z);
 }
 fn adjacent(uv:vec2<f32>,y:f32,light:vec3<f32>,source:vec4<f32>,air:f32)->vec4<f32> {
-    let u=clamp(uv,vec2<f32>(0.0),vec2<f32>(31.999,39.999));
+    let u=clamp(uv,vec2<f32>(0.0),vec2<f32>(31.999,71.999));
+    let reach=max(0.0,cove[6756+i32(u.x)].x-512.0);
     let west=min(u.x,32.0-u.x);
-    let south=min(u.y,40.0-u.y);
+    let south=min(u.y,40.0+reach-u.y);
     var k=select(32,0,u.y>20.0)+i32(u.x);
-    if west<south {k=select(64,104,u.x>16.0)+i32(u.y);}
+    if west<south && u.y<40.0 {k=select(64,104,u.x>16.0)+i32(u.y);}
     let edge=outside_light(k,light);
     let distance=min(west,south);
-    let contact=(1.0-smoothstep(0.0,5.75,distance))*(1.0-smoothstep(0.55,1.5,abs(cove[6756+k].x-y)));
+    let code=cove[6756+k].x;
+    let contact_y=select(code,-1.0/9.0,code>=512.0);
+    let contact=(1.0-smoothstep(0.0,5.75,distance))*(1.0-smoothstep(0.55,1.5,abs(contact_y-y)));
     return mix(source,edge,select(0.0,contact*(1.0-air),edge.a>0.0));
 }
 fn dye(p:vec2<i32>)->vec4<f32>{
@@ -279,7 +282,11 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let angle=f32(group.y&1023u)*(6.2831853/1024.0);
     let storm=f32(group.y>>10u)/7.0;
     let t=select(frame.time,floor(frame.time*12.0)/12.0,square);
-    let s=select(uv,(floor(uv*16.0)+0.5)/16.0,square);
+    // A packed tile has 56 positive UV units. The outer 32 rows
+    // occupy twelve of them. Return to block space before shading.
+    let offshore=kind==0u && uv.y>40.0;
+    let position=select(uv,vec2<f32>(uv.x,40.0+(uv.y-40.0)*(8.0/3.0)),offshore);
+    let s=select(position,(floor(position*16.0)+0.5)/16.0,square);
     let dir=frame.eye-input.position;
     let eye=normalize(dir);
     let span=length(dir);
@@ -291,7 +298,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let plane=cross(dpdx(input.position),dpdy(input.position));
     let raw=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
     let geom=select(raw,-raw,raw.y<0.0);
-    let film=tracer(s-0.5);
+    let film=mix(tracer(s-0.5),vec4<f32>(0.0,0.0,0.0,-0.7),smoothstep(40.0,46.0,s.y));
     let fresh=clamp(film.x,0.0,1.0);
     let mud=select(0.0,clamp(film.y,0.0,1.0),(effects&4u)!=0u);
     let speed=min(length(film.zw),5.0);
@@ -333,7 +340,8 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let bytes=vec4<u32>(round(vec4<f32>(input.color.a,info)*255.0));
     let corners=vec4<f32>(bytes>>vec4<u32>(3u))/31.0;
     let a=fract(s);
-    let air=mix(mix(corners.x,corners.w,a.x),mix(corners.y,corners.z,a.x),a.y);
+    let air=select(mix(mix(corners.x,corners.w,a.x),mix(corners.y,corners.z,a.x),a.y),
+        mix(corners.x,corners.w,a.x)*(1.0-smoothstep(40.0,41.0,s.y)),offshore);
     let foam=select(0.0,select(air,input.color.a,lip),(effects&1u)!=0u);
     let ripples=micro(s,t);
     let activity=smoothstep(0.001,0.085,speed+storm+foam);
@@ -492,7 +500,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         col=edge.rgb;
         opacity=edge.a;
     }
-    if sun.y<0.08 && kind==0u && detail>0.0 {
+    if sun.y<0.08 && kind==0u && detail>0.0 && !offshore {
         let flash=plankton(s)*(1.0-smoothstep(-0.34,0.08,sun.y))*(1.0-aeration*0.83);
         if flash>0.003 {
             let age=fract(t*0.74);

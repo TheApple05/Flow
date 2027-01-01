@@ -225,6 +225,46 @@ impl Tuning {
     }
 }
 
+/// Boundary conditions shared by the conservative solver and the visible
+/// approach to its open sea face. The offshore field cannot deposit water.
+/// Only the exchange in Pool::edges can credit or debit this boundary.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct Sea {
+    pub level: f32,
+    pub amplitude: f32,
+    pub surge: f32,
+    pub limit: f32,
+    pub gravity: f32,
+}
+
+impl Sea {
+    pub fn new(p: &Pool, wind: [f32; 2]) -> Self {
+        let tide = (p.step % 12000) as f32 * std::f32::consts::TAU / 12000.;
+        let speed = wind[0].hypot(wind[1]);
+        Self {
+            level: tide.sin() * p.tuning.tidecm as f32 * 0.01,
+            amplitude: p.swell * (1. + speed * 0.072),
+            surge: (-wind[1] * speed * 0.0042).clamp(-0.92, 1.18),
+            limit: p.tuning.wavecm as f32 * 0.01,
+            gravity: p.tuning.gravity(),
+        }
+    }
+
+    pub fn phases(step: u64, x: f32) -> [f32; 3] {
+        let t = (step % 720000) as f32 * DT;
+        [
+            t * 1.61 + x * 0.074,
+            t * 2.55 - x * 0.186,
+            t * 0.83 + x * 0.16,
+        ]
+    }
+
+    pub fn target(self, [a, b, c]: [f32; 3]) -> f32 {
+        let wave = self.amplitude * (a * 0.78 + b * 0.31 + c * 0.27);
+        self.level + (wave + self.surge).clamp(-self.limit, self.limit)
+    }
+}
+
 impl Pool {
     /// Couple an explosion to submerged water only. The initial impulse is
     /// additive. Preserve an operator's current event when blasts overlap.

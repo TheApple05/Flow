@@ -1145,7 +1145,7 @@ impl Shore {
         if players.is_empty() {
             return;
         }
-        let packet = codec::snapshot(self);
+        let packet = codec::observation(self);
         let length = packet.len() as u64;
         let sent = h.send_payload_to_players(&players, &channel(), PayloadBytes(packet));
         self.bytes += length * sent.iter().filter(|r| r.is_ok()).count() as u64;

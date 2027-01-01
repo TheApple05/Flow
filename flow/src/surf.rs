@@ -320,24 +320,13 @@ impl Pool {
         if !self.ocean {
             return;
         }
-        let t = (self.step % 720000) as f32 * DT;
-        let tide = (self.step % 12000) as f32 * std::f32::consts::TAU / 12000.;
-        let sea = tide.sin() * self.tuning.tidecm as f32 * 0.01;
-        let wind_speed = wind[0].hypot(wind[1]);
-        let limit = self.tuning.wavecm as f32 * 0.01;
-        let surge = (-wind[1] * wind_speed * 0.0042).clamp(-0.92, 1.18);
+        let sea = crate::forcing::Sea::new(self, wind);
         for x in 0..W {
             let c = &mut self.cell[N - W + x];
             if c.bed >= 2 {
                 continue;
             }
-            let px = x as f32;
-            let wave = self.swell
-                * (1. + wind_speed * 0.072)
-                * ((t * 1.61 + px * 0.074).sin() * 0.78
-                    + (t * 2.55 - px * 0.186).sin() * 0.31
-                    + (t * 0.83 + px * 0.16).sin() * 0.27);
-            let target = sea + (wave + surge).clamp(-limit, limit);
+            let target = sea.target(crate::forcing::Sea::phases(self.step, x as f32).map(f32::sin));
             let difference = ((target - c.altitude()) * UNIT as f32 * 0.55).round() as i32;
             if difference > 0 {
                 let n = difference.min(UNIT);

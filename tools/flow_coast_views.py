@@ -105,11 +105,76 @@ def matched_styles(c, output, result):
     group["supply_steps"] = discharge(frozen, resumed)
 
 
+def offshore(c, output, result):
+    """Test the incident field, a full-width obstruction and camera crossing."""
+    for command in ("gamemode spectator @s", "weather clear 12000", "time set noon",
+                    "flowstyle smooth", "flowstyle quality high", "tp @s 1.5 76 8"):
+        c.command(command)
+    c.call("wait-for", "loaded", "--timeout", 60)
+    c.call("key", "f1", "tap")
+    c.call("look-at", 0, 62.7, 39)
+    frames = result["frames"] = []
+    attempts = result["checks"] = {}
+
+    def capture(name, expect):
+        c.call("wait", 36)
+        readings = attempts[name] = []
+        for _ in range(6):
+            marker = c.call("events", "--limit", 1)["last"]
+            actual = settings(c)
+            lines = [e["text"] for e in c.call("events", "--since", marker)["events"]
+                     if e["event"] == "chat" and "disabled effects" in e["text"]]
+            m = re.search(r"shore local step=(\d+) quads=(\d+).*?offshore=(\d+)", " ".join(lines))
+            require(m, f"missing offshore telemetry {lines}")
+            step, quads, outside = map(int, m.groups())
+            row = status(c)
+            readings.append(dict(step=step, draw=quads, outside=outside, water=row["step"]))
+            if quads and abs(step-row["step"]) <= 16 and (outside > 0) == expect:
+                break
+            c.call("wait", 15)
+        else:
+            c.call("screenshot", output / (name + "-unresolved.png"))
+            raise RuntimeError(f"surface did not follow boundary for {name}: {readings}")
+        require(row["error"] == 0 and outside <= quads, "bad ledger or mesh size")
+        c.call("screenshot", output / (name + ".png"))
+        frames.append(dict(name=name, settings=actual, draw=quads, offshore=outside, water=row))
+
+    capture("offshore-inlet", True)
+    c.command("flow waves 172")
+    capture("offshore-swell", True)
+    c.command("flowstyle effect optics false")
+    capture("offshore-geometry", True)
+    c.command("flowstyle effect optics true")
+    # Full source water on the fourth row is necessary for any surveyed
+    # strip. Never alter the player's world. This save is a disposable copy.
+    wall = "-16 62 31 15 62 31"
+    c.command(f"fill {wall} blue_concrete replace water")
+    try:
+        capture("offshore-wall", False)
+    finally:
+        c.command(f"fill {wall} water replace blue_concrete")
+    capture("offshore-reopened", True)
+    c.command("flow tide false")
+    capture("offshore-closed", False)
+    c.command("flow tide true")
+    c.command("flow waves 100")
+    c.command("tp @s 10.5 61.5 32.5")
+    c.call("wait", 5)
+    c.call("look-at", 10, 63, 46)
+    capture("offshore-waterline", True)
+    rows = [frame["water"] for frame in frames]
+    result["continuous_steps"] = sum(discharge(a, b) for a, b in zip(rows, rows[1:]))
+    require(rows[5]["ocean"] == 0 and rows[6]["ocean"] == 1, "wrong sea switch")
+    c.command("flowstyle reset")
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("client", "ctl", "resources", "showcase", "output"):
         p.add_argument("--" + key, required=True, type=Path)
-    p.add_argument("--matched", action="store_true", help="compare styles on a held water packet")
+    test = p.add_mutually_exclusive_group()
+    test.add_argument("--matched", action="store_true", help="compare styles on a held water packet")
+    test.add_argument("--offshore", action="store_true", help="interrupt incident waves in a disposable save")
     a = p.parse_args()
     a.lan = True
     a.capture_size = (1024, 576)
@@ -121,7 +186,10 @@ def main():
     with (a.output / "coast.json").open("x", encoding="utf8") as out:
         try:
             with instance(a, "coast", PLAYERS[0]) as c:
-                views(c, a.output, result)
+                if a.offshore:
+                    offshore(c, a.output, result)
+                else:
+                    views(c, a.output, result)
                 if a.matched:
                     matched_styles(c, a.output, result)
             saved = result["saved"] = read((world / "horizon-mod-data/flow/shore.bin").read_bytes())

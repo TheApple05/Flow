@@ -113,7 +113,7 @@ pub struct Field {
     row: usize,
     filled: bool,
     dirty: u8,
-    stamp: Option<(u64, crate::surface::WaterEffects, bool)>,
+    stamp: Option<(u64, crate::surface::WaterEffects, bool, [u8; W])>,
     plankton: super::glow::Plankton,
     pub(super) luminous: usize,
     pub(super) fringe: super::fringe::Fringe,
@@ -354,6 +354,7 @@ impl Field {
         optics: Option<&crate::api::Optics>,
         quality: u8,
         sun: f32,
+        reach: [u8; W],
     ) -> Option<RenderPipelineRef> {
         if !self.filled || matches!(quality, 1 | 4) || self.origin != Some(frame.origin) {
             return None;
@@ -405,7 +406,7 @@ impl Field {
         }
         let filters = crate::surface::water_effects()?;
         let dark = (sun * std::f32::consts::TAU).sin() < 0.09;
-        if self.stamp != Some((frame.step, filters, dark)) {
+        if self.stamp != Some((frame.step, filters, dark, reach)) {
             self.dye.clear();
             for c in &frame.cells {
                 encode(
@@ -434,8 +435,13 @@ impl Field {
                 &frame.cells,
                 previous.map(|p| p.cells.as_slice()),
             );
-            for &sample in &self.fringe.samples {
-                encode(&mut self.dye, sample);
+            for (k, &sample) in self.fringe.samples.iter().enumerate() {
+                let mut contact = sample;
+                // Values above build height label the open sea extension.
+                if k < W && reach[k] > 0 {
+                    contact[0] = 512. + f32::from(reach[k]);
+                }
+                encode(&mut self.dye, contact);
             }
             let glow = self
                 .plankton
@@ -452,7 +458,7 @@ impl Field {
             e.draw
                 .write_pipeline_buffer(pipeline, 0, (MATERIALS * 16) as u32, &self.dye)
                 .ok()?;
-            self.stamp = Some((frame.step, filters, dark));
+            self.stamp = Some((frame.step, filters, dark, reach));
         }
         Some(pipeline)
     }

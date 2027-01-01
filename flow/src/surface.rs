@@ -1635,7 +1635,7 @@ impl WaterScene {
         let silt = self.options.enabled("sediment") && self.options.enabled("mud");
         if self
             .shore
-            .is_some_and(|a| a.excludes(eye.map(|p| p.floor() as i32)))
+            .is_some_and(|a| a.includes_eye(eye.map(|p| p.floor() as i32)))
         {
             return crate::shore::view::waterline(host, e, handle, self.sun, silt);
         }

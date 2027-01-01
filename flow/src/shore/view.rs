@@ -21,6 +21,8 @@ mod haze;
 use crate::surface::visibility::Frustum;
 #[path = "layout.rs"]
 mod layout;
+#[path = "offshore.rs"]
+mod offshore;
 
 const ID: &str = "flow:shore";
 const TRACK: usize = 256;
@@ -181,6 +183,7 @@ pub fn clear() {
         c.terrain = None;
         c.submitted = 0;
         c.mesh.bubbles = Default::default();
+        c.mesh.sea.clear();
         c.mesh.banks = Default::default();
         c.mesh.drift = Default::default();
         if let Ok(mut stream) = crate::terrain::CURRENT.lock() {
@@ -259,8 +262,13 @@ pub fn status() -> String {
         })
         .unwrap_or_default();
     format!(
-        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} {motion}{coverage}",
-        f.now.step, c.submitted, c.mesh.veil.fog, c.mesh.veil.steam, c.mesh.luminous
+        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} offshore={} {motion}{coverage}",
+        f.now.step,
+        c.submitted,
+        c.mesh.veil.fog,
+        c.mesh.veil.steam,
+        c.mesh.luminous,
+        c.mesh.sea.count
     )
 }
 
@@ -409,6 +417,7 @@ pub fn extend(h: &mut dyn ClientHost) {
     };
     frame.frozen = h.tick_rate().is_some_and(|r| r.frozen);
     if frame.now.distant {
+        mesh.sea.clear();
         mesh.drift = Default::default();
         if !terrain
             .is_some_and(|site| site.origin == frame.now.origin && site.step == frame.now.step)
@@ -421,10 +430,11 @@ pub fn extend(h: &mut dyn ClientHost) {
     let Some((quality, density)) = crate::surface::live_quality() else {
         return;
     };
-    if !crate::surface::effect("optics") {
+    if !frame.fresh() {
         return;
     }
-    if !frame.fresh() {
+    mesh.sea.observe(h, &frame.now);
+    if !crate::surface::effect("optics") {
         return;
     }
     light.update(h, &frame.now, quality);
@@ -533,6 +543,20 @@ fn sample_at(p: &Picture, camera: [f64; 3], top: Option<f32>) -> Option<(Sample,
         return None;
     }
     let [x, y, z] = std::array::from_fn(|k| (camera[k] - f64::from(p.origin[k])) as f32);
+    // The offshore survey guarantees at least three blocks of water.
+    // Below that band leave medium selection to the real block state.
+    if z >= H as f32 && p.sea.is_some() && (0.0..W as f32).contains(&x) && z < H as f32 + 32. {
+        let h = top?;
+        return (-3.0..=h.max(0.) + 0.14).contains(&y).then_some((
+            Sample {
+                height: h,
+                depth: h + 3.,
+                ..Default::default()
+            },
+            [x, y, z],
+            true,
+        ));
+    }
     let slot = crate::surf::cell_at(x, z)?;
     if !y.is_finite() {
         return None;
@@ -632,10 +656,12 @@ pub(crate) fn waterline(
         return 0;
     };
     let [x, _, z] = std::array::from_fn(|k| (e.view.camera[k] - f64::from(f.now.origin[k])) as f32);
-    let Some(index) = crate::surf::cell_at(x, z) else {
-        return 0;
+    let mud = match crate::surf::cell_at(x, z) {
+        Some(index) if silt => f.now.cells[index].mud,
+        Some(_) => 0.,
+        None if client.mesh.sea.height(x, z).is_some() => 0.,
+        None => return 0,
     };
-    let mud = if silt { f.now.cells[index].mud } else { 0. };
     crate::surface::lens::crossing(host, e, handle, sun, mud, |p| {
         client
             .mesh
@@ -721,6 +747,7 @@ struct Mesh {
     observation: Option<([i32; 3], u64)>,
     alpha: f32,
     bubbles: super::bubbles::Cloud,
+    sea: offshore::Patch,
     drift: drift::Drift,
     veil: haze::Veil,
     luminous: usize,
@@ -825,7 +852,9 @@ impl Mesh {
             return None;
         }
         let [x, y, z] = std::array::from_fn(|k| (camera[k] - f64::from(f.now.origin[k])) as f32);
-        let i = crate::surf::cell_at(x, z)?;
+        let Some(i) = crate::surf::cell_at(x, z) else {
+            return self.sea.height(x, z);
+        };
         let at = [x.floor() as i32, y.floor() as i32, z.floor() as i32];
         if let Some(rim) = f.ledge_top(at, self.alpha) {
             return plane_at(rim.map(|v| v.point), x, z);
@@ -992,7 +1021,7 @@ impl Mesh {
     // These faces have no footprint and never change the swimming surface.
     fn close_seams(&mut self, mat: Material, samples: &[[f32; 4]]) {
         for (k, &[water, _, opacity, _]) in samples.iter().enumerate() {
-            if opacity <= 0. {
+            if opacity <= 0. || (k < W && self.sea.active[k] != 0) {
                 continue;
             }
             let (i, side, _) = super::fringe::outside(k);
@@ -1278,6 +1307,8 @@ impl Mesh {
             let packed = water_color(self.rims[i].map(|v| v.air), c.fresh, c.mud, c.velocity);
             self.quads.push(mat.packed(vs, uv, 0, packed));
         }
+        self.sea
+            .draw(frame, mat, &self.rims, alpha, self.frustum, &mut self.quads);
         self.crests(frame, mat, alpha);
         self.sheet = self.quads.len();
         self.ledges(frame, mat, alpha, wet_edges);
@@ -1817,8 +1848,17 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         let _ = crate::surface::shoreline(None);
         return;
     }
+    // The fallback renderer shares the same vertices with optics off.
+    // External materials keep their previous geometry contract.
+    mesh.sea.active = if replacement.is_none() {
+        mesh.sea.coverage(&f.now)
+    } else {
+        [0; W]
+    };
     let Some((style, quality, effects, sun, storm)) =
         crate::surface::shoreline(Some(crate::terrain::Area {
+            reach: mesh.sea.active,
+            water_y: y - 1,
             min: [x, y + crate::surf::MIN_BED, z],
             max: [x + W as i32 - 1, y + crate::surf::MAX_BED, z + H as i32 - 1],
             lip: f
@@ -1887,6 +1927,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
                 optics.as_ref(),
                 quality,
                 sun,
+                mesh.sea.active,
             )
         {
             mesh.close_seams(mat, &light.fringe.samples);
@@ -1984,6 +2025,7 @@ mod tests {
     #[test]
     fn diving_through_a_plume_shortens_visibility_only_within_water() {
         let mut p = Picture {
+            sea: None,
             distant: false,
             gravity: 1.,
             discharge: 3,
@@ -2181,6 +2223,7 @@ mod tests {
 
     pub(super) fn water_scene() -> (Frame, Material) {
         let make = |y: f32| Picture {
+            sea: None,
             distant: false,
             gravity: 1.,
             discharge: 3,
