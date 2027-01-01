@@ -13,6 +13,10 @@ pub struct Boat {
     pub net: Option<u32>,
     pub last: u64,
     pub cargo: f32,
+    // Local diagnostics only. Recomputed at contact after load.
+    pub wet: u8,
+    pub beam_mm: i32,
+    pub heel_permille: i32,
 }
 
 #[derive(Clone)]
@@ -54,7 +58,7 @@ impl Fleet {
             .min()
             .map(|(_, key)| key)
     }
-    pub fn describe(&self, key: u128) -> String {
+    pub fn describe(&self, key: u128, now: u64) -> String {
         let b = &self.boats[&key];
         let t = b.trim;
         let draft = Load {
@@ -64,7 +68,7 @@ impl Fleet {
         }
         .draft();
         format!(
-            "Flow hull riders={} cargo={} water={} pitch={} roll={} slip={} inverted={} recovery={} draft_mm={} modes={}",
+            "Flow hull riders={} cargo={} water={} pitch={} roll={} slip={} inverted={} recovery={} draft_mm={} modes={} wet={} beam_mm={} heel_permille={} age={}",
             t.riders,
             (b.cargo * 100.).round() as i32,
             b.tank.mass,
@@ -74,7 +78,11 @@ impl Fleet {
             t.inverted,
             t.recovering,
             (1000. * draft).round() as i32,
-            self.options
+            self.options,
+            b.wet,
+            b.beam_mm,
+            b.heel_permille,
+            now.saturating_sub(b.last)
         )
     }
     pub fn switch(&mut self, name: &str, on: bool) -> bool {
@@ -156,9 +164,49 @@ pub struct Hull {
     pub at: [f32; 3],
     pub motion: [f32; 3],
     pub center: usize,
+    pub submerged: bool,
     pub chest: bool,
     pub riders: u8,
     pub currents: bool,
+}
+
+impl Hull {
+    /// A broadside can leave the keel in a trough with one rail still
+    /// supported. A hull already in the pool can also be thrown clear of
+    /// the surface. Keep its UUID and ballast during a short flight.
+    fn supports(
+        &self,
+        cells: &[Column],
+        anchors: [[f32; 2]; 4],
+        known: bool,
+    ) -> Option<[Support; 4]> {
+        let height = self.at[1];
+        let sample = |i: usize| {
+            let c = cells[i];
+            // Never count our own displacement as additional support.
+            let surface = c.bed as f32 + c.mass as f32 / UNIT as f32;
+            let water = c.mass >= UNIT / 32 && (c.bed as f32) < height + 0.55;
+            let near = water && surface + 2.5 >= height;
+            (
+                Support {
+                    surface,
+                    flow: if self.currents { c.velocity() } else { [0.; 2] },
+                    wet: water && surface + 0.35 >= height,
+                },
+                near,
+            )
+        };
+        let mut retain = self.submerged || (known && sample(self.center).1);
+        let points = anchors.map(|[x, z]| {
+            let Some(i) = cell_at(x, z) else {
+                return Support::default();
+            };
+            let (p, near) = sample(i);
+            retain |= p.wet || (known && near);
+            p
+        });
+        retain.then_some(points)
+    }
 }
 
 pub fn drive(
@@ -168,7 +216,8 @@ pub fn drive(
     hull: Hull,
 ) -> Option<(f32, [f64; 3])> {
     let key = e.known_uuid(h).or_else(|| e.uuid(h))?;
-    if !p.fleet.boats.contains_key(&key) && p.fleet.boats.len() >= vessel::MAX {
+    let known = p.fleet.boats.contains_key(&key);
+    if !known && p.fleet.boats.len() >= vessel::MAX {
         return None;
     }
     let [x, height, z] = hull.at;
@@ -179,20 +228,7 @@ pub fn drive(
     let (s, c) = yaw.to_radians().sin_cos();
     let fwd = [-s, c];
     let anchors = vessel::stations([x, z], fwd);
-    let points = anchors.map(|[ux, uz]| {
-        let Some(i) = cell_at(ux, uz) else {
-            return Support::default();
-        };
-        let c = p.cell[i];
-        // Exclude the additional head of the hull itself. Supporting
-        // the displacement twice would allow a boat to climb its own wake.
-        let surface = c.bed as f32 + c.mass as f32 / UNIT as f32;
-        Support {
-            surface,
-            flow: if hull.currents { c.velocity() } else { [0.; 2] },
-            wet: c.mass >= UNIT / 32 && surface + 0.35 >= height && (c.bed as f32) < height + 0.55,
-        }
-    });
+    let points = hull.supports(&p.cell, anchors, known)?;
     let boat = p.fleet.boats.entry(key).or_default();
     if hull.chest && (boat.net != Some(e.id()) || (p.step + u64::from(e.id())).is_multiple_of(20)) {
         boat.cargo = cargo(e, h);
@@ -214,6 +250,9 @@ pub fn drive(
         load,
         switches: p.fleet.options,
     });
+    boat.wet = r.wet;
+    boat.beam_mm = r.beam_mm;
+    boat.heel_permille = r.heel_permille;
     if r.eject {
         let _ = e.eject_passengers(h);
     }
@@ -238,4 +277,41 @@ pub fn drive(
     }
     let [dx, dz] = if hull.currents { r.lateral } else { [0.; 2] };
     Some((shape, [dx.into(), r.lift.into(), dz.into()]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dry_keel_with_a_wet_rail_and_a_jump_over_the_crest() {
+        let mut cells = vec![Column::default(); crate::surf::N];
+        let mut hull = Hull {
+            at: [5.5, 0.9, 7.5],
+            center: cell_at(5.5, 7.5).unwrap(),
+            motion: [0.; 3],
+            submerged: false,
+            chest: false,
+            riders: 0,
+            currents: true,
+        };
+        let anchors = vessel::stations([5.5, 7.5], [0., 1.]);
+        let [u, v] = anchors[1];
+        let rail = cell_at(u, v).unwrap();
+        assert_ne!(rail, hull.center);
+        cells[rail].mass = UNIT;
+        cells[rail].occupied = 0.8;
+        let support = hull.supports(&cells, anchors, false).unwrap();
+        assert_eq!(support.map(|s| s.wet), [false, true, false, false]);
+        assert_eq!(support[1].surface, 1.);
+        hull.at[1] = 2.;
+        assert!(hull.supports(&cells, anchors, false).is_none());
+        let flight = hull.supports(&cells, anchors, true).unwrap();
+        assert!(flight.iter().all(|s| !s.wet));
+        hull.at[1] = 4.;
+        assert!(hull.supports(&cells, anchors, true).is_none());
+        cells[rail].mass = 0;
+        hull.at[1] = 0.1;
+        assert!(hull.supports(&cells, anchors, true).is_none());
+    }
 }

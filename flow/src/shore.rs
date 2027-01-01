@@ -446,7 +446,7 @@ impl Shore {
                 .ok_or("Choose a position in this shore")?;
             let fleet = &old.pool.fleet;
             let key = fleet.closest(i).ok_or("No hull within four blocks")?;
-            return Ok(fleet.describe(key));
+            return Ok(fleet.describe(key, old.pool.step));
         }
         if action == "phases" {
             let mut sum = [0i64; 8];
@@ -861,7 +861,45 @@ impl Shore {
                     }
                 }
             }
+            let occupants = if boat {
+                e.passengers(h).map_or(0, |v| v.len().min(4))
+            } else {
+                0
+            };
+            let motion = if boat
+                && self.effects & crate::forces::BOATS != 0
+                && shelf.is_none()
+                && hulls::kind(&id).is_some()
+            {
+                crate::craft::drive(
+                    &mut self.pool,
+                    h,
+                    e,
+                    crate::craft::Hull {
+                        at: [x0 as f32, feet[1], z0 as f32],
+                        motion: vel,
+                        center: i,
+                        submerged,
+                        chest: id.contains("_chest_"),
+                        riders: occupants as u8,
+                        currents,
+                    },
+                )
+            } else {
+                None
+            };
+            if let Some((_, response)) = motion {
+                for (value, delta) in push.iter_mut().zip(response) {
+                    *value += delta;
+                }
+            }
             if !submerged {
+                if let Some((shape, _)) = motion {
+                    // Displacement uses the actual volume intersecting each
+                    // column. Even with a dry center, a rail can be in water.
+                    self.pool.occupy(feet, local(hi), shape);
+                    push = push.map(|v| v.clamp(-0.055, 0.055));
+                }
                 if push.iter().any(|d| d.abs() > 0.0005) && e.push(h, push) {
                     self.wake += 1;
                 }
@@ -882,32 +920,6 @@ impl Shore {
                 }
             }
             let velocity = c.velocity();
-            let occupants = if boat {
-                e.passengers(h).map_or(0, |v| v.len().min(4))
-            } else {
-                0
-            };
-            let motion = if boat
-                && self.effects & crate::forces::BOATS != 0
-                && shelf.is_none()
-                && hulls::kind(&id).is_some()
-            {
-                crate::craft::drive(
-                    &mut self.pool,
-                    h,
-                    e,
-                    crate::craft::Hull {
-                        at: [x0 as f32, feet[1], z0 as f32],
-                        motion: vel,
-                        center: i,
-                        chest: id.contains("_chest_"),
-                        riders: occupants as u8,
-                        currents,
-                    },
-                )
-            } else {
-                None
-            };
             let shape = if boat {
                 motion.map_or(0.49 + occupants as f32 * 0.085, |m| m.0)
             } else if drop {
@@ -940,10 +952,6 @@ impl Shore {
             if boat && self.effects & crate::forces::BOATS != 0 && shelf.is_some() {
                 let draft = 0.19 + occupants as f64 * 0.04;
                 push[1] += ((depth - draft) * 0.12 - v[1] * 0.14).clamp(-0.028, 0.036);
-            } else if let Some((_, response)) = motion {
-                for (value, delta) in push.iter_mut().zip(response) {
-                    *value += delta;
-                }
             } else if drop {
                 if let Some(item) = h.item_entity(e).and_then(|o| o.stack(h)) {
                     let density = crate::forces::density(&item.item().id(h));
@@ -954,7 +962,7 @@ impl Shore {
                         push[1] += 0.012;
                     }
                 }
-            } else if currents && depth < 1.1 {
+            } else if motion.is_none() && currents && depth < 1.1 {
                 let projected = if shelf.is_some() {
                     0.
                 } else {

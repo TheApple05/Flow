@@ -144,6 +144,8 @@ Use the [atmosphere build](https://github.com/TheApple05/Flow/commit/c5c8a9352d1
 
 Use the same development build on both clients and the server. In a detailed shore, float a chest boat, add cargo, then board. Run `/flow hull <x> <y> <z>` close to the boat to read passenger count, cargo percentage, draft in millimeters, pitch and roll in degrees and water carried aboard. The search radius is four blocks. On a second client, use `/flowboats` to check which hulls actually loaded.
 
+From alpha.22, watch `wet` for the number of supported corners and `beam_mm` for the difference in surface height across the boat. `heel_permille` combines the tilt of the supporting water, roll speed and ballast. A value above 1000 can trigger a capsize when all four corners are wet and the switch is on. `age` counts steps since the last observation. A sample from the previous solver step usually reads 1. These readings reset on reload. The actual roll and water aboard survive the save.
+
 - Rocking starts enabled. Turn it off with `/flow shoreeffect rocking false`.
 - Test `/flow shoreeffect flooding true` in a closed test pool. A breaking wave can move some of the pool into the boat. Save and reopen the world, compare `water`, then set flooding to `false` and let the hull drain. Check `/flow surf` before removing the shore.
 - Sinking and capsize are separate opt-ins. Use `/flow shoreeffect sinking true` and `/flow shoreeffect capsize true` only on a test copy. A passenger can be thrown out. Try using an empty hand on an inverted hull. Turning capsize off also requests recovery. The [first restart trial](flow-proof/cove/river/README.md#passengers-and-leaves) ejected the player but failed to hold the inverted pose. Treat recovery as experimental.

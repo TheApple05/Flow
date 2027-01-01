@@ -625,6 +625,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
                     last: step,
                     cargo,
                     net: None,
+                    ..Default::default()
                 },
             );
         }

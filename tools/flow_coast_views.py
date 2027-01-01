@@ -1,11 +1,13 @@
 """Inspect live water from fixed cameras in a fresh copy of the public Cove.
 
 Uses the unmodified client's control protocol. Frames are for visual review.
-No frame timing or video export runs in this test. The solver remains live.
+The main tour keeps running. --matched then holds the simulation to compare
+rendering styles against one water packet and verifies the spring resumes.
 """
 
 import argparse
 import json
+import re
 from pathlib import Path
 
 from flow_basin import require
@@ -58,10 +60,56 @@ def views(c, output, result):
     c.command("flowstyle reset")
 
 
+def matched_styles(c, output, result):
+    """Use the same camera, server state and received surface in all views."""
+    position, target = VIEWS["curtain"]
+    c.command("tp @s " + " ".join(map(str, position)))
+    c.call("wait", 12)
+    c.call("wait-for", "loaded", "--timeout", 60)
+    c.command("time set noon")
+    c.call("look-at", *target)
+    c.call("wait", 55)
+    group = result["matched"] = dict(position=position, target=target, frames=[])
+    c.command("tick freeze")
+    try:
+        c.call("wait", 12)
+        frozen = group["water"] = status(c)
+        packet = None
+        for label in ("smooth", "realistic", "voxel", "geometry", "smooth-return"):
+            style = label if label in ("realistic", "voxel") else "smooth"
+            optics = label != "geometry"
+            c.command("flowstyle " + style)
+            c.command("flowstyle quality high")
+            c.command("flowstyle effect optics " + str(optics).lower())
+            c.call("wait", 8)
+            marker = c.call("events", "--limit", 1)["last"]
+            actual = settings(c)
+            require(actual == (style, "high", optics), f"{label} was {actual}")
+            lines = [e["text"] for e in c.call("events", "--since", marker)["events"]
+                     if e["event"] == "chat" and "disabled effects" in e["text"]]
+            m = re.search(r"shore local step=(\d+) quads=(\d+)", " ".join(lines))
+            require(m and int(m[2]) > 0, f"no local surface for {label}: {lines}")
+            step, quads = map(int, m.groups())
+            if packet is None:
+                packet = step
+                require(0 <= frozen["step"] - step <= 8, f"old water packet {step}")
+            require(step == packet, "client received a different surface")
+            require(status(c) == frozen, "style changed the authoritative water")
+            c.call("screenshot", output / ("matched-" + label + ".png"))
+            group["frames"].append(dict(label=label, draw=quads, packet=step, settings=actual))
+    finally:
+        c.command("tick unfreeze")
+        c.command("flowstyle reset")
+    c.call("wait", 25)
+    resumed = group["resumed"] = status(c)
+    group["supply_steps"] = discharge(frozen, resumed)
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("client", "ctl", "resources", "showcase", "output"):
         p.add_argument("--" + key, required=True, type=Path)
+    p.add_argument("--matched", action="store_true", help="compare styles on a held water packet")
     a = p.parse_args()
     a.lan = True
     a.capture_size = (1024, 576)
@@ -74,6 +122,8 @@ def main():
         try:
             with instance(a, "coast", PLAYERS[0]) as c:
                 views(c, a.output, result)
+                if a.matched:
+                    matched_styles(c, a.output, result)
             saved = result["saved"] = read((world / "horizon-mod-data/flow/shore.bin").read_bytes())
             require(saved["step"] >= result["frames"][-1]["water"]["step"], "save lagged")
             result["ok"] = True

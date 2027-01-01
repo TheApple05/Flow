@@ -75,6 +75,9 @@ pub struct Response {
     pub fill: i32,
     pub stroke: Option<usize>,
     pub eject: bool,
+    pub wet: u8,
+    pub beam_mm: i32,
+    pub heel_permille: i32,
 }
 
 pub fn stations([x, z]: [f32; 2], [fx, fz]: [f32; 2]) -> [[f32; 2]; 4] {
@@ -108,13 +111,22 @@ impl Trim {
         let tip = switches & CAPSIZE != 0;
         let sinking = switches & SINK != 0 && loaded > 0.62;
         let wet = c.points.iter().filter(|p| p.wet).count();
+        if wet == 0 {
+            // In free flight there is no righting torque, paddle reaction
+            // or column to receive bilge water. Carry angular momentum.
+            self.riders = c.load.riders;
+            out.eject = self.inverted && self.riders != 0;
+            self.roll = (self.roll + self.roll_rate * DT).clamp(-PI, PI);
+            self.pitch = (self.pitch + self.pitch_rate * DT).clamp(-0.9, 0.9);
+            return out;
+        }
         let mean = c
             .points
             .iter()
             .filter(|p| p.wet)
             .map(|p| p.surface)
             .sum::<f32>()
-            / wet.max(1) as f32;
+            / wet as f32;
         // A dry station beside a cliff carries no support. A rock top
         // must never enter the free-surface slope as a high column.
         let [pb, sb, ps, ss] = c.points.map(|p| {
@@ -151,12 +163,12 @@ impl Trim {
             pitch = (along / LENGTH).atan() * 0.7 + accel * 0.6 - c.load.cargo * 0.045;
             self.roll_rate += 0.88 * boarding.clamp(-1., 1.);
         }
-        if tip
-            && !self.recovering
-            && !self.inverted
-            && wet == 4
-            && (bank.abs() + 0.13 * self.roll_rate.abs() + 0.30 * loaded) > 1.14
-        {
+        const LIMIT: f32 = 1.14;
+        let heel = bank.abs() + 0.13 * self.roll_rate.abs() + 0.30 * loaded;
+        out.wet = wet as u8;
+        out.beam_mm = (1000. * transverse).round() as i32;
+        out.heel_permille = (1000. * heel / LIMIT).round() as i32;
+        if tip && !self.recovering && !self.inverted && wet == 4 && heel > LIMIT {
             self.inverted = true;
         }
         if self.inverted {
@@ -195,7 +207,7 @@ impl Trim {
             0.
         } - self.slip)
             * 0.16;
-        if !flood || self.inverted || self.recovering || wet == 0 {
+        if !flood || self.inverted || self.recovering {
             out.bail = amount.min(if !flood { CAPACITY } else { 144 });
         } else {
             // Weir over the lowest gunwale. Debit only what is really
@@ -211,21 +223,19 @@ impl Trim {
                 out.bail = amount.min(5);
             }
         }
-        if wet > 0 {
-            let buoyancy = if self.inverted { 0.12 } else { draft };
-            out.lift = ((mean - c.height - buoyancy) * 0.095 - vy * 0.18).clamp(-0.026, 0.034);
-            if sinking && !self.inverted {
-                out.lift -= 0.064 * (loaded - 0.62) / 0.38;
-            }
-            let force = (0.003 * cross + 0.008 * self.slip * speed).clamp(-0.018, 0.018);
-            out.lateral = [-fz * force, fx * force];
-            if !self.inverted && self.riders > 0 && speed > 0.03 {
-                let old = (self.rowing / PI) as usize;
-                self.rowing = (self.rowing + 0.19 + speed * 1.15).rem_euclid(2. * PI);
-                let next = (self.rowing / PI) as usize;
-                if old != next {
-                    out.stroke = Some(next);
-                }
+        let buoyancy = if self.inverted { 0.12 } else { draft };
+        out.lift = ((mean - c.height - buoyancy) * 0.095 - vy * 0.18).clamp(-0.026, 0.034);
+        if sinking && !self.inverted {
+            out.lift -= 0.064 * (loaded - 0.62) / 0.38;
+        }
+        let force = (0.003 * cross + 0.008 * self.slip * speed).clamp(-0.018, 0.018);
+        out.lateral = [-fz * force, fx * force];
+        if !self.inverted && self.riders > 0 && speed > 0.03 {
+            let old = (self.rowing / PI) as usize;
+            self.rowing = (self.rowing + 0.19 + speed * 1.15).rem_euclid(2. * PI);
+            let next = (self.rowing / PI) as usize;
+            if old != next && c.points[next + 2].wet {
+                out.stroke = Some(next);
             }
         }
         out
@@ -281,7 +291,9 @@ mod tests {
         assert!(t.roll > 0.68 && t.roll < 1. && !t.inverted);
         let mut c = ride(sea, CAPSIZE, 0);
         c.load.riders = 1;
-        assert!(t.step(c).eject);
+        let tipped = t.step(c);
+        assert!(tipped.eject && tipped.heel_permille > 1000);
+        assert_eq!((tipped.wet, tipped.beam_mm), (4, 2900));
         for _ in 0..100 {
             t.step(ride([0.16; 4], CAPSIZE, 0));
         }
@@ -294,6 +306,27 @@ mod tests {
             last = t.roll;
         }
         assert!(t.roll.abs() < 0.01 && !t.inverted && !t.recovering);
+    }
+    #[test]
+    fn airborne_hulls_preserve_water_roll_and_inversion() {
+        let mut t = Trim {
+            roll: 0.7,
+            roll_rate: 1.,
+            ..Trim::default()
+        };
+        for i in 0..8 {
+            let mut c = ride([0.; 4], MODES, 2250);
+            c.points = [Support::default(); 4];
+            c.load.riders = 1;
+            c.velocity = [0.2, 0.3, -0.5];
+            t.inverted = i >= 4;
+            let r = t.step(c);
+            assert_eq!((r.lift, r.lateral, r.stroke), (0., [0.; 2], None));
+            assert_eq!((r.fill, r.bail, r.eject), (0, 0, i >= 4));
+            assert_eq!((r.wet, r.beam_mm, r.heel_permille), (0, 0, 0));
+            assert_eq!(t.inverted, i >= 4);
+        }
+        assert!((t.roll - 1.1).abs() < 1e-5);
     }
     #[test]
     fn loaded_trim_and_boarding_change_support_and_paddle_strokes_move_sides() {
