@@ -31,6 +31,7 @@ The scanner flags incomplete borders, multiple or missing supplies, possible oce
 | `/flow adopt custom` | Explicitly accept the selected bounds, including warnings. Start with no inferred supplies. Add the desired individual feeds. |
 | `/flow feed 1` | Inspect the first active supply and its rate. |
 | `/flow rate -12 229 0 2` | Supply at most two eighths every four game ticks at that point. Use 1–8. The inlet cannot inject through a solid obstruction or overfill the cell. |
+| `/flow recharge -12 229 0 2` | Keep a dry supply of up to two eighths per step, with a bonus from finite groundwater. Accepts 1–7. Inspect with `/flow feed 1`. |
 | `/flow remove -12 229 0` | Stop this supply without deleting water already present. |
 | `/flow rules` | Read the current preset and count of protected areas. |
 | `/flow mode realistic` then `/flow apply realistic` | Review consequences, then change the selected basin. Use the same operator for both commands. |
@@ -53,4 +54,18 @@ Stop the world and reopen the same copy. The next run checks whether the fountai
 
 ```text
 python tools/flow_review.py --ctl PATH_TO_HORIZON_CTL --socket CONTROL_SOCKET --disposable --resume --out diversion.json
+```
+
+## Seasonal springs
+
+An owner can protect a stream during drought and still let it swell after rain. Realistic and Simulation adoption set up this behavior for approved spring rates below eight. Balanced keeps fixed rates. Custom creates no automatic feed. Changing a mode later leaves the owner's individual feeds intact.
+
+Every four ticks the inlet can supply its dry rate, limited by space. Once a second an enabled spring can add another one, two or three eighths at low, medium or high aquifer levels. This extra water comes from the same finite store as seeps. The simulation leaves room for the dry rate, rotates the first eligible outlet, and spends nothing at a blocked or full inlet. Pausing groundwater preserves the dry rate. This works in the loaded and distant solver paths. Recharge currently depends on one sampled column per second and a single aquifer per region.
+
+The `supplied` counter includes internal transfers to surface water. In a closed test tank without evaporation, measure the external spring contribution as the increase in surface water plus the change in groundwater and snow, less new precipitation. A recharge feed uses a new region record. Restore a backup to go back to an earlier version.
+
+The isolated solver tests drained 16 stored eighths alongside 40 units of dry supply, split a two-unit thaw between two outlets, and rejected out-of-range save data. The full server, travel and multiplayer checks are pending. This live check edits a disposable world near the origin.
+
+```text
+python tools/flow_seasons.py --ctl PATH_TO_HORIZON_CTL --socket CONTROL_SOCKET --disposable --only recharge --out recharge.json
 ```

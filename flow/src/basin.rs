@@ -84,7 +84,8 @@ pub fn exchange(region: &Region, open: &Open, water: &mut Water) -> (u64, u64) {
             }
         }
         let n = water.entry(p).or_default();
-        let input = (8 - *n).min(if rate == 0 { 8 } else { rate });
+        let base = crate::cycle::dry_rate(rate).unwrap_or(rate);
+        let input = (8 - *n).min(if base == 0 { 8 } else { base });
         *n += input;
         incoming += u64::from(input);
     }

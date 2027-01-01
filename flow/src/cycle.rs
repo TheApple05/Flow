@@ -13,6 +13,19 @@ pub const GROUNDWATER: u16 = 4096;
 pub const EVAPORATION: u16 = 8192;
 /// A finite groundwater outlet, distinct from the existing ocean and spring rates.
 pub const SEEP: u8 = 9;
+/// Rates 10..=16 reserve a dry supply of 1..=7 eighths per solver step.
+/// Only the extra discharge is financed by the finite regional store.
+pub const MAX_RECHARGE: u8 = SEEP + 7;
+
+pub fn recharge(dry: u8) -> Option<u8> {
+    (1..=7).contains(&dry).then(|| SEEP + dry)
+}
+
+pub fn dry_rate(code: u8) -> Option<u8> {
+    (SEEP + 1..=MAX_RECHARGE)
+        .contains(&code)
+        .then(|| code - SEEP)
+}
 
 type Water = BTreeMap<Pos, u8>;
 type Ledger = BTreeMap<(Pos, Pos), Stores>;
@@ -275,6 +288,55 @@ fn add(water: &mut Water, open: &BTreeSet<Pos>, p: Pos, n: u8) -> u8 {
     added
 }
 
+/// Deliver one eighth per outlet per round. A full aquifer can sustain
+/// three rounds per second. At low head, even the last eighth gets a turn.
+/// Leave room for the protected rate paid separately by basin::exchange.
+fn discharge(
+    r: &Region,
+    second: u64,
+    open: &BTreeSet<Pos>,
+    water: &mut Water,
+    stored: &mut u16,
+) -> u64 {
+    if *stored == 0 || r.sources.is_empty() {
+        return 0;
+    }
+    let before = *stored;
+    let rounds = (u32::from(before) * 3).div_ceil(u32::from(capacity(r))) as u8;
+    let mut outlets = Vec::new();
+    for (&p, &rate) in &r.sources {
+        let (dry, budget) = match rate {
+            SEEP if second.is_multiple_of(5) => (0, 1),
+            code => match dry_rate(code) {
+                Some(dry) => (dry, rounds),
+                None => continue,
+            },
+        };
+        let space = (8 - dry).saturating_sub(water.get(&p).copied().unwrap_or(0));
+        if space > 0 && open.contains(&p) {
+            outlets.push((p, budget.min(space)));
+        }
+    }
+    if outlets.is_empty() {
+        return 0;
+    }
+    // Rotate across eligible outlets, including on every fifth second when
+    // the finite seeps join. Fixed and blocked feeds cannot take a turn.
+    let start = ((second / 5 + second % 5) % outlets.len() as u64) as usize;
+    outlets.rotate_left(start);
+    for round in 0..rounds {
+        for &(p, limit) in &outlets {
+            if round < limit {
+                *stored -= u16::from(add(water, open, p, 1));
+                if *stored == 0 {
+                    return u64::from(before);
+                }
+            }
+        }
+    }
+    u64::from(before - *stored)
+}
+
 fn advance(
     r: &Region,
     second: u64,
@@ -335,19 +397,8 @@ fn advance(
             flux.precipitation += u64::from(delivered);
         }
     }
-    // Each seep draws from the same finite aquifer. Blocked outlets retain
-    // their water. Existing permanent springs never consume this reserve.
-    if groundwater && s.groundwater > 0 && second.is_multiple_of(5) {
-        for (&p, &rate) in &r.sources {
-            if rate == SEEP {
-                let n = add(water, open, p, 1);
-                s.groundwater -= u16::from(n);
-                flux.supplied += u64::from(n);
-                if s.groundwater == 0 {
-                    break;
-                }
-            }
-        }
+    if groundwater {
+        flux.supplied += discharge(r, second, open, water, &mut s.groundwater);
     }
     flux.snow = s.snow;
     flux.groundwater = s.groundwater;
@@ -360,6 +411,92 @@ mod tests {
 
     const P: Pos = [2, 70, -1];
     const Q: Pos = [3, 70, -1];
+    #[test]
+    fn dry_floor_is_external_and_extra_discharge_conserves_storage() {
+        let mut r = Region::new(P, Q).unwrap();
+        r.sources.insert(P, recharge(2).unwrap());
+        r.effects = GROUNDWATER;
+        let open = BTreeSet::from([P]);
+        let mut stores = Stores {
+            snow: 0,
+            groundwater: capacity(&r),
+        };
+        let mut total = 0;
+        for second in 1..=20 {
+            // Model an unimpeded drop. Collect every outflow in a lower pool.
+            let mut water = Water::new();
+            let f = advance(&r, second, None, &open, &mut water, &mut stores);
+            let base = crate::basin::exchange(&r, &open, &mut water);
+            assert_eq!(base, (2, 0));
+            assert_eq!(u64::from(water[&P]), 2 + f.supplied);
+            if second == 1 {
+                assert_eq!(f.supplied, 3);
+            }
+            total += u16::from(water[&P]);
+            assert_eq!(total + stores.groundwater, capacity(&r) + 2 * second as u16);
+        }
+        assert_eq!((total, stores.groundwater), (56, 0));
+    }
+    #[test]
+    fn recharge_respects_a_clogged_nearly_full_or_paused_outlet() {
+        let mut r = Region::new(P, Q).unwrap();
+        r.sources.insert(P, recharge(2).unwrap());
+        r.sources.insert(Q, 1);
+        let mut stores = Stores {
+            snow: 0,
+            groundwater: 9,
+        };
+        let mut water = Water::new();
+        let open = BTreeSet::from([P, Q]);
+        assert_eq!(
+            advance(&r, 1, None, &open, &mut water, &mut stores).supplied,
+            0
+        );
+        assert_eq!(crate::basin::exchange(&r, &open, &mut water), (3, 0));
+        r.effects = GROUNDWATER;
+        let blocked = BTreeSet::from([Q]);
+        assert_eq!(
+            advance(&r, 2, None, &blocked, &mut water, &mut stores).supplied,
+            0
+        );
+        water.insert(P, 6);
+        assert_eq!(
+            advance(&r, 3, None, &open, &mut water, &mut stores).supplied,
+            0
+        );
+        water.insert(P, 5);
+        assert_eq!(
+            advance(&r, 4, None, &open, &mut water, &mut stores).supplied,
+            1
+        );
+        assert_eq!(crate::basin::exchange(&r, &open, &mut water), (3, 0));
+        assert_eq!((water[&P], water[&Q], stores.groundwater), (8, 2, 8));
+    }
+    #[test]
+    fn intermittent_recharge_is_shared_with_seep_and_thaw() {
+        let mut r = Region::new(P, Q).unwrap();
+        r.sources.insert(P, recharge(1).unwrap());
+        r.sources.insert(Q, SEEP);
+        r.effects = SNOWMELT | GROUNDWATER;
+        let mut stores = Stores {
+            snow: 2,
+            groundwater: 0,
+        };
+        let mut water = Water::new();
+        let open = BTreeSet::from([P, Q]);
+        for second in [5, 10] {
+            let f = advance(
+                &r,
+                second,
+                Some((P, Weather::Sun(1.0))),
+                &open,
+                &mut water,
+                &mut stores,
+            );
+            assert_eq!((f.precipitation, f.supplied, stores.groundwater), (0, 1, 0));
+        }
+        assert_eq!((water[&P], water[&Q], stores.snow), (1, 1, 0));
+    }
 
     #[test]
     fn thaw_spends_only_captured_snow_and_keeps_backed_up_water() {

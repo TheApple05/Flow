@@ -110,7 +110,7 @@ fn configure(
                 r.effects &= !bit;
             }
         }
-        "spring" | "ocean" | "seep" | "remove" | "rate" => {
+        "spring" | "ocean" | "seep" | "remove" | "rate" | "recharge" => {
             let p = point(cmd, "pos")
                 .filter(|&p| r.contains(p))
                 .ok_or("Position outside region")?;
@@ -124,6 +124,14 @@ fn configure(
                     p,
                     match action {
                         "spring" => 4,
+                        "recharge" => match cmd.argument("rate") {
+                            Some(CommandArgumentValue::Integer(n)) => {
+                                u8::try_from(*n).ok().and_then(cycle::recharge).ok_or(
+                                    "Use a protected dry rate of 1 to 7 eighths every four ticks",
+                                )?
+                            }
+                            _ => return Err("Specify the dry rate after the position"),
+                        },
                         "rate" => match cmd.argument("rate") {
                             Some(CommandArgumentValue::Integer(n)) if (1..=8).contains(n) => {
                                 *n as u8
@@ -653,6 +661,7 @@ impl Hooks for FlowMod {
             "flow release <pos:block_pos>",
             "flow feed <index:integer>",
             "flow rate <pos:block_pos> <rate:integer>",
+            "flow recharge <pos:block_pos> <rate:integer>",
             "flow status",
             "flow owner <pos:block_pos>",
             "flow sample <pos:block_pos>",

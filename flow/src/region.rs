@@ -47,7 +47,13 @@ impl Region {
         (x0..=x1).flat_map(move |x| (z0..=z1).flat_map(move |z| (y0..=y1).map(move |y| [x, y, z])))
     }
     pub fn encode(&self) -> Vec<u8> {
-        let mut data = vec![2, u8::from(self.enabled)];
+        // Keep legacy regions byte-identical. Version 6 is nested inside
+        // the existing policy envelope and extends only the allowed rates.
+        let seasonal = self
+            .sources
+            .values()
+            .any(|&n| crate::cycle::dry_rate(n).is_some());
+        let mut data = vec![if seasonal { 6 } else { 2 }, u8::from(self.enabled)];
         fn put(data: &mut Vec<u8>, p: Pos) {
             for x in p {
                 data.extend(x.to_le_bytes());
@@ -63,9 +69,10 @@ impl Region {
         data
     }
     pub fn decode(data: &[u8]) -> Option<Self> {
-        let header = match data.first()? {
-            1 => 26,
-            2 => 28,
+        let (header, limit) = match data.first()? {
+            1 => (26, crate::cycle::SEEP),
+            2 => (28, crate::cycle::SEEP),
+            6 => (28, crate::cycle::MAX_RECHARGE),
             _ => return None,
         };
         if !(header..=header + 13 * 128).contains(&data.len())
@@ -84,8 +91,7 @@ impl Region {
         }
         for d in data[header..].chunks_exact(13) {
             let p = pos(d);
-            if !r.contains(p) || d[12] > crate::cycle::SEEP || r.sources.insert(p, d[12]).is_some()
-            {
+            if !r.contains(p) || d[12] > limit || r.sources.insert(p, d[12]).is_some() {
                 return None;
             }
         }
@@ -95,6 +101,26 @@ impl Region {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn old_saves_cannot_silently_gain_a_new_supply() {
+        let mut r = Region::new([0; 3], [1; 3]).unwrap();
+        for rate in 0..=u8::MAX {
+            let code = crate::cycle::recharge(rate);
+            assert_eq!(code.is_some(), (1..=7).contains(&rate));
+            if let Some(n) = code {
+                r.sources.insert(r.min, n);
+                assert_eq!(crate::cycle::dry_rate(n), Some(rate));
+                let mut d = r.encode();
+                assert_eq!(d[0], 6);
+                assert_eq!(Region::decode(&d).as_ref(), Some(&r));
+                d[0] = 2;
+                assert!(Region::decode(&d).is_none());
+                d[0] = 6;
+                *d.last_mut().unwrap() = crate::cycle::MAX_RECHARGE + 1;
+                assert!(Region::decode(&d).is_none());
+            }
+        }
+    }
     #[test]
     fn world_settings_roundtrip_and_invalid_input() {
         let mut r = Region::new([1, 0, -5], [-1, 2, 8]).unwrap();
