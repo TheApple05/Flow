@@ -20,6 +20,8 @@ The local tests check coalescence, duplicate observations, detail budgets, cutof
 
 ## Native SDK checks
 
+All [116 native SDK tests](unit-208510b.txt) passed at [208510b](https://github.com/TheApple05/Flow/commit/208510bff77fc0bd0f559ec824d47685626ef752). The Windows GNU compiler used the unmodified Horizon `66610a21ef0f07dd79a9c333f58d96a10c3b4186` SDK, Rust 2024 edition, warnings denied and one test thread. The run includes legacy saves, underwater color and visibility, wind, pressure pulses, the degree of shelter from a cliff, air tracers, and brushes. It tests the same 41 file project staged for packaging. The clock in the test log measures unit tests only.
+
 The Windows SDK for stock Horizon `66610a21ef0f07dd79a9c333f58d96a10c3b4186` ran 96 tests with warnings denied and a single test thread. All passed after a regression test exposed a truncated settings record. The tests include legacy saves, region protections, gate storage, partial blocks, rain, groundwater, sub-block films and the extension protocol. In-game checks are recorded separately.
 
 ## First circuit on the packaged world

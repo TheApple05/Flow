@@ -1,8 +1,10 @@
 # Try Flow on a disposable world
 
-**Experimental 0.1.0-alpha.3** · [Flow.hmod](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/Flow.hmod) · [SHA-256](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/SHA256SUMS.txt) · [Results](flow-proof/README.md)
+**Cascade Cove · 0.2.0-alpha.1 candidate** · [Build evidence](flow-proof/cove/README.md) · [Try the optional world](FLOW-SHOWCASE.md) · [Previous release and instructions](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3)
 
-Flow changes real water blocks in the Overworld. Regional control and automatic simulation are separate options. Both start inactive. With the server stopped, back up the whole save and use a copy. Enclose the selected volume. Ordinary water from outside can refill a leak.
+Flow changes water in the Overworld. In an ordinary world you choose where physics starts. The optional Cascade Cove world starts with working water, two gates and a field guide. No showcase download is required for ordinary play.
+
+**Use a copy of your world.** Stop the game or server and back up the entire save first. A flood can outlast the mod. Normal Horizon water can refill a leak from outside a selection. Keep a separate copy from before each upgrade.
 
 **Performance warning.** Public alpha 3 measured 25.16% lower average FPS with a closed gate and 24.49% lower during opening in one uncapped Windows test. Even the control launcher build with an empty mod measured substantially below the stock executable in a light offscreen scene. See the [benchmark report](flow-proof/uncapped.md). Do not assume performance parity on any hardware.
 
@@ -23,7 +25,7 @@ horizon-launcher native-build FlowPackage --instance PublicFlow --version nightl
 
 ## Servers without Flow
 
-Use [Flow-Visuals.hmod](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/Flow-Visuals.hmod) in a separate client instance for these servers. It contains the same local shaders and style commands. It has no solver or server commands. The two packages share an ID and cannot be combined. A stock Horizon server rejects the full gameplay package even if its water simulation is off. Other servers may have their own mod policies.
+Use the matching `Flow-Visuals.hmod` in a separate client instance for these servers. It contains the same local shaders and style commands. It has no solver or server commands. The two packages share an ID and cannot be combined. A stock Horizon server rejects the full gameplay package even if its water simulation is off. Other servers may have their own mod policies.
 
 After verifying and reviewing the visuals package, use the same steps with a new instance.
 
@@ -54,19 +56,52 @@ Use a fresh creative Overworld with commands allowed. **These commands overwrite
 
 Expect 800 units in the closed tank. Each full water block holds eight units. Open with `/fill 0 180 -1 0 180 1 air`. Allow about 30–45 seconds to settle. Close with `/fill 0 180 -1 0 180 1 bedrock`. Verify 800 again. Run `/flow spring -4 186 0` and check that the total rises by the reported supply. Remove the spring with `/flow remove -4 186 0`.
 
-## Controls and recovery
+## Before converting an existing stream
 
-- Operator level 2 controls simulation. `/flow region <min> <max>` selects up to 4,096 cells including solids. Reselecting clears sources. `/flow ocean <pos>` creates a fixed-level inlet that can take water back.
-- Use `/flow effect NAME true` or `false`. Currents, boats, float and sink start on. Also available by opt-in are `undertow`, `rocking`, `capsize`, `drowning`, `pressure`, `surge`, `rain`, `snowmelt`, `groundwater`, `evaporation` and `freeze`. Use lowercase names. Freezing can turn exposed cold water beside a bank into normal ice, at most one block per second. The frozen counter records eighths converted during this activation. Ice stays in the save. Capsize can eject riders. Boat rotation is unavailable. Drowning can consume extra air in fast water. Pressure modifies underwater knockback. Surge enables transient waves. Snow and groundwater are separate saved reserves. `/flow seep <pos>` draws from finite groundwater when enabled.
-- Local styles use `/flowstyle smooth`, `realistic`, `voxel` or `off`. These effects overlay normal water. Use `/flowstyle quality auto`, `low`, `medium` or `high`. Auto follows the client's graphics options. Use `/flowstyle status` to check shader availability. `/flowstyle reset` restores defaults.
-- Toggle a local effect with `/flowstyle effect NAME true` or `false`. Names are `biome`, `depth`, `transparency`, `refraction`, `underwater`, `caustics`, `sediment`, `mud`, `algae`, `storms`, `foam`, `ripples` and `spray`.
+Operators with permission level 2 control water. Use a loaded area and include the bed, banks, inlet and outlet. A preview can cover up to 4,096 cells including solids. Give each position as three integers.
+
+1. Run `/flow preview <min> <max>` and `/flow inspect 1`. Inspect the other numbered bodies. Check whether the proposed feed matches the source of your stream. A short view of a river cannot establish its entire catchment.
+2. If the site is a fountain, a farm or uncertain, run `/flow keep`. This leaves the site under Horizon's rules and excludes it from Flow selections. Review it with `/flow kept 1`. To relinquish a protection, use `/flow release <pos>` inside it. Up to 32 separate sites can be protected.
+3. For a reviewed, low-risk site, the same operator can run `/flow adopt balanced`. A changed site needs a new preview. Flow refuses automatic adoption when a source or build is uncertain. **Adopting Custom bypasses that precaution** and starts finite water without automatic feeds.
+4. Verify `/flow feed 1` and `/flow status`. Use `/flow rate <pos> <rate>` to set a spring to 1–8 eighths per four ticks, or `/flow remove <pos>` to cut off a supply. A regional `/flow ocean <pos>` can both supply and take back water. `/flow seep <pos>` draws on finite groundwater. The direct `/flow region <min> <max>` command in the gate exercise replaces the selection and clears local feeds. Reserve it for known fixtures.
+
+Use `/flow rules` to inspect the current policy. For an ordinary basin, run `/flow mode realistic`, read the effects and then `/flow apply realistic` to confirm. Substitute the same mode in both commands. The showcase has its own controls.
+
+| Mode | What changes |
+| --- | --- |
+| Visual | Normal water and movement with local graphics |
+| Enhanced | Normal water and movement with server wakes |
+| Balanced | Finite basin, currents, flotation, boat response, surge and reviewed feeds |
+| Realistic | Also precipitation, snow, groundwater, evaporation, freezing and undertow |
+| Simulation | Adds capsize, extra air consumption and underwater blast hazards |
+| Custom | Adjust individual rules with `/flow effect <name> true` or `false` |
+
+Use lowercase names. Regional switches include `currents`, `boats`, `float`, `sink`, `undertow`, `rocking`, `capsize`, `drowning`, `pressure`, `surge`, `rain`, `snowmelt`, `groundwater`, `evaporation` and `freeze`. Ice remains a real block. Capsize can eject passengers. Full hull roll is still experimental work.
+
+## Follow water at the shore
+
+In a separate, loaded test area with no active basin or automatic simulation, use `/flow shore <x> <sea-level-y> <z>` at the northwest corner. This manages **32 × 40 columns** extending east and south. Choose a shallow, open site. Each column has one continuous body over a bed. The vertical survey runs from eight blocks below the reference up to ten above it. A new shore is closed. Enabling `/flow tide true` opens a sea boundary and changes the water budget. Keep it off for a sealed experiment.
+
+Read `/flow surf` for the balance, `/flow phases` for film, soil, groundwater, snow, slush, ice, vapor and hanging drops, and `/flow composition <pos>` for a water sample. Shore measurements use **4,096 units per block**. Regional measurements use **eight**. See [Cascade Cove](FLOW-SHOWCASE.md) for currents, brushes, weather, wave events, waterfall controls and the nine-site route.
+
+## Set your own view and sound
+
+Open `/flowmenu` and choose **Water settings**. Each client can use `/flowstyle smooth`, `realistic`, `voxel` or `off`. Use `/flowstyle quality` followed by `auto`, `potato`, `low`, `balanced`, `high` or `cinematic`. Check the shader and active options with `/flowstyle status`. Use `/flowstyle reset` to restore defaults. Switching graphics off leaves server water running.
+
+- `/flowstyle effect <name> true` or `false` controls `biome`, `depth`, `transparency`, `refraction`, `underwater`, `caustics`, `sediment`, `mud`, `algae`, `storms`, `foam`, `ripples`, `spray`, `bubbles`, `mist` or `wetness`.
+- `/flowstyle volume <name> <percent>` sets `fall`, `surf`, `creek`, `spray`, `bubbles` or `rainfall` from 0 to 100.
+
+## Automatic physics and recovery
+
+- Before removing a managed shore, turn off the feed with `/flow dryfall`, turn down waves with `/flow waves 0`, let airborne water land and give held water space to return. Check `/flow surf` before `/flow unshore`. Release returns water to block precision. Sub-block information can be lost.
 - **Use automatic physics only on a throwaway copy.** `/flow auto true` processes local water ticks and changed blocks throughout the loaded Overworld outside the region. `/flow auto false` stops this. `/flow wake <pos>` wakes a sleeping patch. Scans stop at unloaded chunks and protect existing falling states and submerged ocean-biome cells. Those checks cannot identify every connected river, fountain, ocean or spring. Water may drain, existing flows may stop and transient queues are lost at shutdown. Use regional mode for explicit supplies.
 - The automatic displacement reserve keeps up to 4,096 pending edits while there is no room nearby. A save stores held volume. Watch `reserve` for held eighths and `skipped` for a full work queue. If either persists, check the surrounding blocks, make room and wake the location. Do not remove the mod until the reserve is empty.
 - In automatic mode an operator can give an ocean inlet permission to supply water with `/flow coast <pos> true`. Use an existing deep, open, natural surface at sea level, outside the selected region. This checks the generated terrain and present water. It does not prove that a bay still connects to the sea. Sealing a gate cuts off the canal. Revoke the inlet with `/flow coast <pos> false` before altering the coast. This permission is saved by coordinate. Check `coast_in` and `coast_out` separately from regional counters.
-- `/flow disable` hands water back to Horizon and resets counters. `/flow enable` reads current water. Sources persist. Turn off the local style separately.
-- To uninstall, disable Flow, save, exit, remove the mod from the instance and rebuild without it. Use a matching clean server export. Horizon can warn about the missing mod. Water changes immediately under ordinary rules. On a copy, this occurred even during disable and re-enable. To undo a flood restore the whole backup. Upgrade from an earlier alpha on a copy only. Alpha 2 and later write settings that earlier versions may not understand. Keep a pre-upgrade copy.
+- Use `/flow disable` to hand active water back to Horizon. `/flow enable` restarts management. Sources can persist. Turn off the local style separately. A master switch cannot undo a flood, restore a consumed bucket or reverse normal water updates.
+- Check for stored displacement in every active basin. Open a return route and revisit the site before removing the mod. Never delete individual files in `horizon-mod-data` to clear a warning.
+- To remove Flow, disable it, save and exit. Return to an ordinary stock client and matching server without the mod. Horizon can warn about the missing mod. Open a **copy** first. Restore the whole pre-upgrade backup to undo changes or downgrade safely. Newer settings and water records can be unreadable to older versions.
 
-Only air and simple water participate. Waterlogged shapes and other blocks act as walls. A full sealed region with nowhere to put displaced water can halt with a write error. Inspect the tank and make space before restarting. Avoid selecting an existing river or fountain. This version cannot identify all natural supplies. See [remaining work](FLOW-ROADMAP.md).
+Simple air and water are the reliable test case. Selected partial blocks have flow paths. Keep complex waterlogged builds protected until you have tested them on a disposable copy. The preview cannot identify every supply. See [remaining work](FLOW-ROADMAP.md).
 
 ## Rebuild
 
