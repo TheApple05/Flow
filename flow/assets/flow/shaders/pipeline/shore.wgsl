@@ -84,10 +84,17 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let r=dot(f,f);
         if r>0.94 { discard; }
         if info.x>0.53 {
-            let grain=cove_noise(p*vec2<f32>(4.6,3.2)+vec2<f32>(0.0,-t*5.2));
-            let veil=(1.0-smoothstep(0.14,0.94,r))*(0.45+0.47*grain);
-            let color=mix(vec3<f32>(0.09,0.42,0.48)*light,mist,0.36+0.51*grain);
-            return PipelineSurface(vec4<f32>(color,veil),input.position);
+            // The parcel already travels with the jet. Restrict the
+            // secondary motion to a few folds along its moving edge.
+            let current=vec2<f32>(p.x*4.3,p.y*(2.6+3.7*info.y)-t*1.12);
+            let fold=cove_noise(current);
+            let filament=cove_noise(current*vec2<f32>(2.75,1.08)+fold);
+            let edge=r+0.42*(0.5-fold)+0.22*(0.5-filament);
+            let veil=1.0-smoothstep(0.49,0.92,edge);
+            let aerated=smoothstep(0.34,0.92,0.59*fold+0.41*filament+0.21*info.y);
+            let glint=1.0-smoothstep(0.03,0.14,abs(edge-0.54));
+            let color=mix(vec3<f32>(0.032,0.25,0.29)*light,mist,0.16+0.74*aerated);
+            return PipelineSurface(vec4<f32>(color+0.46*glint*light,veil*(0.33+0.52*aerated)),input.position);
         }
         let top=f+vec2<f32>(0.27,0.36);
         let shine=pow(max(0.0,1.0-dot(top,top)),13.0);
@@ -168,15 +175,21 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let edge=smoothstep(1.34,2.54,margin);
         let shreds=smoothstep(0.26,0.7,broken+0.69*(fold-0.44));
         let core=1.0-edge;
-        let white=clamp(0.16+0.38*u+0.53*shreds+0.29*(froth-0.5),0.0,1.0);
-        let body=mix(vec3<f32>(0.016,0.112,0.145),vec3<f32>(0.13,0.52,0.55),thickness);
+        // Light passes through gaps between stretched ribbons. The
+        // material coordinate is shared by adjoining lanes. Dense,
+        // aerated strands scatter light even in the thinner margins.
+        let thread=smoothstep(0.41,0.79,0.55*fingers+0.30*froth+0.15*roll);
+        let white=clamp(0.07+0.18*u+0.40*shreds+0.30*thread+0.31*(froth-0.45),0.0,1.0);
+        let body=mix(vec3<f32>(0.012,0.085,0.095),vec3<f32>(0.17,0.46,0.49),thickness);
         let backlight=pow(max(0.0,dot(face,-sun)),4.0);
         let glint=detail*smoothstep(0.76,0.98,fleck)*smoothstep(0.55,0.85,bubbles);
-        let shade=0.61+0.33*fold+0.15*noon+0.18*backlight;
-        let col=mix(body*light,mist,white)*shade + 0.44*glint*light;
+        let shade=0.68+0.21*fold+0.085*noon+0.15*backlight;
+        let col=mix(body*light,mist,white)*shade + (0.41*glint+0.14*thread*thread)*light;
         let coverage=0.39*thickness+0.44*broken+0.17*fold;
         let mask=smoothstep(0.08+0.36*edge+0.065*u,0.42+0.39*edge,coverage);
-        let opacity=clamp((0.48*core+0.28*white+0.24*thickness)*mask*(0.48+info.y),0.0,0.97);
+        let porous=mix(1.0,0.39+0.61*smoothstep(0.16,0.68,broken+0.27*(density-0.52)),u);
+        let opacity=clamp((0.37*core+0.29*white+0.22*thickness+0.18*thread)*mask*
+            (0.46+info.y)*porous*select(1.0,0.91,real),0.0,0.94);
         if opacity<0.022 { discard; }
         return PipelineSurface(vec4<f32>(col,opacity),input.position);
     }
@@ -191,7 +204,8 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let mud=select(0.0,select(sample.y/7.0,info.y,kind==4u),(effects&4u)!=0u);
     let fresh=select(sample.x/7.0,info.x,kind==4u);
     let ripple=swell_slope(p,t);
-    let slope=select(0.0,0.027+0.043*speed+0.049*storm,(effects&32u)!=0u);
+    let motion=smoothstep(0.0,0.13,foam+storm+speed);
+    let slope=select(0.0,(0.027+0.043*speed+0.049*storm)*motion,(effects&32u)!=0u);
     let n=normalize(geom+vec3<f32>(ripple.x,0.0,ripple.y)*detail*slope*select(1.0,1.37,real));
     let ray=reflect(-face,n);
     let cosine=clamp(abs(dot(n,face)),0.0,1.0);
@@ -217,19 +231,22 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let lip=select(0.0,1.0,kind==4u);
     let transmitted=mix(water,vec3<f32>(0.087,0.78,0.64),lip*0.82)*light*lightpath;
     let caustic=abs(ripple.x+0.64*ripple.y+0.35*sin(9.7*p.y+2.3*t));
-    let focus=(1.0-smoothstep(0.0,0.17,caustic))*detail*exp(-path*0.42)*shine;
+    let focus=(1.0-smoothstep(0.0,0.17,caustic))*detail*exp(-path*0.42)*shine*
+        smoothstep(0.11,0.75,path)*motion;
     let bend=select(0.0,focus,(effects&16u)!=0u);
     var col=mix(transmitted+0.36*bend*light,reflection,interfacial);
     if under {
         col=mix(horizon_color*0.92,vec3<f32>(0.0,0.14,0.20)*light,interfacial)+0.32*light*glint;
     }
-    let advected=p+vec2<f32>(0.026,0.047)*t+0.061*ripple-0.09*velocity*sin(t*1.73);
-    let lace=cove_noise(advected*3.6);
+    let advected=p+0.048*ripple*motion;
+    let age0=fract(t*0.86);
+    let flow=select(velocity,vec2<f32>(0.0),kind==4u)*0.45;
+    let lace=mix(cove_noise((advected-flow*age0)*3.9),cove_noise((advected-flow*fract(age0+0.5))*3.9),abs(age0*2.0-1.0));
     let froth=cove_noise(advected*13.6+lace);
     let bubbles=0.72*lace+0.28*froth;
     let filaments=1.0-smoothstep(0.0,0.078,abs(bubbles-0.57));
-    let coverage=smoothstep(0.72,1.17,bubbles+foam*0.83+filaments*foam*0.43)*smoothstep(0.018,0.23,foam);
-    let aeration=clamp(0.46*foam+0.71*coverage,0.0,1.0);
+    let coverage=smoothstep(0.66,1.01,bubbles+foam*0.44+filaments*0.42)*smoothstep(0.018,0.34,foam);
+    let aeration=clamp(0.15*foam+0.82*coverage,0.0,1.0);
     col=mix(col,mist*(0.80+0.20*froth),aeration);
     let clear=select(1.0,clamp(0.11+0.83*scattering+0.83*interfacial+0.24*lip+0.39*glint,0.14,0.995),(effects&8u)!=0u);
     let alpha=mix(clear,1.0,aeration);

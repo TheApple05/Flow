@@ -135,6 +135,26 @@ fn focus_fold(q:vec2<f32>,clock:f32,depth:f32,energy:f32,footprint:f32)->f32 {
     let spread=0.23*(1.0-smoothstep(0.0,0.56,area));
     return min(1.0,line+spread)*smoothstep(0.08,0.55,energy);
 }
+// A connected network of thin Plateau borders between bubbles. Use
+// the two nearest jittered centres instead of repeating a foam tile.
+fn foam_rims(q:vec2<f32>,width:f32)->f32 {
+    let cell=floor(q);
+    let p=fract(q);
+    var pair=vec2<f32>(8.0);
+    for(var y=-1; y<=1; y++) {
+        for(var x=-1; x<=1; x++) {
+            let n=vec2<f32>(f32(x),f32(y));
+            let seed=wave_hash(cell+n);
+            let center=n+0.13+0.74*vec2<f32>(seed,fract(35.07*seed));
+            let v=center-p;
+            let d=dot(v,v);
+            pair=vec2<f32>(min(d,pair.x),min(max(d,pair.x),pair.y));
+        }
+    }
+    let distance=sqrt(pair.y)-sqrt(pair.x);
+    return 1.0-smoothstep(0.017,width,distance);
+}
+
 fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let group=vec2<u32>(floor((input.uv+vec2<f32>(8.0))/64.0));
     let uv=input.uv-64.0*vec2<f32>(group);
@@ -302,17 +322,37 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     }
     // Crossfade two advected samples at their wrap. The server transports
     // air coverage. Only the fine breakup is procedural.
-    let offset=t*0.32;
-    let stream=film.zw*0.51+vec2<f32>(0.024,0.047);
-    let q=s+0.047*ripples;
-    let w=abs(fract(offset)*2.0-1.0);
-    let lace=mix(grain((q-stream*fract(offset))*3.9),grain((q-stream*fract(offset+0.5))*3.9),w);
-    let bead=grain(q*16.1+lace*1.47+t*0.62);
-    let wrinkles=0.71*lace+0.29*bead;
-    let vein=1.0-smoothstep(0.0,0.073,abs(wrinkles-0.57));
-    let lather=smoothstep(0.71,1.12,wrinkles+foam*0.76+vein*foam*0.42)*smoothstep(0.025,0.33,foam);
-    let aeration=clamp(0.37*foam+0.79*lather,0.0,1.0);
-    col=mix(col,light*(0.71+0.27*bead)*vec3<f32>(0.84,0.95,1.0),aeration);
+    var aeration=0.0;
+    if foam>0.012 {
+        let offset=t*0.78;
+        let stream=film.zw*0.69+storm*vec2<f32>(0.08,0.047);
+        let q=s+0.036*ripples;
+        let a0=fract(offset);
+        let a1=fract(offset+0.5);
+        let w=abs(a0*2.0-1.0);
+        let p0=q-stream*a0;
+        let p1=q-stream*a1;
+        let lace=mix(grain(p0*3.3),grain(p1*3.3),w);
+        let bead=grain(q*16.1+lace*1.47+t*0.62);
+        let front=0.76*lace+0.24*bead;
+        let vein=1.0-smoothstep(0.0,0.092,abs(front-0.57));
+        var rim=vein;
+        // Fade subpixel pores out before the water becomes speckled.
+        // Distant, voxel and still water skip the cellular calculation.
+        let near=1.0-smoothstep(0.012,0.059,grad);
+        if !square && near>0.0 && foam>0.054 && !under {
+            let size=select(3.1,4.3,realistic);
+            let width=0.095+foam*0.16;
+            let pores=mix(foam_rims(p0*size,width),foam_rims(p1*size,width),w);
+            rim=mix(vein,pores,near);
+        }
+        let thin=0.61*rim+0.21*bead;
+        let dense=smoothstep(0.65,0.99,front+0.35*foam+0.12*vein);
+        let lather=max(thin,dense)*smoothstep(0.012,0.46,foam);
+        aeration=clamp(0.14*foam+0.88*lather,0.0,1.0);
+        let shadow=0.56+0.44*light_through;
+        col=mix(col,light*(0.72+0.26*bead)*vec3<f32>(0.89,0.96,1.0)*shadow,aeration);
+    }
     let clear=select(1.0,opacity,(effects&8u)!=0u);
     return PipelineSurface(vec4<f32>(col,mix(clear,1.0,aeration)),input.position);
 }
