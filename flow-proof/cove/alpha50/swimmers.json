@@ -1,0 +1,710 @@
+{
+  "horizon": "0632bb989214233e82dcd837950a521c15d97d02",
+  "mod_source": "8c7097f47e4831a6e81b59158e1dbfcdddf7fde0971fb771246ba9c92dfd3714",
+  "pairs": {
+    "together": {
+      "host": {
+        "drag": 55,
+        "ballast": 63
+      },
+      "guest": {
+        "drag": 36,
+        "ballast": 0
+      },
+      "step": 97,
+      "stored": 2379776
+    },
+    "just_weight": {
+      "host": {
+        "drag": 0,
+        "ballast": 63
+      },
+      "guest": {
+        "drag": 0,
+        "ballast": 0
+      },
+      "step": 222,
+      "stored": 2379776
+    },
+    "just_drag": {
+      "host": {
+        "drag": 36,
+        "ballast": 0
+      },
+      "guest": {
+        "drag": 36,
+        "ballast": 0
+      },
+      "step": 306,
+      "stored": 2379776
+    },
+    "guest_dry": {
+      "host": {
+        "drag": 55,
+        "ballast": 63
+      },
+      "guest": {
+        "drag": 0,
+        "ballast": 0
+      },
+      "step": 347,
+      "stored": 2379776
+    },
+    "both_dry": {
+      "host": {
+        "drag": 0,
+        "ballast": 0
+      },
+      "guest": {
+        "drag": 0,
+        "ballast": 0
+      },
+      "step": 403,
+      "stored": 2379776
+    },
+    "bank": {
+      "host": {
+        "drag": 0,
+        "ballast": 0
+      },
+      "guest": {
+        "drag": 0,
+        "ballast": 0
+      },
+      "step": 646,
+      "stored": 2379776
+    }
+  },
+  "host_walk": [
+    -3,
+    176,
+    7
+  ],
+  "guest_walk": [
+    -3,
+    176,
+    10
+  ],
+  "floor": {
+    "step": 146,
+    "stored": 2379776,
+    "start": 2379776,
+    "feed": 0,
+    "in": 0,
+    "out": 0,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 0,
+    "splashes": 13,
+    "joined": 13,
+    "impacts": 0,
+    "cells": 249,
+    "crest_mm": 113,
+    "writes": 31,
+    "bytes": 960564,
+    "pushes": 0,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 552095,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 20,
+    "strides": 13,
+    "strokes": 0,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 0,
+    "breaking_units": 0,
+    "plants": 0,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 0,
+    "impact_y_cm": 0,
+    "impact_z_cm": 0
+  },
+  "kick": {
+    "host": [
+      -1,
+      177,
+      7
+    ],
+    "guest": [
+      -1,
+      178,
+      10
+    ]
+  },
+  "host_swim": [
+    1,
+    177,
+    7
+  ],
+  "guest_swim": [
+    1,
+    178,
+    10
+  ],
+  "moved": {
+    "step": 222,
+    "stored": 2379776,
+    "start": 2379776,
+    "feed": 0,
+    "in": 0,
+    "out": 0,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 0,
+    "splashes": 14,
+    "joined": 14,
+    "impacts": 0,
+    "cells": 253,
+    "crest_mm": 83,
+    "writes": 84,
+    "bytes": 1451056,
+    "pushes": 0,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 552096,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 20,
+    "strides": 14,
+    "strokes": 8,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 0,
+    "breaking_units": 0,
+    "plants": 0,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 0,
+    "impact_y_cm": 0,
+    "impact_z_cm": 0
+  },
+  "teleport": {
+    "step": 403,
+    "stored": 2379776,
+    "start": 2379776,
+    "feed": 0,
+    "in": 0,
+    "out": 0,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 0,
+    "splashes": 14,
+    "joined": 14,
+    "impacts": 0,
+    "cells": 255,
+    "crest_mm": 69,
+    "writes": 88,
+    "bytes": 2646822,
+    "pushes": 0,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 0,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 0,
+    "strides": 14,
+    "strokes": 8,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 0,
+    "breaking_units": 0,
+    "plants": 0,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 0,
+    "impact_y_cm": 0,
+    "impact_z_cm": 0
+  },
+  "wading": {
+    "step": 435,
+    "stored": 2379776,
+    "start": 2379776,
+    "feed": 0,
+    "in": 0,
+    "out": 0,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 0,
+    "splashes": 14,
+    "joined": 14,
+    "impacts": 0,
+    "cells": 255,
+    "crest_mm": 64,
+    "writes": 89,
+    "bytes": 2843042,
+    "pushes": 0,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 143215,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 8,
+    "strides": 14,
+    "strokes": 8,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 0,
+    "breaking_units": 0,
+    "plants": 0,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 0,
+    "impact_y_cm": 0,
+    "impact_z_cm": 0
+  },
+  "approach": [
+    1,
+    179,
+    -2
+  ],
+  "exit": [
+    2,
+    180,
+    -2
+  ],
+  "bank": [
+    6,
+    180,
+    -2
+  ],
+  "dry": {
+    "step": 646,
+    "stored": 2379776,
+    "start": 2379776,
+    "feed": 0,
+    "in": 0,
+    "out": 0,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 0,
+    "splashes": 31,
+    "joined": 31,
+    "impacts": 0,
+    "cells": 294,
+    "crest_mm": 46,
+    "writes": 104,
+    "bytes": 4235564,
+    "pushes": 0,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 0,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 0,
+    "strides": 27,
+    "strokes": 8,
+    "drips": 4,
+    "prints": 4,
+    "breaking": 0,
+    "breaking_units": 0,
+    "plants": 0,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 0,
+    "impact_y_cm": 0,
+    "impact_z_cm": 0
+  },
+  "ok": true,
+  "rejoin": {
+    "pairs": {
+      "together": {
+        "host": {
+          "drag": 55,
+          "ballast": 63
+        },
+        "guest": {
+          "drag": 36,
+          "ballast": 0
+        },
+        "step": 931,
+        "stored": 2379776
+      },
+      "just_weight": {
+        "host": {
+          "drag": 0,
+          "ballast": 63
+        },
+        "guest": {
+          "drag": 0,
+          "ballast": 0
+        },
+        "step": 1073,
+        "stored": 2379776
+      },
+      "just_drag": {
+        "host": {
+          "drag": 36,
+          "ballast": 0
+        },
+        "guest": {
+          "drag": 36,
+          "ballast": 0
+        },
+        "step": 1102,
+        "stored": 2379776
+      },
+      "guest_dry": {
+        "host": {
+          "drag": 55,
+          "ballast": 63
+        },
+        "guest": {
+          "drag": 0,
+          "ballast": 0
+        },
+        "step": 1143,
+        "stored": 2379776
+      },
+      "both_dry": {
+        "host": {
+          "drag": 0,
+          "ballast": 0
+        },
+        "guest": {
+          "drag": 0,
+          "ballast": 0
+        },
+        "step": 1198,
+        "stored": 2379776
+      },
+      "bank": {
+        "host": {
+          "drag": 0,
+          "ballast": 0
+        },
+        "guest": {
+          "drag": 0,
+          "ballast": 0
+        },
+        "step": 1441,
+        "stored": 2379776
+      }
+    },
+    "host_walk": [
+      -3,
+      176,
+      7
+    ],
+    "guest_walk": [
+      -3,
+      176,
+      10
+    ],
+    "floor": {
+      "step": 978,
+      "stored": 2379776,
+      "start": 2379776,
+      "feed": 0,
+      "in": 0,
+      "out": 0,
+      "rain": 0,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 0,
+      "splashes": 43,
+      "joined": 43,
+      "impacts": 0,
+      "cells": 296,
+      "crest_mm": 109,
+      "writes": 133,
+      "bytes": 5627256,
+      "pushes": 0,
+      "ocean": 0,
+      "waves": 0,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 552095,
+      "shelves": 0,
+      "perched": 0,
+      "remote_steps": 65,
+      "mapped": 1,
+      "ridge_bytes": 0,
+      "ridge_updates": 0,
+      "coating": 20,
+      "strides": 39,
+      "strokes": 8,
+      "drips": 4,
+      "prints": 4,
+      "breaking": 0,
+      "breaking_units": 0,
+      "plants": 0,
+      "surveyed": 1280,
+      "fish_wakes": 0,
+      "turns": 0,
+      "impact_x_cm": 0,
+      "impact_y_cm": 0,
+      "impact_z_cm": 0
+    },
+    "kick": {
+      "host": [
+        -1,
+        177,
+        7
+      ],
+      "guest": [
+        -1,
+        178,
+        10
+      ]
+    },
+    "host_swim": [
+      1,
+      177,
+      7
+    ],
+    "guest_swim": [
+      2,
+      178,
+      10
+    ],
+    "moved": {
+      "step": 1073,
+      "stored": 2379776,
+      "start": 2379776,
+      "feed": 0,
+      "in": 0,
+      "out": 0,
+      "rain": 0,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 0,
+      "splashes": 44,
+      "joined": 44,
+      "impacts": 0,
+      "cells": 314,
+      "crest_mm": 71,
+      "writes": 168,
+      "bytes": 6254938,
+      "pushes": 0,
+      "ocean": 0,
+      "waves": 0,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 552095,
+      "shelves": 0,
+      "perched": 0,
+      "remote_steps": 65,
+      "mapped": 1,
+      "ridge_bytes": 0,
+      "ridge_updates": 0,
+      "coating": 20,
+      "strides": 40,
+      "strokes": 14,
+      "drips": 4,
+      "prints": 4,
+      "breaking": 0,
+      "breaking_units": 0,
+      "plants": 0,
+      "surveyed": 1280,
+      "fish_wakes": 0,
+      "turns": 0,
+      "impact_x_cm": 0,
+      "impact_y_cm": 0,
+      "impact_z_cm": 0
+    },
+    "teleport": {
+      "step": 1198,
+      "stored": 2379776,
+      "start": 2379776,
+      "feed": 0,
+      "in": 0,
+      "out": 0,
+      "rain": 0,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 0,
+      "splashes": 44,
+      "joined": 44,
+      "impacts": 0,
+      "cells": 323,
+      "crest_mm": 69,
+      "writes": 174,
+      "bytes": 7058604,
+      "pushes": 0,
+      "ocean": 0,
+      "waves": 0,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0,
+      "shelves": 0,
+      "perched": 0,
+      "remote_steps": 65,
+      "mapped": 1,
+      "ridge_bytes": 0,
+      "ridge_updates": 0,
+      "coating": 0,
+      "strides": 40,
+      "strokes": 14,
+      "drips": 4,
+      "prints": 4,
+      "breaking": 0,
+      "breaking_units": 0,
+      "plants": 0,
+      "surveyed": 1280,
+      "fish_wakes": 0,
+      "turns": 0,
+      "impact_x_cm": 0,
+      "impact_y_cm": 0,
+      "impact_z_cm": 0
+    },
+    "wading": {
+      "step": 1230,
+      "stored": 2379776,
+      "start": 2379776,
+      "feed": 0,
+      "in": 0,
+      "out": 0,
+      "rain": 0,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 0,
+      "splashes": 44,
+      "joined": 44,
+      "impacts": 0,
+      "cells": 325,
+      "crest_mm": 62,
+      "writes": 175,
+      "bytes": 7274390,
+      "pushes": 0,
+      "ocean": 0,
+      "waves": 0,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 142728,
+      "shelves": 0,
+      "perched": 0,
+      "remote_steps": 65,
+      "mapped": 1,
+      "ridge_bytes": 0,
+      "ridge_updates": 0,
+      "coating": 8,
+      "strides": 40,
+      "strokes": 14,
+      "drips": 4,
+      "prints": 4,
+      "breaking": 0,
+      "breaking_units": 0,
+      "plants": 0,
+      "surveyed": 1280,
+      "fish_wakes": 0,
+      "turns": 0,
+      "impact_x_cm": 0,
+      "impact_y_cm": 0,
+      "impact_z_cm": 0
+    },
+    "approach": [
+      1,
+      179,
+      -2
+    ],
+    "exit": [
+      2,
+      180,
+      -2
+    ],
+    "bank": [
+      6,
+      180,
+      -2
+    ],
+    "dry": {
+      "step": 1441,
+      "stored": 2379776,
+      "start": 2379776,
+      "feed": 0,
+      "in": 0,
+      "out": 0,
+      "rain": 0,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 0,
+      "splashes": 86,
+      "joined": 86,
+      "impacts": 0,
+      "cells": 338,
+      "crest_mm": 60,
+      "writes": 194,
+      "bytes": 8648272,
+      "pushes": 24,
+      "ocean": 0,
+      "waves": 0,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0,
+      "shelves": 0,
+      "perched": 0,
+      "remote_steps": 65,
+      "mapped": 1,
+      "ridge_bytes": 0,
+      "ridge_updates": 0,
+      "coating": 0,
+      "strides": 55,
+      "strokes": 14,
+      "drips": 18,
+      "prints": 10,
+      "breaking": 0,
+      "breaking_units": 0,
+      "plants": 0,
+      "surveyed": 1280,
+      "fish_wakes": 0,
+      "turns": 0,
+      "impact_x_cm": 0,
+      "impact_y_cm": 0,
+      "impact_z_cm": 0
+    },
+    "ok": true
+  }
+}

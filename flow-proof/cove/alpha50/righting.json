@@ -1,0 +1,221 @@
+{
+  "horizon": "0632bb989214233e82dcd837950a521c15d97d02",
+  "mod_source": "8c7097f47e4831a6e81b59158e1dbfcdddf7fde0971fb771246ba9c92dfd3714",
+  "saved_on": "e8b717f61330ec5d270b35a8bd825133adc98f8e24745e6752e1aed8d4e6b65d",
+  "ok": true,
+  "before": {
+    "riders": 0,
+    "cargo": 50,
+    "water": 0,
+    "pitch": 0,
+    "roll": 180,
+    "slip": 0,
+    "inverted": true,
+    "recovery": false,
+    "draft_mm": 213,
+    "modes": 3,
+    "wet": 4,
+    "beam_mm": -111,
+    "heel_permille": 71,
+    "age": 1
+  },
+  "berth_inverted": {
+    "Pos": [
+      1.6963676276775035,
+      62.83304945830388,
+      16.25395597655049
+    ],
+    "Motion": [
+      0.001141246464964381,
+      0.030267046163549357,
+      -0.006151821690458537
+    ],
+    "Rotation": [
+      0.0,
+      0.0
+    ]
+  },
+  "inverted_views": [
+    {
+      "frames": 6,
+      "loaded": 1,
+      "failed": 0,
+      "active": 1,
+      "roll": 180,
+      "pitch": 0,
+      "tank": 0,
+      "boarding": false
+    },
+    {
+      "frames": 1016,
+      "loaded": 1,
+      "failed": 0,
+      "active": 1,
+      "roll": 180,
+      "pitch": 0,
+      "tank": 0,
+      "boarding": false
+    }
+  ],
+  "attempt": {
+    "berth": {
+      "Pos": [
+        1.9831528832070535,
+        62.759917968344766,
+        16.2332583820816
+      ],
+      "Motion": [
+        -0.001513093549085405,
+        0.025180774149993708,
+        -0.00046460320732680786
+      ],
+      "Rotation": [
+        0.0,
+        0.0
+      ]
+    },
+    "eye": [
+      1.7600965412463931,
+      63.50448740306592,
+      17.67285516944397
+    ],
+    "distance": 1.523100464237739,
+    "screen": "playing",
+    "swings": 0,
+    "held": null,
+    "view": {
+      "frames": 282,
+      "loaded": 1,
+      "failed": 0,
+      "active": 1,
+      "roll": 180,
+      "pitch": 0,
+      "tank": 0,
+      "boarding": false
+    },
+    "after": {
+      "swings": 1,
+      "screen": "playing",
+      "view": {
+        "frames": 358,
+        "loaded": 1,
+        "failed": 0,
+        "active": 1,
+        "roll": 91,
+        "pitch": 0,
+        "tank": 0,
+        "boarding": false
+      },
+      "response": {
+        "riders": 0,
+        "cargo": 50,
+        "water": 0,
+        "pitch": -2,
+        "roll": -5,
+        "slip": 0,
+        "inverted": false,
+        "recovery": false,
+        "draft_mm": 213,
+        "modes": 3,
+        "wet": 4,
+        "beam_mm": -110,
+        "heel_permille": 91,
+        "age": 1
+      }
+    }
+  },
+  "righted": {
+    "riders": 0,
+    "cargo": 50,
+    "water": 0,
+    "pitch": -3,
+    "roll": 5,
+    "slip": 0,
+    "inverted": false,
+    "recovery": false,
+    "draft_mm": 213,
+    "modes": 3,
+    "wet": 4,
+    "beam_mm": 40,
+    "heel_permille": 54,
+    "age": 1
+  },
+  "after_attempt": {
+    "Pos": [
+      1.3776805490088782,
+      62.73284553131321,
+      17.70659244235043
+    ],
+    "Motion": [
+      0.01032555831729185,
+      0.012179808966442975,
+      0.020066258684452817
+    ],
+    "Rotation": [
+      0.0,
+      0.0
+    ]
+  },
+  "boarded": {
+    "riders": 1,
+    "cargo": 50,
+    "water": 0,
+    "pitch": -1,
+    "roll": 3,
+    "slip": 0,
+    "inverted": false,
+    "recovery": false,
+    "draft_mm": 255,
+    "modes": 3,
+    "wet": 4,
+    "beam_mm": -112,
+    "heel_permille": 106,
+    "age": 1
+  },
+  "final": {
+    "step": 2509,
+    "stored": 13703849,
+    "start": 13070336,
+    "feed": 215055,
+    "in": 2268800,
+    "out": 2276326,
+    "rain": 0,
+    "evap": 0,
+    "edits": 425984,
+    "error": 0,
+    "air": 0,
+    "splashes": 11891,
+    "joined": 13106,
+    "impacts": 1215,
+    "cells": 851,
+    "crest_mm": 431,
+    "writes": 17826,
+    "bytes": 4436830,
+    "pushes": 1538,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 1003167,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 175,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 24,
+    "strides": 13,
+    "strokes": 67,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 0,
+    "breaking_units": 0,
+    "plants": 57,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 1460,
+    "impact_y_cm": -65,
+    "impact_z_cm": 811
+  }
+}

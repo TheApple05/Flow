@@ -73,3 +73,32 @@ The [split test](split.json) starts with a clean copy, normal gravity, waves and
 | 553 | Shelf removed, mist restored | 0.47 | 1 | 8 |
 
 The upper plume lies on the new surface. The second group remains at the pool and can be outside the camera frustum. Turning the effect off left both physical landings in place. Over 363 steps the spring added exactly 321255 units, or 885 per step. The reported balance error stayed at zero. This is a live check of the waterfall, without a frame-rate claim.
+
+## Recovering the stranded boat
+
+| [Overturned](inverted.png) | [Upright](after-attempt.png) | [After boarding](boarded.png) |
+| --- | --- | --- |
+| ![The keel is above water](inverted.png) | ![The chest is above water again](after-attempt.png) | ![A player seated with most of the boat hidden](boarded.png) |
+
+On the [original run](../river/README.md#following-the-rail-as-the-boat-moves) a click aimed at the old position missed the moving hull. The [recovery run](righting.json) starts with the stopped alpha.29 save copied to an isolated alpha.50 dedicated server. Both clients saw 180° roll, a shut boarding gate and 50% cargo on the server. The boat had moved by the time the player approached.
+
+The [recovery tool](../../../tools/flow_boats.py) reads the actual entity position, points the eye at the hull and uses the stock right-click input. The hand was empty and the click came from 1.52 blocks away. The arm swung once. The local client reported 91° during the turn. The boat settled at 5° and retained the same cargo. The test then used `/ride` to mount the player. Draft rose from 213 to 255 mm. Stored water stayed at 13,703,849 units with no error.
+
+Righting worked. The final boarding view hides most of the hull below the visible waterline. This replay does not test a second right-click to board.
+
+## Walking onto the bank
+
+The [two-player trial](swimmers.json) repeated after both players reconnected to the same running dedicated server. The two clients began together, one carrying extra weight. Only that player received ballast. Switching drag and equipment effects off independently removed the corresponding resistance. On land both values were zero for both clients.
+
+| Run | New swimming strokes | New strides on exit | Drips on exit | Wet prints on exit | Water carried at the end |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| First | 8 | 13 | 4 | 4 | 0 |
+| Rejoined | 6 | 15 | 14 | 6 | 0 |
+
+The [test](../../../tools/flow_waders.py) teleports between the deep swimming and shallow walking fixtures. The armored player then walks and jumps onto dry stone while the second player observes. Both exits drained the eight units carried from the shallow section. The laboratory retained 2,379,776 units with zero error throughout the sampled states.
+
+## The guest operates the gates
+
+On the [integrated LAN test](lan.json) a second process joined, operated the gates with the host, left and returned. Each server sample counted 4,488 eighths at the village and 800 in the sealed lab. The two clients saw 650 and 664 downstream during the second discharge. Both saw 679 on closure. Both saw 164 on the lab's final division. The lab still contained 800 after the guest returned.
+
+The shore continued while both gates were exercised. At step 1,110, starting water (13,070,336) plus spring supply (982,350) and coastal input (9,987,889) minus coastal output (9,895,126) gave 14,145,449 units. The measured store agreed exactly. Both clients ran on the same PC.
