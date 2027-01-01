@@ -916,7 +916,16 @@ mod tests {
         bytes.extend(old);
         let mut on = Simulation::decode(&bytes).unwrap();
         assert_eq!(on.region, Some(region));
-        assert!(on.touch([2, 12, 1]));
+        assert!(on.automatic);
+        assert!(on.water_tick([1, 12, 1]));
+        // Version 3 did not record automatic ownership. A neighbouring
+        // stream stays with Horizon until an explicit claim is made.
+        let adjacent = [2, 12, 1];
+        assert!(!on.water_tick(adjacent));
+        assert!(!on.touch(adjacent));
+        assert_eq!(on.catchment.pending(), 0);
+        assert!(on.managed.mark(adjacent, 8));
+        assert!(on.water_tick(adjacent));
         assert_eq!(on.catchment.pending(), 1);
         let mut off = Simulation::decode(&[3, 2]).unwrap();
         assert!(off.paused && !off.touch([3, 12, 1]));
