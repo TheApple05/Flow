@@ -357,7 +357,19 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
             face+=vec3<f32>(slope.x,0.0,slope.y);
         }
     }
-    let normal=normalize(face+vec3<f32>(ripples.x,0.0,ripples.y)*perturb);
+    var capillary=ripples;
+    if realistic && perturb>0.0 && grad<0.056 {
+        // Short cross-ripples ride on the resolved slope. Bend them
+        // along the current, fading out before they alias.
+        let advect=film.zw/(1.0+speed);
+        let pulse=sin(2.7*t+dot(s,vec2<f32>(1.36,-2.7)));
+        let q=s-advect*0.067*pulse;
+        let angle1=dot(q,vec2<f32>(14.31,29.7))-t*5.37;
+        let angle2=dot(q,vec2<f32>(42.1,-12.09))+1.4*ripples.x-t*7.6;
+        let crease=vec2<f32>(0.43,0.91)*sin(angle1+ripples.y)+vec2<f32>(0.96,-0.27)*cos(angle2);
+        capillary+=crease*(1.0-smoothstep(0.013,0.056,grad))*0.62;
+    }
+    let normal=normalize(face+vec3<f32>(capillary.x,0.0,capillary.y)*perturb);
     let ray=reflect(-eye,normal);
     let cosine=clamp(abs(dot(eye,normal)),0.0,1.0);
     let glitter=max(0.0,dot(ray,sun));
@@ -404,10 +416,18 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         return PipelineSurface(vec4<f32>(mix(pearl*light,mirror,0.1+fresnel*0.66),ice*(0.58+input.color.a*0.25)),input.position);
     }
     let thickness=select(path,min(0.61,path),lip);
-    let depth=thickness/clarity;
     let biome=cove[1].xyz*cove[1].xyz;
     let light_through=sky_light_at(point,sun);
     let bed=riverbed(point.xz);
+    let bent=refract(-eye,normal,0.751);
+    // A grazing view can see a far wall through a very thin pool.
+    // Bound that ray by the bed along the transmitted direction. Use
+    // the camera depth when the survey missed, or the ray hits a step.
+    var travel=thickness;
+    if realistic && !under && !lip && bed.x> -32.0 && bed.x<point.y && bent.y< -0.08 {
+        travel=min(thickness,(point.y-bed.x)/(-bent.y));
+    }
+    let depth=travel/clarity;
     let warm=vec3<f32>(1.0,0.44,0.12)*bed.w*bed.w;
     let sunlit=clamp(dot(normal,sun),0.0,1.0)*light_through;
     let tint=mix(vec3<f32>(0.014,0.29,0.27),vec3<f32>(0.066,0.46,0.42),fresh);
@@ -427,8 +447,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let absorption=vec3<f32>(0.36,0.12,0.067)+mud*vec3<f32>(0.12,0.36,0.52)+extinction;
     let transmittance=exp(-depth*absorption);
     let scattering=1.0-dot(transmittance,vec3<f32>(0.28,0.53,0.19));
-    let bent=refract(-eye,normal,0.751);
-    let spot=point.xz+bent.xz*min(5.0,thickness);
+    let spot=point.xz+bent.xz*min(5.0,travel);
     let ground=riverbed(spot);
     let bed_light=rgb(ground.y)*transmittance;
     let glow=select(0.0,0.54*sunlit+0.15,lip);
@@ -436,6 +455,22 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let transmitted=((lit+0.24*bed_light)*light+warm*0.61)*cove[2].xyz;
     var col=mix(transmitted,mirror,fresnel);
     var opacity=clamp(0.14+0.85*scattering+0.89*fresnel+0.24*glow+0.28*glint+0.17*(1.0-light_through),0.14,0.999);
+    if realistic && !under {
+        // The pipeline composites straight alpha. Reflectance is the
+        // fraction of incident light returned at the interface. Applying
+        // it again through material opacity would dim a clear reflection.
+        let clear=(effects&8u)!=0u;
+        let fog=clamp(0.048+0.948*scattering+0.32*glow+0.09*(1.0-light_through),0.04,1.0);
+        let scatter=select(1.0,fog,clear);
+        let silver=clamp(fresnel+glint*refl*light_through*noon*0.28,0.0,1.0);
+        opacity=mix(scatter,1.0,silver);
+        let tint_path=vec3<f32>(1.0)-transmittance;
+        let body=lit*mix(vec3<f32>(1.0),tint_path/max(scattering,0.035),0.31);
+        let seen=select(0.0,1.0,ground.x> -32.0 && ground.x<point.y);
+        let floor_light=bed_light*seen*(0.18+0.38*ground.z);
+        let through=((body+floor_light)*light+warm*0.61)*cove[2].xyz;
+        col=mix(through,mirror,silver/opacity);
+    }
     if under {
         // Snell's window. Outside the critical angle the underside reflects
         // the submerged bank. Inside it the real world behind the free

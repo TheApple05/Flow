@@ -743,6 +743,14 @@ struct Thread {
     linked: bool,
 }
 
+// The extra rim exists only where a falling strand has a free edge.
+// Share both points between successive observations of the same strand.
+#[derive(Clone, Copy)]
+struct CurtainEdge {
+    seam: [f32; 3],
+    spray: Option<[f32; 3]>,
+}
+
 #[derive(Default)]
 struct Mesh {
     observation: Option<([i32; 3], u64)>,
@@ -761,6 +769,7 @@ struct Mesh {
     floor: Vec<PipelineQuad>,
     floor_key: Option<(Material, Option<Frustum>, usize)>,
     tracks: Vec<Option<Thread>>,
+    filaments: Vec<PipelineQuad>,
     shelf: Vec<Rim>,
     connected: Vec<bool>,
 }
@@ -1199,6 +1208,7 @@ impl Mesh {
         self.alpha = alpha;
         let wet_edges = mat.optics && crate::surface::effect("wetness");
         self.quads.clear();
+        self.filaments.clear();
         self.connected.clear();
         let focus = !frame.now.distant
             && mat.optics
@@ -1337,6 +1347,8 @@ impl Mesh {
             self.banks
                 .draw(&self.cell, &self.rims, mat, &mut self.quads);
         }
+        // Main water and real drops keep priority at a host draw limit.
+        self.quads.append(&mut self.filaments);
     }
 
     fn observe_air(&mut self, frame: &Frame, mat: Material, alpha: f32) {
@@ -1637,6 +1649,12 @@ impl Mesh {
         // The right side of one jet and the left side of the next
         // oscillate on the same seam. Reuse only the periodic offset.
         // Position, width, breaks and the impact hem remain independent.
+        let fray = mat.optics
+            && mat.builtin
+            && mat.style == 2
+            && mat.effects & 2 != 0
+            && !now.distant
+            && !matches!(mat.quality, 1 | 4);
         let mut previous = [(0u8, 0_f32); TRACK];
         let mut edge = |d: Thread, lane: usize, right: bool| {
             let other = if right {
@@ -1661,6 +1679,7 @@ impl Mesh {
                 v
             };
             let mut pos = d.pos;
+            let mut spray = None;
             if let Some(other) = other.and_then(|n| self.tracks[n * TRACK + d.age as usize])
                 && (other.pos[0] - pos[0]).abs() < 2.55
                 && (other.pos[2] - pos[2]).abs() < 2.7
@@ -1677,11 +1696,21 @@ impl Mesh {
                 let pinch = 1. / (1. + 0.014 * age).sqrt();
                 pos[0] += sign * width * (0.55 * pinch + 0.56 * spread + 0.32 * spread * f);
                 pos[2] += spread * f * 0.43 * width;
+                // Follow the actual deflected path. The same moving fold
+                // that widens the core carries a little water out of plane.
+                if fray && d.age > 4 && width > 0.2 {
+                    let radius = spread * width * (0.72 + 0.23 * f);
+                    spray = Some([
+                        pos[0] + sign * radius,
+                        pos[1],
+                        pos[2] + radius * (0.34 + 0.38 * f),
+                    ]);
+                }
             }
             if age == 0. {
                 pos[2] -= 0.83 * (d.jet as f32 / 8.).min(1.);
             }
-            pos
+            CurtainEdge { seam: pos, spray }
         };
         let mut plume = None;
         for lane in 0..LANES {
@@ -1692,25 +1721,41 @@ impl Mesh {
             }
             let u = lane as f32;
             let mut edges = |d| [edge(d, lane, false), edge(d, lane, true)];
-            let mut segment = |[pa, pd]: [[f32; 3]; 2], [pb, pc]: [[f32; 3]; 2], jet: u8| {
+            let mut segment = |top: [CurtainEdge; 2], bottom: [CurtainEdge; 2], jet: u8| {
                 // Height is the vertical texture coordinate. Neighbours
                 // use the same value even as the water accelerates.
-                let v = [pa, pb, pc, pd];
-                if self.frustum.as_ref().is_some_and(|f| f.excludes(&v)) {
-                    return;
+                let params = [
+                    1.,
+                    now.gravity / 1.5,
+                    jet as f32 / 15.,
+                    now.mouth.map_or(1., |p| p[1] / 176.),
+                ];
+                let sheet = |v: [[f32; 3]; 4], x: f32| {
+                    if self.frustum.as_ref().is_some_and(|f| f.excludes(&v)) {
+                        return None;
+                    }
+                    let uv = std::array::from_fn(|k| [x + u8::from(k >= 2) as f32, v[k][1] * 0.25]);
+                    Some(mat.quad(v, uv, 1, params))
+                };
+                let v = [top[0].seam, bottom[0].seam, bottom[1].seam, top[1].seam];
+                if let Some(q) = sheet(v, u) {
+                    self.quads.push(q);
                 }
-                let uv = std::array::from_fn(|k| [u + u8::from(k >= 2) as f32, v[k][1] * 0.25]);
-                self.quads.push(mat.quad(
-                    v,
-                    uv,
-                    1,
-                    [
-                        1.,
-                        now.gravity / 1.5,
-                        jet as f32 / 15.,
-                        now.mouth.map_or(1., |p| p[1] / 176.),
-                    ],
-                ));
+                if fray {
+                    for side in 0..2 {
+                        // Never carry a wisp across an obstruction, a
+                        // shared edge, or the junction of two lanes.
+                        if let (Some(a), Some(b)) = (top[side].spray, bottom[side].spray)
+                            && self.filaments.len() < TRACK
+                            && let Some(q) = sheet(
+                                [top[side].seam, bottom[side].seam, b, a],
+                                8. + u * 4. + side as f32 * 2.,
+                            )
+                        {
+                            self.filaments.push(q);
+                        }
+                    }
+                }
             };
             // The bottom edge of a segment becomes the exact top edge of
             // its successor. A disconnect starts a new strip immediately.
@@ -2468,6 +2513,69 @@ mod tests {
             wet >= 30,
             "connected overflow in only {wet} of 37 observations"
         );
+    }
+
+    #[test]
+    fn fine_spray_follows_free_edges_without_filling_gaps_or_changing_the_sheet() {
+        let (mut f, mut mat) = water_scene();
+        f.now.mouth = Some([8., 64., 8.]);
+        for lane in 1..=2 {
+            for age in [22, 23, 24, 27, 28] {
+                f.now.air.push(Bead {
+                    linked: true,
+                    pos: [7. + f32::from(lane), 60. - f32::from(age), 9.],
+                    age,
+                    jet: 8,
+                    speed: [0.; 3],
+                    lane,
+                    spill: None,
+                    crest: None,
+                });
+            }
+        }
+        let draw = |m| {
+            let mut mesh = Mesh::default();
+            mesh.cell.clone_from(&f.now.cells);
+            mesh.fall(&f, m, 1.);
+            mesh
+        };
+        let plain = draw(mat);
+        assert_eq!(plain.quads.len(), 6);
+        assert!(plain.filaments.is_empty());
+        mat.style = 2;
+        let lit = draw(mat);
+        assert_eq!(lit.filaments.len(), 6);
+        for (k, (a, b)) in plain.quads.iter().zip(&lit.quads).enumerate() {
+            assert_eq!(a.corners, b.corners);
+            let rim = &lit.filaments[k].corners;
+            let (start, end) = if k < 3 { (0, 1) } else { (3, 2) };
+            assert_eq!(rim[0], b.corners[start]);
+            assert_eq!(rim[1], b.corners[end]);
+            assert_eq!(rim[0][1] - rim[1][1], 1.);
+            if k % 3 == 0 {
+                assert_eq!(rim[2], lit.filaments[k + 1].corners[3]);
+            }
+        }
+        for off in [
+            Material {
+                effects: mat.effects & !2,
+                ..mat
+            },
+            Material { quality: 4, ..mat },
+            Material {
+                builtin: false,
+                ..mat
+            },
+            Material {
+                optics: false,
+                ..mat
+            },
+            Material { style: 3, ..mat },
+        ] {
+            let scene = draw(off);
+            assert!(scene.filaments.is_empty());
+            assert_eq!(scene.quads.len(), plain.quads.len());
+        }
     }
 
     #[test]
