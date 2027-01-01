@@ -100,6 +100,19 @@ fn swatch(cell:vec2<i32>)->vec4<f32> {
     let q=clamp(cell,vec2<i32>(0),vec2<i32>(7,9));
     return cove[5396+q.y*8+q.x];
 }
+// The last plane is a short-lived response to agitation, packed as four
+// adjacent columns per vector. Draw darkness with no spontaneous sparks.
+fn plankton_at(i:vec2<i32>) -> f32 {
+    let q=clamp(i,vec2<i32>(0),vec2<i32>(31,39));
+    return cove[6900+q.y*8+(q.x>>2u)][u32(q.x)&3u];
+}
+fn plankton(p:vec2<f32>) -> f32 {
+    let u=p-vec2<f32>(0.5);
+    let i=vec2<i32>(floor(u));
+    let f=smoothstep(vec2<f32>(0.0),vec2<f32>(1.0),fract(u));
+    return mix(mix(plankton_at(i),plankton_at(i+vec2<i32>(1,0)),f.x),
+               mix(plankton_at(i+vec2<i32>(0,1)),plankton_at(i+vec2<i32>(1,1)),f.x),f.y);
+}
 fn chemistry(p:vec2<f32>)->vec4<f32> {
     let uv=p*0.25-0.5;
     let q=vec2<i32>(floor(uv));
@@ -437,6 +450,18 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         let edge=adjacent(s,point.y,light,vec4<f32>(col,opacity),aeration);
         col=edge.rgb;
         opacity=edge.a;
+    }
+    if sun.y<0.08 && kind==0u && detail>0.0 {
+        let flash=plankton(s)*(1.0-smoothstep(-0.34,0.08,sun.y))*(1.0-aeration*0.83);
+        if flash>0.003 {
+            let age=fract(t*0.74);
+            let off=s*10.7;
+            let shape=mix(grain(off-film.zw*age*3.7),grain(off-film.zw*(age-1.0)*3.7),age);
+            let dots=smoothstep(0.61,0.96,shape);
+            let strength=flash*(0.36+1.21*dots)*detail;
+            col+=vec3<f32>(0.018,0.74,1.23)*strength;
+            opacity=mix(opacity,1.0,clamp(1.4*strength,0.0,0.75));
+        }
     }
     let clear=select(1.0,opacity,(effects&8u)!=0u);
     return PipelineSurface(vec4<f32>(col,mix(clear,1.0,aeration)),input.position);

@@ -201,6 +201,7 @@ mod tests {
             impact: Some([13., -0.1, 9.]),
             color: [[0.; 4]; super::super::codec::SWATCHES],
             celsius: [15.; super::super::codec::TEMPERATURES],
+            vapor: [0; super::super::codec::SWATCHES],
             gravity: 1.,
             discharge: 3,
         }

@@ -19,6 +19,11 @@ const WIRE_TRACKS: &[u8] = b"FCV\x08";
 const SAVE_CREST: &[u8] = b"FCS\x08";
 const SAVE_PLANTS: &[u8] = b"FCS\x09";
 const WIRE_CREST: &[u8] = b"FCV\x09";
+const WIRE_VAPOR: &[u8] = b"FCV\x0a";
+pub(super) const SHADE: u8 = 0x10;
+pub(super) const COLD: u8 = 0x20;
+pub(super) const ARID: u8 = 0x40;
+pub(super) const HOT: u8 = 0x80;
 const PULL: [i16; 8] = [40, 55, 70, 85, 100, 115, 130, 150];
 const TILE: usize = 4;
 pub(super) const SWATCHES: usize = (W / TILE) * (H / TILE);
@@ -862,6 +867,8 @@ pub(super) struct Picture {
     pub cells: Vec<Sample>,
     pub color: [[f32; 4]; SWATCHES],
     pub celsius: [f32; TEMPERATURES],
+    /// Four bits of peak vapor, shelter, freezing climate, aridity and hot floor.
+    pub vapor: [u8; SWATCHES],
     pub air: Vec<Bead>,
     pub ledges: BTreeMap<Pos, Sample>,
     pub mouth: Option<[f32; 3]>,
@@ -901,12 +908,28 @@ fn read_vector(r: &mut Read<'_>) -> Option<[f32; 3]> {
 // Project dissolved material onto a coarser plane. This keeps 1,024
 // independent airborne parcels within the original packet budget. Use
 // volume weighting so a shallow stain cannot recolor a deep adjacent pool.
-fn pigment(cells: &[Column], start: usize, thermal: &mut [f32; 2]) -> [u8; 2] {
+fn pigment(cells: &[Column], start: usize, thermal: &mut [f32; 2], climate: &mut u8) -> [u8; 2] {
+    let mut vapor = 0u16;
+    let mut wet = 0;
+    let mut shade = 0;
+    let mut cold = 0;
+    let mut dry = 0;
+    let mut hot = false;
     let mut sums = [0.; 4];
     let mut volume = 0.;
     for row in 0..TILE {
         let offset = start + row * W;
         for c in &cells[offset..offset + TILE] {
+            if c.mass <= 0 {
+                continue;
+            }
+            let site = &c.film;
+            wet += 1;
+            shade += i32::from(site.roof > 0);
+            cold += i32::from(site.cold);
+            dry += i32::from(site.arid);
+            hot |= site.kind == crate::film::HOT;
+            vapor = vapor.max(site.vapor);
             let amount = c.mass as f32;
             volume += amount;
             let w = c.mix;
@@ -916,6 +939,15 @@ fn pigment(cells: &[Column], start: usize, thermal: &mut [f32; 2]) -> [u8; 2] {
             sums[2] += w.pollution * amount;
             sums[3] += (w.minerals * 0.75 + w.dissolved * 0.25) * amount;
         }
+    }
+    if wet > 0 {
+        // A single very hot block can produce a plume. Larger-scale traits
+        // follow the majority of the wet columns in this small tile.
+        *climate = vapor.min(15) as u8
+            | u8::from(2 * shade >= wet) * SHADE
+            | u8::from(2 * cold >= wet) * COLD
+            | u8::from(2 * dry >= wet) * ARID
+            | u8::from(hot) * HOT;
     }
     thermal[1] += volume;
     let [green, amber, stain, mineral] =
@@ -1052,10 +1084,12 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
         put!(out, (n & 255) | (5u16 << 8) | ((n >> 8) << 11));
     }
     let mut heat = [[0.; 2]; TEMPERATURES];
+    let mut vapor = [0; SWATCHES];
     for z in (0..H).step_by(TILE) {
         for x in (0..W).step_by(TILE) {
             let k = (z / 8) * (W / 8) + x / 8;
-            out.extend(pigment(&p.cell, z * W + x, &mut heat[k]));
+            let shade = &mut vapor[(z / TILE) * (W / TILE) + x / TILE];
+            out.extend(pigment(&p.cell, z * W + x, &mut heat[k], shade));
         }
     }
     // A coarse thermal estimate is only for optics. The server retains
@@ -1066,6 +1100,11 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
     };
     for pair in heat.chunks_exact(2) {
         out.push(packed(pair[0]) | packed(pair[1]) << 4);
+    }
+    // Never displace liquid or a crest to make room for atmospheric detail.
+    if out.len() + SWATCHES < 18_000 && vapor.iter().any(|v| *v != 0) {
+        out[..4].copy_from_slice(WIRE_VAPOR);
+        out.extend(vapor);
     }
     out
 }
@@ -1123,7 +1162,11 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         return ridge::decode(data);
     }
     let old = bytes.starts_with(b"FCV\x02");
-    let crests = bytes.starts_with(WIRE_CREST);
+    let atmosphere = bytes.starts_with(WIRE_VAPOR);
+    if atmosphere && bytes.len() >= 18_000 {
+        return None;
+    }
+    let crests = atmosphere || bytes.starts_with(WIRE_CREST);
     let tracks = crests || bytes.starts_with(WIRE_TRACKS);
     let spills = tracks || bytes.starts_with(WIRE_SPILLS);
     let shelves = spills || bytes.starts_with(WIRE_LEDGES);
@@ -1131,6 +1174,8 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     let colored = jets || bytes.starts_with(b"FCV\x04");
     let prefix: &[u8] = if old {
         b"FCV\x02"
+    } else if atmosphere {
+        WIRE_VAPOR
     } else if crests {
         WIRE_CREST
     } else if tracks {
@@ -1213,7 +1258,8 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         pair[1].frost = (b >> 4) as f32 / 15.;
     }
     let n = r.count(MAX_AIR)?;
-    if r.0.len() != 8 * n + if colored { COLOR_BYTES } else { 0 } {
+    let trailer = usize::from(colored) * COLOR_BYTES + usize::from(atmosphere) * SWATCHES;
+    if r.0.len() != 8 * n + trailer {
         return None;
     }
     let mut air = Vec::with_capacity(n);
@@ -1301,7 +1347,13 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
             pair[1] = 5. * ((t >> 4) as f32 - 1.);
         }
     }
+    let vapor = if atmosphere {
+        r.0.try_into().ok()?
+    } else {
+        [0; SWATCHES]
+    };
     Some(Picture {
+        vapor,
         distant: false,
         origin,
         ledges,
@@ -1326,6 +1378,33 @@ impl Read<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn atmospheric_readings_are_optional_bounded_and_do_not_change_the_water() {
+        let mut cells = vec![Column::default(); N];
+        let i = W * 5 + 10;
+        cells[i].mass = UNIT;
+        let mut s = Shore::new([0, 63, 0], Pool::new(cells));
+        let base = snapshot(&s);
+        assert_eq!(picture(&base).unwrap().vapor, [0; SWATCHES]);
+        let f = &mut s.pool.cell[i].film;
+        f.roof = 5;
+        f.cold = true;
+        f.vapor = 251;
+        f.kind = crate::film::HOT;
+        s.pool.flow.start += 251;
+        let mut painted = snapshot(&s);
+        assert!(painted.starts_with(WIRE_VAPOR));
+        assert_eq!(&painted[4..base.len()], &base[4..]);
+        let picture_v = picture(&painted).unwrap();
+        assert_eq!(picture_v.vapor[10], SHADE | COLD | HOT | 15);
+        assert_eq!(picture_v.vapor.iter().filter(|v| **v > 0).count(), 1);
+        assert_eq!(s.pool.error(), 0);
+        painted.pop();
+        assert!(picture(&painted).is_none());
+        painted.resize(18_000, 0);
+        assert!(picture(&painted).is_none());
+    }
 
     #[test]
     fn a_fading_print_fits_in_a_dry_column_and_cannot_hide_floodwater() {
@@ -1764,6 +1843,11 @@ mod tests {
         let full = snapshot(&s);
         assert!(full.len() < 18000);
         assert!(picture(&full).is_some());
+        // No room for the extra tile readings. The parcel bytes and
+        // packet version are identical even over a steaming pool.
+        let wet = s.pool.cell.iter_mut().find(|c| c.mass > 0).unwrap();
+        wet.film.vapor = 15;
+        assert_eq!(snapshot(&s), full);
     }
     #[test]
     fn old_shores_refresh_materials_and_corrupt_phase_budgets_fail_closed() {

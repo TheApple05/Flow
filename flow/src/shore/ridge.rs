@@ -192,5 +192,6 @@ pub(super) fn decode(data: &[u8]) -> Option<Picture> {
         ledges: BTreeMap::new(),
         color: [[0.; 4]; SWATCHES],
         celsius: [15.; TEMPERATURES],
+        vapor: [0; super::SWATCHES],
     })
 }

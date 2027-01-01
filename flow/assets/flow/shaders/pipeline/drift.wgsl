@@ -1,3 +1,16 @@
+// U bands 2 and 3 carry the morning layer and the warmer rising plumes.
+// Separate from depth-writing liquid so translucent wisps can overlap.
+fn fog_hash(p:vec2<f32>)->f32 {
+    let q=fract(p.xyx*vec3<f32>(0.1031,0.1030,0.0973));
+    let r=q+dot(q,q.yzx+33.33);
+    return fract((r.x+r.y)*r.z);
+}
+fn fog_noise(p:vec2<f32>)->f32 {
+    let q=floor(p);
+    let f=smoothstep(vec2<f32>(0.0),vec2<f32>(1.0),fract(p));
+    return mix(mix(fog_hash(q),fog_hash(q+vec2<f32>(1.0,0.0)),f.x),
+               mix(fog_hash(q+vec2<f32>(0.0,1.0)),fog_hash(q+vec2<f32>(1.0)),f.x),f.y);
+}
 // Sun and weather are fixed for a whole draw. Small offsets retain
 // sub-pixel detail regardless of world position.
 fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
@@ -12,6 +25,22 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let mist=vec3<f32>(0.84,0.95,0.96)*light;
     let info=pow(clamp(input.color.rgb,vec3<f32>(0.0),vec3<f32>(1.0)),vec3<f32>(1.0/2.2));
     let age=input.color.a;
+    if band.x>=2.0 {
+        let steam=info.x>0.5;
+        let uv=select(local,(floor(local*16.0)+0.5)/16.0,band.x>2.5);
+        let center=uv*2.0-1.0;
+        let envelope=1.0-smoothstep(0.046,0.99,dot(center,center));
+        if envelope<0.031 {discard;}
+        let rise=select(0.32,2.3,steam);
+        let off=vec2<f32>(info.y*53.0-info.z,info.z*rise);
+        let n=fog_noise(uv*vec2<f32>(3.8,1.93)+off);
+        let fine=fog_noise(uv*vec2<f32>(7.1,5.0)+off*2.0+1.7*n);
+        let alpha=age*envelope*(0.21+0.73*n+0.35*fine)*select(0.35,0.49,steam);
+        if alpha<0.009 {discard;}
+        let gold=vec3<f32>(1.0,0.68,0.46);
+        let sky=mix(mist,gold,0.49*(1.0-storm)*(1.0-smoothstep(0.0,0.36,abs(sun))));
+        return vec4<f32>(mix(sky,vec3<f32>(0.94)*light,select(0.0,0.55,steam)),alpha);
+    }
     let form=u32(round(info.x*5.0));
     let point=p*2.0-1.0;
     let side=abs(point.y);

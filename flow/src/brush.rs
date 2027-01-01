@@ -24,6 +24,10 @@ pub fn apply(
         if !(1..=UNIT).contains(&value) {
             return Err("Use 1 to 4096 units per column");
         }
+    } else if what == "seawater" {
+        if !(0..=100).contains(&value) {
+            return Err("Use 0 to 100 percent seawater");
+        }
     } else {
         Blend::default().with_value(what, value)?;
     }
@@ -57,7 +61,13 @@ pub fn apply(
                 if c.mass == 0 {
                     continue;
                 }
-                c.mix = c.mix.with_value(what, value)?;
+                if what == "seawater" {
+                    // Prescribe the brine fraction in a creative brush. Do
+                    // not move water, overwrite temperature or add nutrients.
+                    c.fresh = ((i64::from(c.mass) * i64::from(100 - value) + 50) / 100) as i32;
+                } else {
+                    c.mix = c.mix.with_value(what, value)?;
+                }
             }
             result.columns += 1;
         }
@@ -105,6 +115,26 @@ mod tests {
             })
         );
         assert_eq!(p.flow.edits, 39);
+        assert_eq!(p.stored(), 39);
+        assert_eq!(p.error(), 0);
+    }
+    #[test]
+    fn changing_the_seawater_fraction_preserves_volume_and_tracers() {
+        let mut p = Pool::new(vec![Column::default(); N]);
+        apply(&mut p, 0, 1, "add", 13).unwrap();
+        apply(&mut p, 0, 0, "celsius", 39).unwrap();
+        apply(&mut p, 0, 0, "algae", 47).unwrap();
+        let before = p.cell[0].mix;
+        for (value, remaining) in [(50, 7), (100, 0), (69, 4), (0, 13)] {
+            assert_eq!(apply(&mut p, 0, 0, "seawater", value).unwrap().units, 0);
+            assert_eq!(p.cell[0].fresh, remaining);
+            assert_eq!(p.cell[1].fresh, 13);
+            assert_eq!(p.cell[0].mix.celsius, before.celsius);
+            assert_eq!(p.cell[0].mix.algae, before.algae);
+        }
+        assert!(apply(&mut p, 0, 1, "seawater", 101).is_err());
+        assert!(apply(&mut p, 0, 1, "seawater", -1).is_err());
+        assert_eq!(p.cell[0].fresh, 13);
         assert_eq!(p.stored(), 39);
         assert_eq!(p.error(), 0);
     }

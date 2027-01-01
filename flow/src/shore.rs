@@ -5,6 +5,7 @@
 mod bubbles;
 mod codec;
 mod fringe;
+mod glow;
 pub mod hulls;
 mod light;
 mod relief;

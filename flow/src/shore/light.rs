@@ -14,7 +14,8 @@ const MATERIALS: usize = HEADER + SIDE * SIDE;
 const ROW_BYTES: usize = 16 * SIDE;
 const SLOPES: usize = MATERIALS + N + super::codec::SWATCHES;
 const CONTACTS: usize = SLOPES + N;
-const BYTES: u32 = ((CONTACTS + super::fringe::COUNT) * 16) as u32;
+const EMISSION: usize = CONTACTS + super::fringe::COUNT;
+const BYTES: u32 = ((EMISSION + N / 4) * 16) as u32;
 type Vec4 = [f32; 4];
 fn encode(out: &mut Vec<u8>, v: Vec4) {
     for value in v {
@@ -82,7 +83,9 @@ pub struct Field {
     row: usize,
     filled: bool,
     dirty: u8,
-    stamp: Option<(u64, crate::surface::WaterEffects)>,
+    stamp: Option<(u64, crate::surface::WaterEffects, bool)>,
+    plankton: super::glow::Plankton,
+    pub(super) luminous: usize,
     pub(super) fringe: super::fringe::Fringe,
     land: Vec<u8>,
     dye: Vec<u8>,
@@ -108,6 +111,8 @@ impl Field {
         self.row = 0;
         self.stamp = None;
         self.fringe.samples.clear();
+        self.plankton = Default::default();
+        self.luminous = 0;
         self.sites.clear();
         self.actors.clear();
         self.dirty = 0;
@@ -304,6 +309,7 @@ impl Field {
         alpha: f32,
         optics: Option<&crate::api::Optics>,
         quality: u8,
+        sun: f32,
     ) -> Option<RenderPipelineRef> {
         if !self.filled || matches!(quality, 1 | 4) || self.origin != Some(frame.origin) {
             return None;
@@ -354,7 +360,8 @@ impl Field {
             self.dirty &= !bit;
         }
         let filters = crate::surface::water_effects()?;
-        if self.stamp != Some((frame.step, filters)) {
+        let dark = (sun * std::f32::consts::TAU).sin() < 0.09;
+        if self.stamp != Some((frame.step, filters, dark)) {
             self.dye.clear();
             for c in &frame.cells {
                 encode(
@@ -386,10 +393,22 @@ impl Field {
             for &sample in &self.fringe.samples {
                 encode(&mut self.dye, sample);
             }
+            let glow = self
+                .plankton
+                .observe(frame, previous, dark && filters.algae);
+            self.luminous = 0;
+            if !glow.is_empty() {
+                for cell in glow {
+                    self.luminous += usize::from(*cell > 0.025);
+                    self.dye.extend_from_slice(&cell.to_le_bytes());
+                }
+            } else if dark {
+                self.dye.resize((BYTES as usize) - MATERIALS * 16, 0);
+            }
             e.draw
                 .write_pipeline_buffer(pipeline, 0, (MATERIALS * 16) as u32, &self.dye)
                 .ok()?;
-            self.stamp = Some((frame.step, filters));
+            self.stamp = Some((frame.step, filters, dark));
         }
         Some(pipeline)
     }
@@ -451,7 +470,8 @@ mod tests {
         assert_eq!(MATERIALS + crate::surf::N, 5396);
         assert_eq!(SLOPES, 5476);
         assert_eq!(CONTACTS, 6756);
-        assert_eq!(BYTES, 110400);
+        assert_eq!(EMISSION, 6900);
+        assert_eq!(BYTES, 115520);
         assert_eq!(SIDE / ROWS, u8::BITS as usize);
         assert_eq!(ROW_BYTES * SIDE + HEADER * 16, MATERIALS * 16);
         let mut row = Vec::new();

@@ -15,6 +15,8 @@ mod banks;
 mod crests;
 #[path = "frustum.rs"]
 mod frustum;
+#[path = "haze.rs"]
+mod haze;
 use frustum::Frustum;
 #[path = "layout.rs"]
 mod layout;
@@ -234,8 +236,8 @@ pub fn status() -> String {
     };
     let (drift, held, rings) = c.mesh.drift.counts();
     format!(
-        "{stream} step={} quads={} drift={drift} held={held} rings={rings}",
-        f.now.step, c.submitted
+        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={}",
+        f.now.step, c.submitted, c.mesh.veil.fog, c.mesh.veil.steam, c.mesh.luminous
     )
 }
 
@@ -571,6 +573,8 @@ struct Mesh {
     alpha: f32,
     bubbles: super::bubbles::Cloud,
     drift: drift::Drift,
+    veil: haze::Veil,
+    luminous: usize,
     banks: banks::Banks,
     sheet: usize,
     frustum: Option<Frustum>,
@@ -1596,6 +1600,8 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         submitted,
     } = &mut *c;
     *submitted = 0;
+    mesh.veil.reset();
+    mesh.luminous = 0;
     let enabled = crate::surface::effect("optics");
     let shader = if enabled {
         replacement.or(*pipeline)
@@ -1685,6 +1691,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
                 mesh.alpha,
                 optics.as_ref(),
                 quality,
+                sun,
             )
         {
             mesh.close_seams(mat, &light.fringe.samples);
@@ -1695,6 +1702,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
             if e.draw.pipeline_quads(lit, &mesh.quads[..boundary]).is_ok() {
                 start = boundary;
                 *submitted += boundary;
+                mesh.luminous = light.luminous;
             }
         }
         if start < n && e.draw.pipeline_quads(handle, &mesh.quads[start..n]).is_ok() {
@@ -1716,6 +1724,18 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
                 }
                 plane_at(mesh.rims[index].map(|v| v.point), x, z)
             });
+            if !matches!(quality, 1 | 4)
+                && replacement.is_none()
+                && let Some(handle) = *drift_pipeline
+                && crate::surface::effect("mist")
+                && mesh
+                    .at_eye(f, eye)
+                    .is_none_or(|h| eye[1] >= mat.origin[1] + f64::from(h))
+            {
+                let time = ((f.now.step % 72_000) as f32 - (1. - mesh.alpha) * dt as f32)
+                    * crate::surf::DT;
+                mesh.weather(e, handle, &f.now, mat, time);
+            }
         }
     }
 }
@@ -1784,6 +1804,7 @@ mod tests {
             ],
             color: [[0.; 4]; super::super::codec::SWATCHES],
             celsius: [5.; super::super::codec::TEMPERATURES],
+            vapor: [0; super::super::codec::SWATCHES],
             air: Vec::new(),
             ledges: Default::default(),
             mouth: None,
@@ -1972,6 +1993,7 @@ mod tests {
             step: 30,
             color: [[0.; 4]; super::super::codec::SWATCHES],
             celsius: [15.; super::super::codec::TEMPERATURES],
+            vapor: [0; super::super::codec::SWATCHES],
             cells: vec![
                 Sample {
                     height: y,
