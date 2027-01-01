@@ -478,3 +478,23 @@ Starting with alpha.49 the server records the strongest collision in each of the
 The [renderer](../../../flow/src/shore/mist.rs) groups adjacent contacts at similar heights, assigns the existing eight layers between them and samples sunlight and wind. Potato and Low share three layers across the strongest zones. The mist is a visual approximation. It does not solve three-dimensional airflow around each obstacle.
 
 Run [the shelf check](../../../tools/flow_coast_views.py) with `--split` on the public Cove. It requires at least two plumes separated vertically by more than 45 blocks. Hide the mist while keeping the impacts active, remove the shelf and check the resulting fall, spring rate and balance. Gameplay verification of this change is pending.
+
+## Bubbles after a style switch
+
+**The disappearance reproduced at every camera on alpha.34. The [change to bubble history](https://github.com/TheApple05/Flow/commit/5a43ed6aa191f5b4fa2cc812ab15fdfdbd75783e) brought the draw count back exactly at all five on alpha.36.** On each view [this test](../../../tools/flow_coast_views.py) with `--study` holds the current water packet, tries Smooth, Realistic, Voxel and geometry, then returns to Smooth and resumes the spring. Each run used the public world and the same Windows client revision at High detail. The water step can differ between launches. Compare the beginning and end of each row within a build.
+
+| View | [Alpha.34](matched34.json) first → last | Loss | [Alpha.36](matched36.json) first → last | Loss |
+| --- | ---: | ---: | ---: | ---: |
+| Curtain | 2,243 → 2,162 | 81 | 2,312 → 2,312 | 0 |
+| Channel | 2,341 → 2,200 | 141 | 2,426 → 2,426 | 0 |
+| Crest | 2,418 → 2,284 | 134 | 2,341 → 2,341 | 0 |
+| Estuary | 2,163 → 2,152 | 11 | 2,150 → 2,150 | 0 |
+| Window | 2,179 → 2,102 | 77 | 2,137 → 2,137 | 0 |
+
+| [Smooth](before36.png) | [Geometry](geometry36.png) | [Return to Smooth](return36.png) |
+| --- | --- | --- |
+| ![Current after the fall](before36.png) | ![Shape of the water](geometry36.png) | ![Restored channel](return36.png) |
+
+The native test also compares bubble positions, ages, burst state, vertices, UV coordinates and colors before and after a held diagnostic. The shader clock keeps running in play. Equal draw counts do not imply identical pixels.
+
+In the [other moving and held views](views34.json) the [Realistic curtain](channel34.png) has narrow silver channels with long, nearly parallel streaks. Check the falling edges and spray in motion when changing this material.
