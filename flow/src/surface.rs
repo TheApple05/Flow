@@ -177,6 +177,8 @@ pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
         "flowstyle drift <percent:integer>",
         "flowstyle status",
         "flowstyle terrain",
+        "flowstyle profile",
+        "flowstyle profile start",
         "flowstyle export",
         "flowstyle import",
         "flowstyle reset",
@@ -188,6 +190,8 @@ pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
 fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> String {
     let mut options = settings(client, host);
     let message = match cmd.literals.as_slice() {
+        [_, a, b] if a == "profile" && b == "start" => return crate::profile::start(),
+        [_, s] if s == "profile" => return crate::profile::status(),
         [_, s] if s == "terrain" => {
             let [inland, simple] = client.scene.submitted;
             return format!(
@@ -2026,6 +2030,7 @@ fn draw(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         ..
     } = &mut *client;
     scene.eye = e.view.camera;
+    let mut watch = crate::profile::Watch::new();
     scene.submitted = [0; 2];
     scene.falls.submitted = 0;
     scene.waterline_tiles = 0;
@@ -2061,6 +2066,7 @@ fn draw(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
             scene.falls.submitted = n;
         }
     }
+    watch.split(crate::profile::Phase::Inland);
     if let Some(handle) = *lens_pipeline
         && scene.options.enabled("optics")
         && scene.options.enabled("underwater")
@@ -2073,6 +2079,7 @@ fn draw(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
             .lens
             .draw(host, e, *lens_pipeline, scene.options.quality, scene.sun);
     }
+    watch.split(crate::profile::Phase::Lens);
 }
 
 fn draw_water(

@@ -21,6 +21,7 @@ mod integrations;
 mod ledge;
 mod menu;
 mod policy;
+mod profile;
 mod region;
 mod reserve;
 mod runoff;
@@ -710,6 +711,7 @@ impl Hooks for FlowMod {
         terrain::unload();
         soundscape::unload();
         menu::unload();
+        profile::clear();
         surface::unload();
     }
     fn client_resources_reloaded(
@@ -770,8 +772,14 @@ impl Hooks for FlowMod {
     }
     fn render_level_stage(&self, h: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         menu::frame(h, e);
+        if e.stage == RenderLevelStage::AfterOpaqueBlocks {
+            profile::boundary(true);
+        }
         shore::view::stage(h, e);
         surface::stage(h, e);
+        if e.stage == RenderLevelStage::AfterLevel {
+            profile::boundary(false);
+        }
     }
     fn register_commands(&self, _: &mut dyn ServerHost, e: &mut RegisterCommandsEvent<'_>) {
         for usage in [

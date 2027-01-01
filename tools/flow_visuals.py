@@ -44,6 +44,7 @@ use mod_api::*;
 mod surface;
 mod terrain;
 mod menu;
+mod profile;
 mod soundscape;
 
 #[derive(Default)]
@@ -66,6 +67,10 @@ impl Hooks for Visuals {
         "Cargo.toml": files["Cargo.toml"],
         "src/lib.rs": code.encode(),
         "src/terrain.rs": files["src/terrain.rs"],
+        # Only the inland and lens phases run without the shore mesh.
+        "src/profile.rs": files["src/profile.rs"].replace(
+            b"pub(crate) enum Phase", b"#[allow(dead_code)]\npub(crate) enum Phase").replace(
+            b"pub(crate) fn held(", b"#[allow(dead_code)]\npub(crate) fn held("),
         "src/surface/inland.rs": files["src/surface/inland.rs"],
         **{
             p: files[p]
@@ -101,7 +106,7 @@ def main():
              root / "src/surface/motion.rs", root / "src/surface/drift.rs",
              root / "src/surface/lens.rs", root / "src/surface/visibility.rs",
              root / "src/terrain.rs", root / "src/terrain/material.rs", root / "src/terrain/falls.rs",
-             root / "src/menu.rs", root / "src/soundscape.rs",
+             root / "src/menu.rs", root / "src/soundscape.rs", root / "src/profile.rs",
              *(root / "assets").rglob("*")]
     files = client_files({f.relative_to(root).as_posix(): f.read_bytes() for f in paths if f.is_file()})
     args.out.mkdir()

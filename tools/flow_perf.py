@@ -178,6 +178,66 @@ def timed(c, seconds, raw, folder, key):
     return result
 
 
+def cpu_window(c):
+    """Use a fresh client-side recording. Ignore stale status chat."""
+    def query(command, fragment):
+        marker = c.call("events", "--limit", 1)["last"]
+        c.command(command)
+        c.call("wait-for", "chat", fragment, "--since", marker, "--timeout", 8)
+        return next(
+            e["text"] for e in c.call("events", "--since", marker)["events"]
+            if e["event"] == "chat" and fragment in e["text"]
+        )
+
+    query("flowstyle profile start", "Flow CPU recording 240")
+    limit = time.monotonic() + 35
+    while time.monotonic() < limit:
+        c.call("wait", 10)
+        line = query("flowstyle profile", "Flow CPU frames=")
+        counts = re.search(r"frames=(\d+) held=(\d+) us/frame", line)
+        require(counts, f"unreadable CPU profile {line}")
+        if int(counts[1]) < 240:
+            continue
+        phases = {k: float(v) for k, v in re.findall(r"(\w+)=(\d+\.\d+)", line)}
+        require(len(phases) == 11 and phases["grid"] > 0 and phases["submit"] > 0,
+                f"incomplete CPU profile {line}")
+        return dict(frames=int(counts[1]), held=int(counts[2]), mean_us=phases)
+    raise TimeoutError("CPU profile did not finish")
+
+
+def cpu_study(c, result):
+    from flow_cove_run import discharge, status
+    from flow_take import settings
+
+    quality = result["quality"]
+    for name in ("live", "frozen", "storm", "geometry", "realistic"):
+        if name == "storm":
+            c.command("weather rain 600")
+            c.call("wait", 120)
+        style = "realistic" if name == "realistic" else "smooth"
+        c.command("flowstyle " + style)
+        c.command("flowstyle effect optics " + str(name != "geometry").lower())
+        require(settings(c) == (style, quality, name != "geometry"), "wrong profile style")
+        c.call("wait", 15)
+        if name == "frozen":
+            c.command("tick freeze")
+            c.call("wait", 15)
+        try:
+            before = status(c)
+            series = [cpu_window(c) for _ in range(5)]
+            after = status(c)
+            if name == "frozen":
+                require(before == after, "server moved during held profile")
+            else:
+                require(discharge(before, after) > 0, "water stalled during live profile")
+            result[name] = dict(before=before, windows=series, after=after)
+            print(name, series[0], flush=True)
+        finally:
+            if name == "frozen":
+                c.command("tick unfreeze")
+    c.command("flowstyle reset")
+
+
 def trial(args, mode, run):
     folder = args.root / f"{run}-{mode}"
     folder.mkdir()
@@ -301,6 +361,9 @@ def trial(args, mode, run):
             }
             require(renderer.get("size") == [960, 540], "unexpected render target")
             result["sections"] = renderer.get("drawn_sections")
+            if args.profile:
+                cpu_study(c, result)
+                return result
             if args.preview:
                 c.call("screenshot", folder / "scene.png")
                 result["server_clock"] = game_time(c)
@@ -390,7 +453,10 @@ def main():
         action="store_true",
         help="include simulation with stock graphics and with unshaded geometry in each Cove rotation",
     )
+    p.add_argument("--profile", action="store_true", help="separate CPU phase study on one native Flow install")
     args = p.parse_args()
+    if args.profile and (args.single != "flow" or not args.showcase or args.preview or args.raw or args.wasm):
+        p.error("profile requires --showcase and --single flow without raw, preview or WASM")
     if (args.single in ("geometry", "simulation") or args.split) and not args.showcase:
         p.error("the additional presentation controls require --showcase")
     if args.split and (args.empty or args.single):
@@ -433,11 +499,12 @@ def main():
         i = (run - 1) % len(order)
         for mode in order[i:] + order[:i]:
             result = trial(args, mode, run)
-            if args.preview:
-                (args.root / f"{run}-{mode}" / "preview.json").write_text(
+            if args.profile or args.preview:
+                label = "profile" if args.profile else "preview"
+                (args.root / f"{run}-{mode}" / (label + ".json")).write_text(
                     json.dumps(result, indent=2) + "\n", encoding="utf8"
                 )
-                print(run, mode, "preview only", flush=True)
+                print(run, mode, label, "only", flush=True)
                 continue
             with (args.root / "summary.jsonl").open("a", encoding="utf-8") as f:
                 print(json.dumps(result), file=f)

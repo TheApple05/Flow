@@ -27,3 +27,11 @@ The [second comparison](shelf.json) isolates layout reuse between [alpha.5](http
 | 480 | 245.13 | +3.80 ± 6.88% | −4.67 ± 20.68% | −5.75 ± 21.95% |
 
 Percentages compare paired CPU time using the same 95% calculation above. Only the step 408 reuse intervals exclude zero. Counts and digests matched across all ten runs at each step, including positions, UVs, colors and sheet boundaries in the three styles. The three cases total 97,657, 120,870 and 110,006 quads respectively across 51 poses per case. The test ends before validation, upload, scene depth reads and shading. It cannot establish a change in FPS.
+
+## Measuring render preparation in play
+
+On a native client, run `/flowstyle profile start` in the world. Wait for 240 frames, then read `/flowstyle profile`. Leaving the level clears the capture. The portable runtime lacks a clock for these intervals. The counter stays off until explicitly started.
+
+The readings are CPU microseconds per observed frame. `held` counts assemblies at the end of interpolation. `grid` covers the liquid samples, rising bubbles and corner solver. `surface` covers cells, ice, wet patches and caustic receivers. `sea` covers the extension and crests. `shelves`, `fall` and `bank` cover perched water, falling sheets with spray, and bubbles with damp banks. `prepare` covers the lighting field and external seams when that shader is available. `submit` includes the host calls to draw the surfaces. `spray` covers drift and atmospheric effects after submission. `inland` and `lens` cover the separate after-level passes.
+
+The [timing tool](../../../tools/flow_perf.py) accepts `--profile --single flow --showcase CascadeCove.zip` alongside the usual client, resource and output arguments. Each of five conditions has five separate windows. Keep these readings separate from frame-rate trials. They include instrumentation overhead, omit parts of the host and cannot measure GPU time.

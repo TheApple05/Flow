@@ -4,6 +4,7 @@
 use super::codec::Bead;
 use super::codec::{Picture, Sample, picture};
 use crate::menu::Moment as Instant;
+use crate::profile::{Phase, Watch};
 use crate::surf::{FREE, H, LANES, N, W};
 use crate::surface::drift::{self, plane_at};
 use mod_api::*;
@@ -1250,6 +1251,8 @@ impl Mesh {
     }
 
     fn assemble(&mut self, frame: &Frame, mat: Material, alpha: f32) {
+        let mut watch = Watch::new();
+        watch.held(alpha >= 1.);
         let identity = (frame.now.origin, frame.now.step);
         let same_picture = self.observation == Some(identity) && frame.layout.get().is_some();
         self.observation = Some(identity);
@@ -1306,10 +1309,13 @@ impl Mesh {
                 self.join(p % STRIDE, p / STRIDE, mat.style == 3, mask);
             }
         }
+        watch.split(Phase::Grid);
         if now.distant {
             self.distant_sheet(mat);
+            watch.split(Phase::Surface);
             self.sheet = self.quads.len();
             self.fall(frame, mat, alpha);
+            watch.split(Phase::Fall);
             return;
         }
         for i in 0..N {
@@ -1388,12 +1394,16 @@ impl Mesh {
         if focus {
             self.floor_key = Some((mat, self.frustum, self.floor.len()));
         }
+        watch.split(Phase::Surface);
         self.sea
             .draw(frame, mat, &self.rims, alpha, self.frustum, &mut self.quads);
         self.crests(frame, mat, alpha);
         self.sheet = self.quads.len();
+        watch.split(Phase::Sea);
         self.ledges(frame, mat, alpha, wet_edges);
+        watch.split(Phase::Shelves);
         self.fall(frame, mat, alpha);
+        watch.split(Phase::Fall);
         if mat.optics {
             self.air(mat, alpha);
         }
@@ -1403,6 +1413,7 @@ impl Mesh {
         }
         // Main water and real drops keep priority at a host draw limit.
         self.quads.append(&mut self.filaments);
+        watch.split(Phase::Bank);
     }
 
     fn observe_air(&mut self, frame: &Frame, mat: Material, alpha: f32) {
@@ -2072,6 +2083,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         None
     };
     mesh.assemble(f, mat, (elapsed * 20. / dt as f32).min(1.));
+    let mut watch = Watch::new();
     let n = mesh.quads.len().min(capacity);
     if n > 0 {
         let mut start = 0;
@@ -2092,6 +2104,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
             )
         {
             mesh.close_seams(mat, &light.fringe.samples);
+            watch.split(Phase::Prepare);
             let remaining = mesh.floor.len().min(capacity - n);
             if remaining > 0 {
                 let _ = e.draw.pipeline_quads(lit, &mesh.floor[..remaining]);
@@ -2105,6 +2118,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         if start < n && e.draw.pipeline_quads(handle, &mesh.quads[start..n]).is_ok() {
             *submitted += n - start;
         }
+        watch.split(Phase::Submit);
         if enabled && !f.now.distant {
             let look = drift::Look {
                 alpha: mesh.alpha,
@@ -2134,6 +2148,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
                 mesh.weather(e, handle, &f.now, mat, time);
             }
         }
+        watch.split(Phase::Spray);
     }
 }
 
