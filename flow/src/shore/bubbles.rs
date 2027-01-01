@@ -31,7 +31,66 @@ fn hash(mut v: u32) -> f32 {
     ((v ^ (v >> 16)) >> 8) as f32 / 16777216.
 }
 
+// Advance through connected surface cells in sub-block steps. A diagonal
+// crossing requires an open edge. Thin barriers still stop a fast bubble
+// when a few client observations were missed.
+fn carry(
+    cells: &[Sample],
+    from: usize,
+    b: &mut Bubble,
+    dx: f32,
+    dz: f32,
+    surface: bool,
+) -> Option<usize> {
+    let count = (dx.abs().max(dz.abs()) * 2.5).ceil().max(1.) as usize;
+    let [x, y, z] = b.p;
+    let mut i = from;
+    let open = |slot: usize| {
+        let c = cells[slot];
+        c.depth >= 0.05 && c.frost < 0.6 && (surface || y >= c.height - c.depth)
+    };
+    for step in 1..=count {
+        let u = step as f32 / count as f32;
+        let next = [x + u * dx, y, z + u * dz];
+        let j = cell_at(next[0], next[2])?;
+        if j != i {
+            if !open(j) || !cells[i].touches(&cells[j]) {
+                break;
+            }
+            if i % W != j % W && i / W != j / W {
+                let via = |k| open(k) && cells[i].touches(&cells[k]) && cells[k].touches(&cells[j]);
+                if !via(i / W * W + j % W) && !via(j / W * W + i % W) {
+                    break;
+                }
+            }
+        }
+        b.p = next;
+        i = j;
+    }
+    Some(i)
+}
+
 impl Cloud {
+    // Bursting bubbles leave a short-lived surface trace after the ring
+    // has faded. Blend it back into the same air field as breaking waves.
+    // This is a visual contribution only, never a repeated liquid impulse.
+    pub fn deposit(&self, cells: &mut [Sample], alpha: f32, scale: f32) {
+        for b in &self.points {
+            if b.burst <= 0. {
+                continue;
+            }
+            let x = b.before[0] + (b.p[0] - b.before[0]) * alpha;
+            let z = b.before[2] + (b.p[2] - b.before[2]) * alpha;
+            let Some(i) = cell_at(x, z) else { continue };
+            let c = &mut cells[i];
+            if c.depth < 0.05 || c.frost >= 0.6 {
+                continue;
+            }
+            let residual = (1. - b.burst / 1.25).clamp(0., 1.);
+            let gain = (b.radius * b.radius * 58. * scale * residual * residual).min(0.45);
+            c.foam += gain * (1. - c.foam);
+        }
+    }
     fn travel(&mut self, cells: &[Sample], dt: f32) {
         self.points.retain_mut(|b| {
             b.before = b.p;
@@ -42,8 +101,15 @@ impl Cloud {
             let c = cells[i];
             if b.burst > 0. {
                 b.burst += dt;
-                b.p[1] = c.height + 0.028;
-                return c.depth > 0. && b.burst < 0.37;
+                if b.burst >= 1.25 || c.depth < 0.05 || c.frost >= 0.6 {
+                    return false;
+                }
+                let Some(k) = carry(cells, i, b, c.velocity[0] * dt, c.velocity[1] * dt, true)
+                else {
+                    return false;
+                };
+                b.p[1] = cells[k].height + 0.028;
+                return true;
             }
             if c.depth <= 0.04 || b.age > 7. {
                 return false;
@@ -51,15 +117,11 @@ impl Cloud {
             let phase = b.seed * 45.1 + b.age * (5.1 + b.radius * 26.);
             let vx = 0.18 * phase.cos() + 0.81 * c.velocity[0];
             let vz = 0.14 * (phase * 0.79).sin() + 0.81 * c.velocity[1];
-            let mut next = [b.p[0] + vx * dt, b.p[1], b.p[2] + vz * dt];
-            let Some(j) = cell_at(next[0], next[2]) else {
+            let Some(j) = carry(cells, i, b, vx * dt, vz * dt, false) else {
                 return false;
             };
-            let mut target = cells[j];
-            if target.depth < 0.05 || next[1] < target.height - target.depth {
-                target = c;
-                next = b.p;
-            }
+            let target = cells[j];
+            let mut next = b.p;
             // Large bubbles rise faster. An incoming jet initially carries
             // them down. They turn upwards as this impulse dissipates.
             let terminal = 0.36 + 2.75 * b.radius.sqrt();
@@ -235,6 +297,41 @@ mod tests {
         f.observe(&p, eye, 0);
         assert!(f.points.is_empty());
     }
+    #[test]
+    fn a_burst_leaves_drifting_foam_without_crossing_a_wall_or_surviving_forever() {
+        let mut p = tank();
+        let i = 12 * W + 12;
+        let b = Bubble {
+            before: [12.5, 0., 12.5],
+            p: [12.5, 0., 12.5],
+            age: 1.,
+            burst: 0.01,
+            seed: 0.1,
+            lift: 0.,
+            radius: 0.05,
+        };
+        p.cells[i].velocity = [5., 0.];
+        p.cells[i + 1].depth = 0.;
+        let mut cloud = Cloud::default();
+        cloud.points.push(b);
+        cloud.travel(&p.cells, 0.4);
+        assert!(cloud.points[0].p[0] < 13.);
+        cloud.deposit(&mut p.cells, 1., 1.);
+        assert!(p.cells[i].foam > 0. && p.cells[i + 1].foam == 0.);
+        p.cells[i + 1].depth = 2.;
+        cloud.travel(&p.cells, 0.2);
+        cloud.deposit(&mut p.cells, 1., 1.);
+        assert!(p.cells[i + 1].foam > 0.);
+        for _ in 0..5 {
+            cloud.travel(&p.cells, 0.2);
+        }
+        assert!(cloud.points.is_empty());
+        let mut d = b;
+        p.cells[i + 1].depth = 0.;
+        p.cells[i + W].depth = 0.;
+        assert_eq!(carry(&p.cells, i, &mut d, 1., 1., true), Some(i));
+    }
+
     #[test]
     fn touching_bubbles_merge_by_gas_volume_before_they_break() {
         let p = tank();

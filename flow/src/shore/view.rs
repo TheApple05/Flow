@@ -1234,6 +1234,9 @@ impl Mesh {
             c.foam = (c.foam * mat.foam).min(1.);
             self.cell.push(c);
         }
+        if !now.distant {
+            self.observe_air(frame, mat, alpha);
+        }
         // Only wet columns read these entries, and every one is replaced.
         for z in 0..=H {
             for x in 0..=W {
@@ -1328,14 +1331,14 @@ impl Mesh {
         self.sheet = self.quads.len();
         self.ledges(frame, mat, alpha, wet_edges);
         self.fall(frame, mat, alpha);
-        self.air(frame, mat, alpha);
+        self.air(mat, alpha);
         if wet_edges {
             self.banks
                 .draw(&self.cell, &self.rims, mat, &mut self.quads);
         }
     }
 
-    fn air(&mut self, frame: &Frame, mat: Material, alpha: f32) {
+    fn observe_air(&mut self, frame: &Frame, mat: Material, alpha: f32) {
         let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
         let budget = if !mat.optics || !crate::surface::effect("bubbles") || eye[1].abs() > 16. {
             0
@@ -1349,7 +1352,17 @@ impl Mesh {
             }
         };
         self.bubbles.observe(&frame.now, eye, budget);
+        if mat.effects & 1 != 0 {
+            self.bubbles.deposit(&mut self.cell, alpha, mat.foam);
+        }
+    }
+
+    fn air(&mut self, mat: Material, alpha: f32) {
+        let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
         for b in &self.bubbles.points {
+            if b.burst >= 0.37 {
+                continue;
+            }
             let [x, y, z] = mix3(b.before, b.p, alpha);
             let dx = eye[0] - x;
             let dy = eye[1] - y;

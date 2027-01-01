@@ -3,6 +3,8 @@
 //! a parcel debits its parent, and landing credits the receiving column.
 //! This module has no Horizon or GPU dependencies.
 use crate::composition::Blend;
+#[path = "foam.rs"]
+mod foam;
 pub const W: usize = 32;
 pub const H: usize = 40;
 pub const N: usize = W * H;
@@ -712,6 +714,7 @@ impl Pool {
     }
 
     fn whitewater(&mut self) {
+        foam::advance(&mut self.cell, self.tuning.wind(self.step, self.rain));
         for i in 0..N {
             let cell = self.cell[i];
             let depth = cell.mass as f32 / UNIT as f32;

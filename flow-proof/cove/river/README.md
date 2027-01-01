@@ -245,3 +245,11 @@ The [GPU Gems water chapter](https://developer.nvidia.com/gpugems/gpugems/part-i
 Run [the camera tour](../../../tools/flow_coast_views.py) with `--offshore` to compare ordinary and strong waves, switch optics off, interrupt the incoming field with a temporary barrier, reopen the channel, close the tide and enter the water. Use the released Cove archive as input. Until this passes in the game, the new surface is experimental.
 
 [Nine focused SDK checks](first61.txt) passed against [alpha.27](https://github.com/TheApple05/Flow/commit/c12e52f3209de6ae90639f8332e4fc9569fb81ee) in a debug build. This includes the isolated saturated spring, glow decay, settings round trip, negative tile addresses, depth guard, the bounded sea packet and shared vertices at each quality. These checks exclude live terrain and frame timing.
+
+## Air in crossing currents
+
+Alpha.29 adds [surface entrainment and wind drift](../../../flow/src/foam.rs). The server compares neighboring wet cells. Closing speeds and transverse shear can build air coverage. A uniform current, a diverging pair or layers without a wet connection cannot produce this term. Wind moves exposed surface foam separately from the water flux, in two ordered sweeps. A roof, solid step, dry edge or frozen cap interrupts the drift. The wind coefficient and agitation threshold are tuning parameters in block units.
+
+[Bubble tracers](../../../flow/src/shore/bubbles.rs) on the client continue to drift after a burst. The ring fades after 0.37 seconds. Remaining gas contributes to the visible foam field for up to 1.25 seconds. Substeps and a diagonal contact check prevent crossing disconnected cells. This deposit is cosmetic and does not feed a second impulse into the liquid. Compare still and opposing currents, inspect the trail of a stopped fall and verify frame costs before relying on these changes.
+
+[Ihmsen and colleagues](https://cg.informatik.uni-freiburg.de/publications/2012_CGI_sprayFoamBubbles.pdf#page=4) separate air entrainment from breaking at wave crests. The [SideFX whitewater solver notes](https://www.sidefx.com/docs/houdini/nodes/dop/whitewatersolver-.html) describe advection and finite foam lifetime. Flow uses its own bounded grid approximation and existing bubble budget.
