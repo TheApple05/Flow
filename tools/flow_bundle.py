@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import re
 import shutil
 import subprocess
 import tomllib
@@ -16,16 +17,41 @@ def git(*args):
     return subprocess.check_output(["git", *args])
 
 
+def unique(pairs):
+    obj = dict(pairs)
+    if len(obj) != len(pairs):
+        raise ValueError("Duplicate metadata key")
+    return obj
+
+
 def verify(path, sources):
     with ZipFile(path) as package:
-        if sorted(package.namelist()) != sorted([*sources, "uses.json"]):
+        expected_files = [*sources, "uses.json"]
+        if "src/api.rs" in sources:
+            expected_files.append("layouts.json")
+        if sorted(package.namelist()) != sorted(expected_files):
             raise ValueError(f"Unexpected package entries in {path}")
         for name, expected in sources.items():
             if package.read(name).replace(b"\r\n", b"\n") != expected.replace(
                 b"\r\n", b"\n"
             ):
                 raise ValueError(f"Package differs from source in {path}: {name}")
-        json.loads(package.read("uses.json"))
+        json.loads(package.read("uses.json"), object_pairs_hook=unique)
+        if "layouts.json" in expected_files:
+            layouts = json.loads(package.read("layouts.json"), object_pairs_hook=unique)
+            types = {"Body", "Composition", "Interface", "Optics", "Sample", "Step"}
+            if (
+                not isinstance(layouts, dict)
+                or set(layouts) != {"flow"}
+                or not isinstance(layouts["flow"], dict)
+                or set(layouts["flow"]) != {f"mod_flow::api::{t}" for t in types}
+                or any(
+                    not isinstance(h, str) or not re.fullmatch("[0-9a-f]{16}", h)
+                    for h in layouts["flow"].values()
+                )
+            ):
+                raise ValueError(f"Unexpected public wire layouts in {path}")
+            return layouts
 
 
 def checked_world(path, commit):
@@ -67,7 +93,7 @@ def main():
         .splitlines()
     )
     sources = {p[5:]: git("show", f"{commit}:{p}") for p in files}
-    verify(args.package, sources)
+    layouts = verify(args.package, sources)
     verify(args.visuals, client_files(sources))
     metadata = tomllib.loads(sources["horizon-mod.toml"].decode())
     if (
@@ -81,12 +107,17 @@ def main():
         "version": metadata["version"],
         "native": metadata["native"],
     }
+    if layouts:
+        receipt["layouts"] = layouts
     if args.showcase:
         receipt["showcase_sha256"] = checked_world(args.showcase, commit)
     out = args.out
     out.mkdir(parents=True, exist_ok=False)
     shutil.copyfile(args.package, out / "Flow.hmod")
-    shutil.copyfile(args.visuals, out / "Flow-Visuals.hmod")
+    # The launcher installs the first native .hmod with the requested ID.
+    # Both variants use the same asset namespace. Keep one unambiguous
+    # gameplay entry and offer the client project as a normal ZIP.
+    shutil.copyfile(args.visuals, out / "Flow-Visuals.zip")
     if args.clip:
         shutil.copyfile(args.clip, out / "Flow-dam.mp4")
     if args.cove_clip:
@@ -96,7 +127,13 @@ def main():
     (out / "BUILD.json").write_text(
         json.dumps(receipt, indent=2) + "\n", encoding="utf8"
     )
-    docs = ["FLOW-GUIDE.md", "FLOW-ROADMAP.md", "FLOW-SHOWCASE.md", "Flow.md", "LICENSE"]
+    docs = [
+        "FLOW-GUIDE.md",
+        "FLOW-ROADMAP.md",
+        "FLOW-SHOWCASE.md",
+        "Flow.md",
+        "LICENSE",
+    ]
     tools = [
         name
         for name in git("ls-tree", "-r", "--name-only", commit, "--", "tools")
@@ -125,7 +162,7 @@ def main():
         (out / Path(path).name).write_bytes(git("show", f"{commit}:{path}"))
     for name in (
         "Flow.hmod",
-        "Flow-Visuals.hmod",
+        "Flow-Visuals.zip",
         "Flow-source.zip",
         "CascadeCove.zip",
     ):

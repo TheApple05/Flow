@@ -25,12 +25,12 @@ horizon-launcher native-build FlowPackage --instance PublicFlow --version nightl
 
 ## Servers without Flow
 
-Use the matching `Flow-Visuals.hmod` in a separate client instance for these servers. It contains the same local shaders and style commands. It has no solver or server commands. The two packages share an ID and cannot be combined. A stock Horizon server rejects the full gameplay package even if its water simulation is off. Other servers may have their own mod policies.
+Use the matching `Flow-Visuals.zip` in a separate client instance for these servers. This is the client-only native package with a ZIP extension. It contains local shaders and style commands, with no solver or server commands. The two packages share an ID and cannot be combined. A stock Horizon server can reject the full gameplay package even with water simulation off. Other servers may have their own mod policies.
 
 After verifying and reviewing the visuals package, use the same steps with a new instance.
 
 ```powershell
-python -m zipfile -e Flow-Visuals.hmod VisualPackage
+python -m zipfile -e Flow-Visuals.zip VisualPackage
 horizon-launcher instance create FlowVisuals
 horizon-launcher instance version FlowVisuals nightly-2026-12-30-66610a2
 horizon-launcher native-build VisualPackage --instance FlowVisuals --version nightly-2026-12-30-66610a2 --trust-native-code
