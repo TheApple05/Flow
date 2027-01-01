@@ -8,7 +8,7 @@
 
 The [first packages](flow-proof/cove/packages.json) stalled at a saturated cliff. The [repair](https://github.com/TheApple05/Flow/commit/2676f816eb5a21794f4272f43737579490c6f505) passed [131 SDK tests](flow-proof/cove/unit-2676f81.txt) and [4,200 consecutive supply steps](flow-proof/cove/recovery.txt). The [game replay and two-player restart](flow-proof/cove/recovery/README.md) also passed. A full shelf catches the waterfall, but the overflow needs more continuous streams and the films need to reflect the color of the stone.
 
-The [combined development branch](https://github.com/TheApple05/Flow/tree/418ce105b803c2ede515c12a170dc6445f0eb751) includes [weather-fed springs](https://github.com/TheApple05/Flow/tree/develop/seasonal-springs), [boat dynamics](https://github.com/TheApple05/Flow/blob/develop/boat-dynamics/flow-proof/cove/boats.md), [sunlit shallows, foam and spray](https://github.com/TheApple05/Flow/blob/develop/sea-spray/flow-proof/cove/underwater.md) and [distant waterfalls](https://github.com/TheApple05/Flow/blob/418ce105b803c2ede515c12a170dc6445f0eb751/flow-proof/cove/remote-water.md). It passed 154 SDK tests. These changes follow the first playable Cove package and still need gameplay and timing checks.
+The [first combined development branch](https://github.com/TheApple05/Flow/tree/418ce105b803c2ede515c12a170dc6445f0eb751) includes [weather-fed springs](https://github.com/TheApple05/Flow/tree/develop/seasonal-springs), [boat dynamics](https://github.com/TheApple05/Flow/blob/develop/boat-dynamics/flow-proof/cove/boats.md), [sunlit shallows, foam and spray](https://github.com/TheApple05/Flow/blob/develop/sea-spray/flow-proof/cove/underwater.md) and [distant waterfalls](https://github.com/TheApple05/Flow/blob/418ce105b803c2ede515c12a170dc6445f0eb751/flow-proof/cove/remote-water.md). It passed 154 SDK tests. A [later combined build](https://github.com/TheApple05/Flow/tree/5eaa0f596fdcc0d306d431bb9d748c1c1e9c52ec) adds [overflowing shelves](https://github.com/TheApple05/Flow/blob/5eaa0f596fdcc0d306d431bb9d748c1c1e9c52ec/flow-proof/cove/spillways.md) and [distant geometry](https://github.com/TheApple05/Flow/blob/5eaa0f596fdcc0d306d431bb9d748c1c1e9c52ec/flow-proof/cove/ridge.md). These changes follow the first playable Cove package. Gameplay and timing remain open.
 
 The [first packaged showcase circuit](flow-proof/cove/integrated.json) ran on the stock native SDK. All nine locations, the camera tours and both gates worked. A midair shelf moved the waterfall impact by 63.44 blocks. The sealed restart kept 13,990,239 units. Renderer work, wider physics coverage, candidate multiplayer, installation and performance checks remain open.
 
@@ -162,7 +162,7 @@ Run the same build in single-player, LAN and on a dedicated server with two real
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |
 | [27 Hardware scaling](Flow.md#27-graphics-and-performance) | [Failed](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/uncapped.md#published-alpha-3) · [Profile matrix](tools/flow_perf.py) | Establish stock equivalence for normal play. Test Auto, Potato, Low, Balanced, High and Cinematic. Verify overrides and smooth adaptation under load. Report the explicit Cinematic cost. Preserve the same gameplay and recognizable water on minimum hardware. |
-| [28 Distant water](Flow.md#28-from-a-rock-pool-to-the-horizon) | Open · [Chunk seam](flow-proof/cove/unit-2676f81.txt#L114) | Fly between the rock pool and mountaintop across Horizon LOD boundaries. Inspect connected rivers, waterfall mist, storm fronts, swells and reflections all the way to the horizon. Check both directions for seams, level jumps and popping. |
+| [28 Distant water](Flow.md#28-from-a-rock-pool-to-the-horizon) | [Partial · Ridge packet and geometry](https://github.com/TheApple05/Flow/blob/5eaa0f596fdcc0d306d431bb9d748c1c1e9c52ec/flow-proof/cove/ridge.md) · [Chunk seam](flow-proof/cove/unit-2676f81.txt#L114) | Fly between the rock pool and mountaintop across Horizon LOD boundaries. Inspect connected rivers, waterfall mist, storm fronts, swells and reflections all the way to the horizon. Check both directions for seams, level jumps and popping. |
 
 ### Isolate the cost
 
@@ -242,6 +242,8 @@ Keep a working stock path and an isolated experiment for every missing capabilit
 ## Revision history
 
 ### Source and runtime snapshot
+
+The [client and dedicated server](flow-proof/cove/recovery/README.md) use the official SDK `66610a21ef0f07dd79a9c333f58d96a10c3b4186`. All three candidates passed the [API compatibility check](flow-proof/cove/recovery/compatibility.md) for `b7fad5b4222906033b3a3621924169e9256b1eee`. Upstream history through [the map test correction](https://github.com/horizon-rust/horizon/commit/cdb04ff4f0588dc9b0acaf6132549a4ce4884b61) is present in the source tree. See [the release review](flow-proof/cove/review.md) for unverified checks.
 
 The table below records the **31 December 2026 planning baseline**. See the [live upstream integration record](flow-proof/cove/upstream.md) for subsequent changes and the [archive identities](flow-proof/cove/packages.json) for the exact runtime pin.
 

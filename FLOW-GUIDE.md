@@ -1,6 +1,6 @@
 # Try Flow on a disposable world
 
-**Cascade Cove · 0.2.0-alpha.1 candidate** · [Build evidence](flow-proof/cove/README.md) · [Try the optional world](FLOW-SHOWCASE.md) · [Previous release and instructions](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3)
+**Cascade Cove · 0.2.0-alpha.1 candidate** · [Build evidence](flow-proof/cove/README.md) · [Tested versions](flow-proof/cove/recovery/compatibility.md) · [Try the optional world](FLOW-SHOWCASE.md) · [Previous release and instructions](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3)
 
 Flow changes water in the Overworld. In an ordinary world you choose where physics starts. The optional Cascade Cove world starts with working water, two gates and a field guide. No showcase download is required for ordinary play.
 
@@ -25,7 +25,7 @@ horizon-launcher instance version PublicFlow nightly-2026-12-30-66610a2
 horizon-launcher native-build FlowPackage --instance PublicFlow --version nightly-2026-12-30-66610a2 --trust-native-code
 ```
 
-4. For a server, use the launcher native server export. After review, run `horizon-launcher native-build PATH_TO_EXTRACTED_MOD --server-output EMPTY_DIRECTORY --version nightly-2026-12-30-66610a2 --trust-native-code`. Point `engine.path` in the server’s `server.toml` at the exported `horizon-engine.exe`. Follow normal server setup including the EULA. Use the same gameplay version on the server and clients. See the [two-player gate, flood and restart test](flow-proof/dedicated.md).
+4. For a server, use the launcher native server export. After review, run `horizon-launcher native-build PATH_TO_EXTRACTED_MOD --server-output EMPTY_DIRECTORY --version nightly-2026-12-30-66610a2 --trust-native-code`. Point `engine.path` in the server’s `server.toml` at the exported `horizon-engine.exe`. Follow normal server setup including the EULA. Use the same gameplay version on the server and clients. See the [Cove two-player intervention and restart](flow-proof/cove/recovery/README.md) and [earlier village test](flow-proof/dedicated.md).
 
 ### Portable gameplay
 
@@ -109,6 +109,8 @@ Open `/flowmenu` and choose **Water settings**. Each client can use `/flowstyle 
 - For a clear view of the moving geometry, open **Water settings → Details → More details → Optics** or run `/flowstyle effect optics false`. A fixed light shows the shape of the water, including breaking fronts, sheets and detached drops. Set it to `true` to restore the saved effects. This is a local diagnostic. The server keeps running.
 
 ## Automatic physics and recovery
+
+For an update, record the instance name, Horizon build, package and world location. Stop both clients and the server. Keep the old package, its runtime and a complete, closed save together. Install the new release into a fresh instance. Try only a copy of the save. Revisit a known spring and a closed gate, compare `/flow status` and `/flow surf`, then stop and reopen. If a source disappears, water stops moving or a balance fails, keep that copy for diagnosis. Go back to the old instance with the original backup.
 
 - Before removing a managed shore, turn off the feed with `/flow dryfall`, turn down waves with `/flow waves 0`, let airborne water land and give held water space to return. Check `/flow surf` before `/flow unshore`. Release returns water to block precision. Sub-block information can be lost.
 - **Use automatic physics on a disposable copy only.** `/flow auto true` tracks newly placed plain water from a player or a command, water released from displacement and water arriving through a verified inlet. An older stream keeps its original Horizon ticks. `/flow wake <pos>` wakes nearby managed water without converting a stream. Use `/flow owner <pos>` to see which rules own a position. For a reviewed conversion of an existing feature use the preview steps above.
