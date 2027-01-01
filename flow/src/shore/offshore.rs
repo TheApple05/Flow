@@ -1,7 +1,7 @@
 //! Continue the solver's incident wave over loaded, deep source columns.
 //! The survey never creates a block, moves a player or supplies the solver.
 //! This is the incident field on the outside of an open boundary.
-use super::{Frame, Frustum, Material, Picture, Rim, lerp, plane_at, water_color};
+use super::{Frame, Frustum, Material, Picture, Rim, lerp, plane_at};
 use crate::forcing::Sea;
 use crate::surf::{H, N, W};
 use mod_api::{ClientHost, Heightmap, HostBlockStates, PipelineQuad};
@@ -18,6 +18,8 @@ pub(super) struct Patch {
     bottom: Vec<i16>,
     sites: Vec<(i32, i32)>,
     grid: Vec<[f32; W + 1]>,
+    mask: Option<Reach>,
+    distance: Vec<[u8; W + 1]>,
     spacing: usize,
     pub(super) count: usize,
 }
@@ -53,6 +55,38 @@ fn components(g: f32) -> [Component; 3] {
 fn ease(x: f32) -> f32 {
     let t = x.clamp(0., 1.);
     t * t * (3. - 2. * t)
+}
+
+// A corner on the shore or the far end of a strip has zero clearance.
+// Inside, keep the shortest grid distance to any unmodelled sea, including
+// an island splitting the inlet in two. The first row touches the solved
+// domain, so only the two sides and the open end count as boundaries.
+fn clearance(reach: Reach, rows: &mut Vec<[u8; W + 1]>) {
+    rows.clear();
+    rows.resize(LENGTH + 1, [0; W + 1]);
+    for z in (0..LENGTH).rev() {
+        for x in 1..W {
+            if z < usize::from(reach[x - 1].min(reach[x])) {
+                rows[z][x] = 1 + rows[z][x - 1].min(rows[z + 1][x]);
+            }
+        }
+        for x in (1..W).rev() {
+            rows[z][x] = rows[z][x].min(rows[z][x + 1] + 1);
+        }
+    }
+}
+
+// Four corner weights, two foam readings at the solved end of the
+// first interval, the grid spacing and the surveyed depth. Both built-in
+// shaders decode the same word. Nothing crosses the network.
+fn sea_color(distance: [u8; 4], foam: [f32; 2], spacing: usize, depth: i16) -> u32 {
+    let [a, b] = foam.map(|v| (31. * v.clamp(0., 1.)).round() as u32);
+    let properties =
+        a | (b << 5) | (spacing.trailing_zeros() << 10) | ((depth.clamp(0, 8) as u32) << 12);
+    let edge = distance.map(|d| (15. * ease(f32::from(d) / 5.)).round() as u8);
+    u32::from_be_bytes(std::array::from_fn(|i| {
+        (((properties >> (4 * i)) as u8) << 4) | edge[i]
+    }))
 }
 
 fn lengths(bottom: &[i16]) -> Reach {
@@ -210,6 +244,10 @@ impl Patch {
             5 => 1,
             _ => 2,
         };
+        if self.mask != Some(reach) {
+            clearance(reach, &mut self.distance);
+            self.mask = Some(reach);
+        }
         self.grid.resize(max / self.spacing + 1, [REST; W + 1]);
         let waves = components(sea.gravity);
         let phases = |step| {
@@ -261,7 +299,11 @@ impl Patch {
                     alpha,
                 );
                 let approach = lerp(seam, wave, ease(distance / 4.));
-                let edge = ease((actual - distance) / 6.) * ease(x.min(W - x) as f32 / 4.);
+                let inside = self.distance[row * self.spacing][x] as f32;
+                let edge = ease((actual - distance) / 6.) * ease(inside / 4.);
+                // Avoid a sudden drop where the moving mouth meets the
+                // edge fade around a small island.
+                let edge = lerp(1., edge, ease(distance / 5.));
                 let h = lerp(REST, approach.max(-2.75), edge);
                 heights[x] = if mat.style == 3 {
                     lerp(REST, (h * 16.).round() / 16., edge)
@@ -281,12 +323,26 @@ impl Patch {
                 // Keep the coordinates below the 56-block UV packing
                 // boundary. The lagoon shader expands them for shading.
                 let uv = q.map(|[u, _, v]| [u, H as f32 + (v - H as f32) * 0.375]);
-                let air = if r == 0 {
-                    [rim[1].air, 0., 0., rim[2].air]
+                let foam = if r == 0 {
+                    [rim[1].air, rim[2].air]
                 } else {
-                    [0.; 4]
+                    [0.; 2]
                 };
-                out.push(mat.packed(q, uv, 0, water_color(air, 0., 0., [0., -0.7])));
+                let z = r * self.spacing;
+                let top = &self.distance[z];
+                let end = &self.distance[z + self.spacing];
+                let depth = self
+                    .bottom
+                    .get((z + self.spacing / 2) * W + x)
+                    .copied()
+                    .unwrap_or(8);
+                let code = sea_color(
+                    [top[x], end[x], end[x + 1], top[x + 1]],
+                    foam,
+                    self.spacing,
+                    depth,
+                );
+                out.push(mat.packed(q, uv, 0, code));
             }
         }
         self.count = out.len() - first;
@@ -307,7 +363,7 @@ impl Patch {
                 continue;
             }
             let uv = q.map(|[u, _, v]| [u, H as f32 + (v - H as f32) * 0.375]);
-            out.push(mat.packed(q, uv, 0, water_color([0.; 4], 0., 0., [0., -0.7])));
+            out.push(mat.packed(q, uv, 0, sea_color([0; 4], [0.; 2], self.spacing, 3)));
         }
     }
 }
@@ -315,6 +371,49 @@ impl Patch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn irregular_shoals_and_the_open_end_reach_the_section_material() {
+        let mut rows = Vec::new();
+        let mut reach = [32; W];
+        reach[12] = 0;
+        reach[21] = 12;
+        clearance(reach, &mut rows);
+        for (z, row) in rows.iter().enumerate() {
+            for (x, &distance) in row.iter().enumerate() {
+                // Brute force distance to every exposed vertex. The
+                // surface does not restart on the far side of the island.
+                let want = (0..=W)
+                    .map(|i| {
+                        let len = if i == 0 || i == W {
+                            0
+                        } else {
+                            reach[i - 1].min(reach[i]) as usize
+                        };
+                        x.abs_diff(i) + len.saturating_sub(z)
+                    })
+                    .min()
+                    .unwrap();
+                assert_eq!(distance as usize, want, "at {x} {z}");
+            }
+        }
+        assert_eq!(rows[12][21], 0);
+        assert_eq!(rows[11][21], 1);
+        clearance([32; W], &mut rows);
+        assert_eq!(rows[12][21], 11);
+        for width in [1, 2, 4] {
+            for depth in 3..=18 {
+                let raw = sea_color([0, 1, 5, 2], [1., 0.42], width, depth).to_be_bytes();
+                let [a, b, c, d] = raw.map(|n| (n >> 4) as u32);
+                let code = a | (b << 4) | (c << 8) | (d << 12);
+                assert_eq!(code & 31, 31);
+                assert_eq!((code >> 5) & 31, 13);
+                assert_eq!(1 << ((code >> 10) & 3), width);
+                assert_eq!(code >> 12, depth.min(8) as u32);
+                assert_eq!(raw.map(|v| v & 15), [0, 2, 15, 5]);
+            }
+        }
+    }
 
     #[test]
     fn exposed_sea_stops_at_the_first_shoal_or_unsurveyed_cell() {

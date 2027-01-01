@@ -268,6 +268,29 @@ fn foam_rims(q:vec2<f32>,width:f32)->f32 {
     return 1.0-smoothstep(0.017,width,distance);
 }
 
+// offshore.rs packs four blend factors in the low nibbles. The high
+// nibbles preserve foam at the wet rim, row spacing and surveyed depth.
+// Interpolate in the local grid. A shoal can end one lane before another.
+fn sea_sample(p:vec2<f32>,bytes:vec4<u32>)->vec3<f32> {
+    let a=bytes>>vec4<u32>(4u);
+    let data=a.x|(a.y<<4u)|(a.z<<8u)|(a.w<<12u);
+    let stride=f32(1u<<((data>>10u)&3u));
+    let f=fract(vec2<f32>(p.x,(p.y-40.0)/stride));
+    let distance=vec4<f32>(bytes&vec4<u32>(15u))/15.0;
+    let blend=mix(mix(distance.x,distance.w,f.x),mix(distance.y,distance.z,f.x),f.y);
+    let air=mix(f32(data&31u),f32((data>>5u)&31u),f.x)*(1.0/31.0);
+    let depth=f32(data>>12u);
+    return vec3<f32>(blend,air*(1.0-smoothstep(40.0,41.0,p.y)),depth);
+}
+// Match the terrain sheet's depth ramp and sixteen coverage levels before
+// the last moving cell. The bent normal can still catch a sunlit crest.
+fn sea_section(depth:f32,biome:vec3<f32>,light:vec3<f32>)->vec4<f32> {
+    let palette=mix(vec3<f32>(57.0,191.0,168.0),vec3<f32>(19.0,84.0,121.0),depth*0.125);
+    let tint=(2.0*biome+5.0*palette/255.0)/7.0;
+    let coverage=round((61.0+18.0*depth)/17.0)/15.0;
+    return vec4<f32>(tint*tint*vec3<f32>(0.81,0.94,0.86)*light,coverage);
+}
+
 fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let group=vec2<u32>(floor((input.uv+vec2<f32>(8.0))/64.0));
     let uv=input.uv-64.0*vec2<f32>(group);
@@ -340,8 +363,12 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let bytes=vec4<u32>(round(vec4<f32>(input.color.a,info)*255.0));
     let corners=vec4<f32>(bytes>>vec4<u32>(3u))/31.0;
     let a=fract(s);
-    let air=select(mix(mix(corners.x,corners.w,a.x),mix(corners.y,corners.z,a.x),a.y),
-        mix(corners.x,corners.w,a.x)*(1.0-smoothstep(40.0,41.0,s.y)),offshore);
+    var air=mix(mix(corners.x,corners.w,a.x),mix(corners.y,corners.z,a.x),a.y);
+    var sea=vec3<f32>(0.0);
+    if offshore {
+        sea=sea_sample(position,bytes);
+        air=sea.y;
+    }
     let foam=select(0.0,select(air,input.color.a,lip),(effects&1u)!=0u);
     let ripples=micro(s,t);
     let activity=smoothstep(0.001,0.085,speed+storm+foam);
@@ -528,7 +555,18 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         let shadow=0.56+0.44*light_through;
         col=mix(col,light*(0.72+0.26*bead)*vec3<f32>(0.89,0.96,1.0)*shadow,aeration);
     }
-    if kind==0u && !under && (s.y>34.25 || s.x<5.75 || s.x>26.25 || s.y<5.75) {
+    if offshore {
+        // Depth and material come from the live offshore survey. A wet
+        // crest can scatter light even near the end of the survey.
+        let section=sea_section(sea.z,cove[1].xyz,light);
+        let deep=smoothstep(40.0,54.0,position.y);
+        let moving=sea.x*(1.0-0.67*deep);
+        let white=clamp(aeration+0.82*glint*sea.x*noon,0.0,1.0);
+        let weight=mix(moving,1.0,white);
+        let tint=mix(section.rgb,col,weight);
+        col=tint;
+        opacity=mix(section.a,opacity,weight);
+    } else if kind==0u && !under && (s.y>34.25 || s.x<5.75 || s.x>26.25 || s.y<5.75) {
         // Keep the aerated rim. A wave reaching the boundary should
         // still show the foam that arrived with it.
         let edge=adjacent(s,point.y,light,vec4<f32>(col,opacity),aeration);

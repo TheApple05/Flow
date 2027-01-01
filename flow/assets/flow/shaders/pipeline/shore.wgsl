@@ -21,6 +21,29 @@ fn swell_slope(p:vec2<f32>,t:f32) -> vec2<f32>{
     let swell=vec2<f32>(0.84*cos(u)+0.54*m-0.36*n,0.68*sin(v)+0.35*n+0.47*m);
     return swell;
 }
+// offshore.rs packs four blend factors in the low nibbles. The high
+// nibbles preserve foam at the wet rim, row spacing and surveyed depth.
+// Interpolate in the local grid. A shoal can end one lane before another.
+fn sea_sample(p:vec2<f32>,bytes:vec4<u32>)->vec3<f32> {
+    let a=bytes>>vec4<u32>(4u);
+    let data=a.x|(a.y<<4u)|(a.z<<8u)|(a.w<<12u);
+    let stride=f32(1u<<((data>>10u)&3u));
+    let f=fract(vec2<f32>(p.x,(p.y-40.0)/stride));
+    let distance=vec4<f32>(bytes&vec4<u32>(15u))/15.0;
+    let blend=mix(mix(distance.x,distance.w,f.x),mix(distance.y,distance.z,f.x),f.y);
+    let air=mix(f32(data&31u),f32((data>>5u)&31u),f.x)*(1.0/31.0);
+    let depth=f32(data>>12u);
+    return vec3<f32>(blend,air*(1.0-smoothstep(40.0,41.0,p.y)),depth);
+}
+// Match the terrain sheet's depth ramp and sixteen coverage levels before
+// the last moving cell. The bent normal can still catch a sunlit crest.
+fn sea_section(depth:f32,biome:vec3<f32>,light:vec3<f32>)->vec4<f32> {
+    let palette=mix(vec3<f32>(57.0,191.0,168.0),vec3<f32>(19.0,84.0,121.0),depth*0.125);
+    let tint=(2.0*biome+5.0*palette/255.0)/7.0;
+    let coverage=round((61.0+18.0*depth)/17.0)/15.0;
+    return vec4<f32>(tint*tint*vec3<f32>(0.81,0.94,0.86)*light,coverage);
+}
+
 fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let bits=vec2<u32>(floor((input.uv+vec2<f32>(8.0))/64.0));
     let local=input.uv-64.0*vec2<f32>(bits);
@@ -278,7 +301,14 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     }
     let packed=vec4<u32>(round(vec4<f32>(age,info)*255.0));
     let air=vec4<f32>(packed>>vec4<u32>(3u))*(1.0/31.0);
-    let sample=vec4<f32>(packed&vec4<u32>(7u));
+    let offshore=kind==0u && local.y>40.0;
+    var sample=vec4<f32>(packed&vec4<u32>(7u));
+    var sea=vec3<f32>(0.0);
+    if offshore {
+        let coords=vec2<f32>(local.x,40.0+(local.y-40.0)*(8.0/3.0));
+        sea=sea_sample(coords,packed);
+        sample=vec4<f32>(0.0,0.0,3.0,2.3);
+    }
     // A ray from the air below a raised pool may pass through a cutout
     // leaf or a gap in the support. It is entering water, not emerging
     // from a deep ocean. The negative V range carries the local thickness
@@ -305,7 +335,7 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let a=fract(p);
     let velocity=sample.zw-vec2<f32>(3.0);
     let speed=select(min(1.0,length(velocity)*0.25),info.z,kind==4u);
-    let layer=mix(mix(air.x,air.w,a.x),mix(air.y,air.z,a.x),a.y);
+    let layer=select(mix(mix(air.x,air.w,a.x),mix(air.y,air.z,a.x),a.y),sea.y,offshore);
     let foam=select(0.0,select(layer,age,kind==4u),(effects&1u)!=0u);
     let mud=select(0.0,select(sample.y/7.0,info.y,kind==4u),(effects&4u)!=0u);
     let fresh=select(sample.x/7.0,info.x,kind==4u);
@@ -355,6 +385,14 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let aeration=clamp(0.15*foam+0.82*coverage,0.0,1.0);
     col=mix(col,mist*(0.80+0.20*froth),aeration);
     let clear=select(1.0,clamp(0.11+0.83*scattering+0.83*interfacial+0.24*lip+0.39*glint,0.14,0.995),(effects&8u)!=0u);
-    let alpha=mix(clear,1.0,aeration);
+    var alpha=mix(clear,1.0,aeration);
+    if offshore {
+        // The cheaper shader has no biome buffer.
+        let section=sea_section(sea.z,vec3<f32>(0.247,0.463,0.894),light);
+        let moving=sea.x*(1.0-0.67*smoothstep(40.0,45.25,local.y));
+        let weight=mix(moving,1.0,clamp(aeration+0.82*glint*sea.x*noon,0.0,1.0));
+        col=mix(section.rgb,col,weight);
+        alpha=select(1.0,mix(section.a,alpha,weight),(effects&8u)!=0u);
+    }
     return PipelineSurface(vec4<f32>(col,alpha),input.position);
 }

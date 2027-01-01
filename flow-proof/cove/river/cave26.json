@@ -1,0 +1,90 @@
+{
+  "seed": 42,
+  "box": [
+    35,
+    -11,
+    22,
+    53,
+    24,
+    45
+  ],
+  "window": [
+    45,
+    -3,
+    22,
+    53,
+    17,
+    30
+  ],
+  "columns": [
+    [
+      49,
+      26
+    ],
+    [
+      39,
+      41
+    ]
+  ],
+  "ok": true,
+  "build": {
+    "horizon": "0632bb989214233e82dcd837950a521c15d97d02",
+    "flow": "0.2.0-alpha.26",
+    "source": "9c3aaeb106ab4bd6ebf94ed3063e1918dbd7a8ad1d8f5a2e67870819d5cc825f"
+  },
+  "stock": "5a43e1bce66bbbbc4b0fec07c0883328f50316e6d1728d1b679bf16fe0830568",
+  "original": {
+    "water_blocks": 1582,
+    "falling": 454,
+    "column_lengths": [
+      26,
+      26
+    ],
+    "state_sha256": "85b75c83d3d119dd1ccda90fab7f97784cb06501d0bb3385c776a0a66db81a3d"
+  },
+  "before": {
+    "water_blocks": 1582,
+    "falling": 454,
+    "column_lengths": [
+      26,
+      26
+    ],
+    "state_sha256": "85b75c83d3d119dd1ccda90fab7f97784cb06501d0bb3385c776a0a66db81a3d",
+    "changed": 0
+  },
+  "preview": "Flow preview \u2022 2 bodies, 1866 eighths, possible feeds 0. build, open edge, missing feed. No changes. /flow inspect 1 \u2022 keep vanilla with /flow keep or review manually",
+  "blocked": "Flow: Uncertain supply or build. /flow keep preserves it. After owner review /flow adopt custom starts finite with no automatic feeds",
+  "declined": {
+    "water_blocks": 1582,
+    "falling": 454,
+    "column_lengths": [
+      26,
+      26
+    ],
+    "state_sha256": "85b75c83d3d119dd1ccda90fab7f97784cb06501d0bb3385c776a0a66db81a3d",
+    "changed": 0
+  },
+  "kept": "This site keeps normal Horizon water rules",
+  "automatic": {
+    "water_blocks": 1582,
+    "falling": 454,
+    "column_lengths": [
+      26,
+      26
+    ],
+    "state_sha256": "85b75c83d3d119dd1ccda90fab7f97784cb06501d0bb3385c776a0a66db81a3d",
+    "changed": 0
+  },
+  "saved": "Vanilla rules [45, -3, 22] through [53, 17, 30]. flow_in=0 flow_out=0 other_in=0 other_out=0 formed=0 refill=0 net=0 (eighths). /flow release <pos> to release",
+  "reloaded": {
+    "water_blocks": 1582,
+    "falling": 454,
+    "column_lengths": [
+      26,
+      26
+    ],
+    "state_sha256": "85b75c83d3d119dd1ccda90fab7f97784cb06501d0bb3385c776a0a66db81a3d",
+    "changed": 0
+  },
+  "verified_original": true
+}

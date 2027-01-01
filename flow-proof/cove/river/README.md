@@ -335,3 +335,13 @@ These are submitted water quads. **137 fewer quads** returned in the last column
 ### Sound behind a wall and under leaves
 
 The [stereo test](../../../tools/flow_sound.py) used 48 kHz and master gain 0.00001 in a disposable profile. The disabled and muted rain controls were silent. Moving between the two sides of the fall reversed the pan. The wall reduced RMS by 6.54 dB compared with the reopened path. Diving reduced it by 9.72 dB. The sample difference ratio on leaves was 0.222, above the oak controls of 0.087 and 0.091. This measures a change in frequency content. Judging how natural the rain sounds in play still requires listening.
+
+## A generated cave with two drops
+
+In the [alpha.26 preservation run](cave26.json), the stock generator at seed 42 produced two 26-block falling columns at X/Z (49, 26) and (39, 41). The [test](../../../tools/flow_cave.py) copied the generated world for Flow. The preview flagged a build, an open edge and an uncertain supply. Ordinary adoption was blocked. After declining conversion, preserving the region, enabling automatic mode and rejoining, all 1,582 water states still matched the stock sample. That includes 454 falling blocks. Each check compared the state at each coordinate. The original stock sample was rechecked at the end.
+
+## Following the irregular ocean boundary
+
+The [exterior mesh](../../../flow/src/shore/offshore.rs) now measures distance to the nearest end or side of every surveyed strip. The calculation follows a shoal between open channels. It reuses the field while coverage is unchanged. Both surface shaders receive four corner weights, the actual sample spacing, two rim foam readings and a surveyed depth in the original four color bytes. The lighting approaches the section material near the edges. This adds no server state or network bytes.
+
+Reproduce the [alpha.27 seam](offshore-swell27.png) on the same inlet. Compare the roll and crest of the wave inside, the side of the island, both far edges and the underwater band. Check the wall, restored channel and closed tide again. The candidate needs an in-game comparison.
