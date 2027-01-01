@@ -3,6 +3,7 @@
 import argparse
 import hashlib
 import json
+import math
 import struct
 from pathlib import Path
 
@@ -24,7 +25,7 @@ def read(data, *, shelf=None):
         return range(n)
 
     magic, *origin = take("4s3i")
-    require(magic[:3] == b"FCS" and 1 <= magic[3] <= 5, "unrecognized shore save")
+    require(magic[:3] == b"FCS" and 1 <= magic[3] <= 6, "unrecognized shore save")
     enabled, effects, step, ocean, waves, _rain, _evap, fall = take("BHQB3fB")
     mouth = take("3i") if fall else None
     impact = take("3f")
@@ -84,7 +85,8 @@ def read(data, *, shelf=None):
     if magic[3] >= 5:
         ledges = [take("3Bii12f") for _ in count(512)]
         require(
-            0 < len(ledges) and len(ledges) + len(parcels) <= 1024, "water sample limit"
+            (magic[3] == 6 or len(ledges) > 0) and len(ledges) + len(parcels) <= 1024,
+            "water sample limit",
         )
         require(len({r[:3] for r in ledges}) == len(ledges), "duplicate ledge")
         for x, y, z, mass, fresh, u, v, foam, celsius, *values in ledges:
@@ -97,6 +99,40 @@ def read(data, *, shelf=None):
                 and all(0 <= v <= 1 for v in values),
                 "ledge sample",
             )
+    fleet = set()
+    aboard = 0
+    if magic[3] == 6:
+        (modes,) = take("B")
+        require(modes <= 15, "hull switches")
+        for _ in count(24):
+            key, cell, amount, fresh, temp, *blend = take("16sHii9f")
+            require(key not in fleet and cell < 1280, "invalid berth or duplicate hull")
+            fleet.add(key)
+            require(
+                0 <= fresh <= amount <= 3072
+                and -5 <= temp <= 100
+                and all(0 <= x <= 1 for x in blend),
+                "boat water",
+            )
+            pitch, roll, dp, dr, yaw, stroke, speed, cargo, riders, down, righting = (
+                take("8f3B")
+            )
+            require(
+                abs(pitch) <= 0.9
+                and abs(roll) <= math.pi + 1e-6
+                and abs(dp) <= 3
+                and abs(dr) <= 5
+                and abs(yaw) <= 0.48
+                and 0 <= stroke <= math.tau + 1e-6
+                and 0 <= speed <= 1
+                and 0 <= cargo <= 1
+                and riders <= 4
+                and down + righting <= 1
+                and (not down or modes & 2),
+                "invalid hull state",
+            )
+            aboard += amount
+        require(fleet or modes != 1, "unnecessary fleet extension")
     stores = {
         key: sum(row[idx] for row in films)
         for idx, key in enumerate(
@@ -124,7 +160,7 @@ def read(data, *, shelf=None):
         require(0 <= fresh <= volume, "composition error")
     perched = sum(r[3] for r in ledges)
     require(
-        ground + air + perched + retained + sum(stores.values()) == balance,
+        ground + air + perched + retained + aboard + sum(stores.values()) == balance,
         "unbalanced saved volume",
     )
     result = {
@@ -146,6 +182,8 @@ def read(data, *, shelf=None):
         "perched": perched,
         "shelves": len(ledges),
         "held": retained,
+        "boats": len(fleet),
+        "aboard": aboard,
         "air": len(parcels),
         "dirty": len(dirty),
         "origin": origin,

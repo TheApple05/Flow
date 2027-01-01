@@ -4,6 +4,7 @@
 //! separately. No preset or graphics state is read by this code.
 mod bubbles;
 mod codec;
+pub mod hulls;
 mod light;
 pub mod view;
 
@@ -388,6 +389,14 @@ impl Shore {
                 old.pool.step
             ));
         }
+        if action == "hull" {
+            let i = old
+                .local(crate::point(cmd, "pos").ok_or("Missing berth")?)
+                .ok_or("Choose a position in this shore")?;
+            let fleet = &old.pool.fleet;
+            let key = fleet.closest(i).ok_or("No hull within four blocks")?;
+            return Ok(fleet.describe(key));
+        }
         if action == "phases" {
             let mut sum = [0i64; 8];
             for cell in &old.pool.cell {
@@ -412,6 +421,9 @@ impl Shore {
             ));
         }
         if action == "unshore" {
+            if old.pool.fleet.stored() > 0 {
+                return Err("Turn off flooding and allow the boats to drain first");
+            }
             if !old.pool.ledges.is_empty() {
                 return Err(
                     "Stop the feed and drain the elevated pools or remove their floors first",
@@ -472,30 +484,32 @@ impl Shore {
                 let Some(CommandArgumentValue::String(name)) = cmd.argument("name") else {
                     return Err("Missing effect name");
                 };
-                let bit = match name.as_str() {
-                    "rain" => crate::cycle::RAIN,
-                    "blast" => crate::surge::SURGE,
-                    "groundwater" => crate::cycle::GROUNDWATER,
-                    "snowmelt" => crate::cycle::SNOWMELT,
-                    "freeze" => crate::frost::FREEZE,
-                    "evaporation" => crate::cycle::EVAPORATION,
-                    "currents" => crate::forces::CURRENTS,
-                    "boats" => crate::forces::BOATS,
-                    "float" => crate::forces::FLOAT,
-                    "sink" => crate::forces::SINK,
-                    _ => {
-                        return Err(
-                            "Shore supports currents, boats, float, sink, rain, evaporation, groundwater, snowmelt and freeze",
-                        );
-                    }
-                };
                 let Some(CommandArgumentValue::Boolean(on)) = cmd.argument("enabled") else {
                     return Err("Expected true or false");
                 };
-                if *on {
-                    s.effects |= bit;
-                } else {
-                    s.effects &= !bit;
+                if !s.pool.fleet.switch(name, *on) {
+                    let bit = match name.as_str() {
+                        "rain" => crate::cycle::RAIN,
+                        "blast" => crate::surge::SURGE,
+                        "groundwater" => crate::cycle::GROUNDWATER,
+                        "snowmelt" => crate::cycle::SNOWMELT,
+                        "freeze" => crate::frost::FREEZE,
+                        "evaporation" => crate::cycle::EVAPORATION,
+                        "currents" => crate::forces::CURRENTS,
+                        "boats" => crate::forces::BOATS,
+                        "float" => crate::forces::FLOAT,
+                        "sink" => crate::forces::SINK,
+                        _ => {
+                            return Err(
+                                "Choose currents, boats, rocking, capsize, flooding, sinking, float, sink, rain, evaporation, groundwater, snowmelt, blast or freeze",
+                            );
+                        }
+                    };
+                    if *on {
+                        s.effects |= bit;
+                    } else {
+                        s.effects &= !bit;
+                    }
                 }
             }
             "fall" => {
@@ -701,8 +715,29 @@ impl Shore {
             } else {
                 0
             };
+            let motion = if boat
+                && self.effects & crate::forces::BOATS != 0
+                && shelf.is_none()
+                && hulls::kind(&id).is_some()
+            {
+                crate::craft::drive(
+                    &mut self.pool,
+                    h,
+                    e,
+                    crate::craft::Hull {
+                        at: [x0 as f32, feet[1], z0 as f32],
+                        motion: vel,
+                        center: i,
+                        chest: id.contains("_chest_"),
+                        riders: occupants as u8,
+                        currents,
+                    },
+                )
+            } else {
+                None
+            };
             let shape = if boat {
-                0.49 + occupants as f32 * 0.085
+                motion.map_or(0.49 + occupants as f32 * 0.085, |m| m.0)
             } else if drop {
                 0.29
             } else {
@@ -732,21 +767,10 @@ impl Shore {
             if boat && self.effects & crate::forces::BOATS != 0 && shelf.is_some() {
                 let draft = 0.19 + occupants as f64 * 0.04;
                 push[1] += ((depth - draft) * 0.12 - v[1] * 0.14).clamp(-0.028, 0.036);
-            } else if boat && self.effects & crate::forces::BOATS != 0 {
-                // Support at four places on a hull. Stock boats already
-                // float on block water. Only add the sub-block heave.
-                let mut sum = 0.;
-                for sx in [lo[0] + 0.04, hi[0] - 0.04] {
-                    for sz in [lo[2] + 0.04, hi[2] - 0.04] {
-                        if let Some(j) = cell_at((sx - x) as f32, (sz - z) as f32) {
-                            sum += f64::from(
-                                self.pool.cell[j].altitude() - self.last_water[j] as f32 / 8.,
-                            );
-                        }
-                    }
+            } else if let Some((_, response)) = motion {
+                for (value, delta) in push.iter_mut().zip(response) {
+                    *value += delta;
                 }
-                push[1] +=
-                    (sum * 0.01 - v[1] * 0.14 - occupants as f64 * 0.002).clamp(-0.028, 0.036);
             } else if drop {
                 if let Some(item) = h.item_entity(e).and_then(|o| o.stack(h)) {
                     let density = crate::forces::density(&item.item().id(h));
@@ -831,6 +855,7 @@ impl Shore {
             0.
         };
         self.entities(h, level);
+        self.pool.leave_boats();
         self.requests = 0;
         if extensions {
             crate::integrations::advance(self, h);
@@ -884,5 +909,13 @@ impl Shore {
         let length = packet.len() as u64;
         let sent = h.send_payload_to_players(&players, &channel(), PayloadBytes(packet));
         self.bytes += length * sent.iter().filter(|r| r.is_ok()).count() as u64;
+        if let Some(packet) = hulls::message(
+            &mut self.pool.fleet,
+            self.effects & crate::forces::BOATS != 0,
+        ) {
+            let length = packet.0.len() as u64;
+            let sent = h.send_payload_to_players(&players, &channel(), packet);
+            self.bytes += length * sent.iter().filter(|r| r.is_ok()).count() as u64;
+        }
     }
 }

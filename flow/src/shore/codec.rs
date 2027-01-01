@@ -10,6 +10,7 @@ use std::collections::{BTreeMap, BTreeSet};
 const SAVE: &[u8] = b"FCS\x04";
 const WIRE: &[u8] = b"FCV\x05";
 const SAVE_LEDGES: &[u8] = b"FCS\x05";
+const SAVE_BOATS: &[u8] = b"FCS\x06";
 const WIRE_LEDGES: &[u8] = b"FCV\x06";
 const PULL: [i16; 8] = [40, 55, 70, 85, 100, 115, 130, 150];
 const TILE: usize = 4;
@@ -31,6 +32,7 @@ impl Read<'_> {
     read_num!(u8);
     read_num!(u16);
     read_num!(u64);
+    read_num!(u128);
     read_num!(i16);
     read_num!(i32);
     read_num!(i64);
@@ -75,7 +77,10 @@ macro_rules! put {
 pub(super) fn save(s: &Shore) -> Vec<u8> {
     let p = &s.pool;
     let mut out = Vec::with_capacity(256 + N * 94 + p.air.len() * 71 + p.held.len() * 46);
-    out.extend_from_slice(if p.ledges.is_empty() {
+    let boats = p.fleet.saved();
+    out.extend_from_slice(if boats {
+        SAVE_BOATS
+    } else if p.ledges.is_empty() {
         SAVE
     } else {
         SAVE_LEDGES
@@ -173,7 +178,7 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
     for n in p.tuning.words() {
         put!(out, n);
     }
-    if !p.ledges.is_empty() {
+    if boats || !p.ledges.is_empty() {
         put!(out, p.ledges.len() as u16);
         for (&[x, y, z], c) in &p.ledges {
             put!(
@@ -184,16 +189,43 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
             }
         }
     }
+    if boats {
+        put!(out, p.fleet.options, p.fleet.boats.len() as u16);
+        for (&key, b) in &p.fleet.boats {
+            put!(out, key, b.cell as u16, b.tank.mass, b.tank.fresh);
+            for v in b.tank.mix.values() {
+                put!(out, v);
+            }
+            let t = b.trim;
+            put!(
+                out,
+                t.pitch,
+                t.roll,
+                t.pitch_rate,
+                t.roll_rate,
+                t.slip,
+                t.rowing,
+                t.speed,
+                b.cargo,
+                t.riders,
+                t.inverted as u8,
+                t.recovering as u8
+            );
+        }
+    }
     out
 }
 
 pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     let legacy = bytes.starts_with(b"FCS\x01");
-    let shelves = bytes.starts_with(SAVE_LEDGES);
+    let boats = bytes.starts_with(SAVE_BOATS);
+    let shelves = boats || bytes.starts_with(SAVE_LEDGES);
     let tuned = shelves || bytes.starts_with(SAVE);
     let chemistry = tuned || bytes.starts_with(b"FCS\x03");
     let magic: &[u8] = if legacy {
         b"FCS\x01"
+    } else if boats {
+        SAVE_BOATS
     } else if shelves {
         SAVE_LEDGES
     } else if tuned {
@@ -320,6 +352,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
         held.push((i, n, f, Blend::default()));
     }
     let pool = Pool {
+        fleet: Default::default(),
         tuning: Default::default(),
         ledges: BTreeMap::new(),
         cell,
@@ -403,7 +436,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     }
     if shelves {
         let n = r.count(crate::ledge::LIMIT)?;
-        if n == 0 || n + s.pool.air.len() > MAX_AIR {
+        if (!boats && n == 0) || n + s.pool.air.len() > MAX_AIR {
             return None;
         }
         for _ in 0..n {
@@ -432,6 +465,63 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
                     ..Default::default()
                 },
             );
+        }
+    }
+    if boats {
+        use crate::vessel::{self, Trim};
+        use std::f32::consts::{PI, TAU};
+        let fleet = &mut s.pool.fleet;
+        fleet.options = r.u8().filter(|v| v & !vessel::MODES == 0)?;
+        for _ in 0..r.count(vessel::MAX)? {
+            let key = r.u128()?;
+            let cell = r.count(N - 1)?;
+            let (mass, fresh) = r.amount(vessel::CAPACITY)?;
+            let mut fields = [0.; 9];
+            for v in &mut fields {
+                *v = r.f32()?;
+            }
+            let tank = Column {
+                mass,
+                fresh,
+                mix: Blend::decode(fields)?,
+                ..Default::default()
+            };
+            let trim = Trim {
+                pitch: r.real(-0.9, 0.9)?,
+                roll: r.real(-PI, PI)?,
+                pitch_rate: r.real(-3., 3.)?,
+                roll_rate: r.real(-5., 5.)?,
+                slip: r.real(-0.48, 0.48)?,
+                rowing: r.real(0., TAU)?,
+                speed: r.real(0., 1.)?,
+                ..Default::default()
+            };
+            let cargo = r.real(0., 1.)?;
+            let trim = Trim {
+                riders: r.u8().filter(|&n| n <= 4)?,
+                inverted: r.bit()?,
+                recovering: r.bit()?,
+                ..trim
+            };
+            if (trim.inverted && (trim.recovering || fleet.options & vessel::CAPSIZE == 0))
+                || fleet.boats.contains_key(&key)
+            {
+                return None;
+            }
+            fleet.boats.insert(
+                key,
+                crate::craft::Boat {
+                    tank,
+                    cell,
+                    trim,
+                    last: step,
+                    cargo,
+                    net: None,
+                },
+            );
+        }
+        if !fleet.saved() {
+            return None;
         }
     }
     (r.0.is_empty() && s.pool.error() == 0).then_some(s)
@@ -816,6 +906,65 @@ impl Read<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn flooded_boat_keeps_its_water_and_orientation_and_returns_it_once() {
+        use crate::vessel::{CAPSIZE, FLOOD, Trim};
+        let mut a = running();
+        let key = 951u128;
+        a.pool.fleet.options |= CAPSIZE | FLOOD;
+        let before = a.pool.stored();
+        let c = &mut a.pool.cell[0];
+        c.fresh = c.mass;
+        c.mix.mud = 0.58;
+        let tank = Column {
+            mass: 740,
+            fresh: c.take(740),
+            mix: c.mix,
+            ..Default::default()
+        };
+        let b = crate::craft::Boat {
+            trim: Trim {
+                roll: 2.98,
+                inverted: true,
+                ..Default::default()
+            },
+            net: Some(3),
+            tank,
+            ..Default::default()
+        };
+        a.pool.fleet.boats.insert(key, b);
+        let data = save(&a);
+        assert!(data.starts_with(SAVE_BOATS));
+        let mut loaded = restore(&data).unwrap().pool;
+        assert_eq!(loaded.error(), 0);
+        assert_eq!(loaded.stored(), before);
+        let saved = &loaded.fleet.boats[&key];
+        assert_eq!(saved.net, None);
+        assert_eq!(saved.tank.fresh, 740);
+        assert_eq!(saved.tank.mix.mud, 0.58);
+        assert!(saved.trim.inverted && saved.trim.roll == 2.98);
+        // A fully blocked berth cannot silently delete the water.
+        for i in [0, 1, W] {
+            loaded.set_bed(i, MAX_BED);
+        }
+        loaded.step += 5;
+        loaded.leave_boats();
+        assert_eq!(loaded.fleet.stored(), 740);
+        assert_eq!(loaded.stored(), before);
+        loaded.set_bed(0, -3);
+        loaded.leave_boats();
+        loaded.leave_boats();
+        assert_eq!(loaded.fleet.stored(), 0);
+        assert_eq!(loaded.cell[0].fresh, 740);
+        assert_eq!(loaded.stored(), before);
+        for cut in [1, 7, 90] {
+            assert!(restore(&data[..data.len() - cut]).is_none());
+        }
+        let mut bad = data;
+        *bad.last_mut().unwrap() = 1;
+        assert!(restore(&bad).is_none(), "cannot recover and stay inverted");
+    }
 
     fn running() -> Shore {
         let mut pool = Pool::new(vec![

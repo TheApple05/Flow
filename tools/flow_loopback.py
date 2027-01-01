@@ -260,6 +260,11 @@ def main():
         parser.add_argument("--" + key, type=lambda p: Path(p).resolve())
     parser.add_argument("--port", type=int, default=46429)
     parser.add_argument(
+        "--boats",
+        action="store_true",
+        help="dedicated boat load, restart, capsize and recovery test",
+    )
+    parser.add_argument(
         "--permissions",
         action="store_true",
         help="demote and restore the second operator on a disposable showcase",
@@ -278,10 +283,16 @@ def main():
         parser.error("the dedicated test requires --server and --config")
     if args.permissions and not args.showcase:
         parser.error("--permissions requires --showcase")
+    if args.boats and (not args.showcase or args.lan or args.permissions):
+        parser.error("--boats requires a dedicated showcase without --permissions")
     report = prepare(args)
     try:
         if args.lan:
             lan(args, report)
+        elif args.boats:
+            from flow_boats import exercise as boats
+
+            boats(args, report, instance, connected)
         elif args.showcase:
             from flow_cove_server import exercise as visit
 

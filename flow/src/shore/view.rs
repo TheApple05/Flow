@@ -32,6 +32,9 @@ impl IPayloadHandler for Receive {
         _: &mut dyn IPayloadContext,
     ) -> Result<(), PayloadHandleError> {
         let fail = || PayloadHandleError::Failed("Invalid Flow shore message".into());
+        if let Some(valid) = super::hulls::accept(&bytes.0) {
+            return valid.then_some(()).ok_or_else(fail);
+        }
         if let Some(valid) = crate::wakes::consume(&bytes.0) {
             return valid.then_some(()).ok_or_else(fail);
         }
@@ -117,6 +120,7 @@ fn acoustics(p: &Picture) {
     crate::soundscape::shore([fall, surf, spray, bubbles]);
 }
 pub fn clear() {
+    super::hulls::clear();
     crate::soundscape::shore(Default::default());
     if let Ok(mut c) = CLIENT.lock() {
         c.frame = None;
@@ -143,6 +147,7 @@ pub fn pipelines(e: &mut RegisterRenderPipelinesEvent<'_>) {
     );
 }
 pub fn resolve(host: &dyn ClientHost) {
+    super::hulls::reset_models();
     let id = Identifier::parse(ID).expect("Flow shore id");
     if let Ok(mut c) = CLIENT.lock() {
         c.pipeline = host.render_assets().render_pipeline(&id).ok();
@@ -153,6 +158,7 @@ pub fn resolve(host: &dyn ClientHost) {
 }
 
 pub fn extend(h: &mut dyn ClientHost) {
+    super::hulls::prepare(h);
     use crate::api::{OPTICS, Optics};
     let Ok(mut client) = CLIENT.try_lock() else {
         return;
