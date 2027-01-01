@@ -10,7 +10,7 @@ This test used Horizon's command-line build and offscreen game controls. The fir
 
 ## What happened in the world
 
-I opened [the menu](reinstall-menu.png), checked the controls for Explore, Cinematic, Experiment, Benchmark, Developer and Water settings, then visited the pool. The camera faced the waterfall from `8.5 65 18.5` in clear weather at noon. One dark trunk appears suspended above the right bank. The terrain needs a closer inspection there. The client ran at 1024 × 576, capped at 24 FPS, with a seven-chunk view. These are gameplay checks only.
+I opened [the menu](reinstall-menu.png), checked the controls for Explore, Cinematic, Experiment, Benchmark, Developer and Water settings, then visited the pool. The camera faced the waterfall from `8.5 65 18.5` in clear weather at noon. A [closer look at the right bank](https://github.com/TheApple05/Flow/blob/fd712e699f66c319a891b14f17f89347a03fdb30/flow-proof/cove/river/tree.png) and a block survey on the following build confirmed that the dark oak at `14 67 7` rests on tuff. The client ran at 1024 × 576, capped at 24 FPS, with a seven-chunk view. These are gameplay checks only.
 
 The waterfall added 53,985 small units across 61 steps between samples. Both samples reported zero error. After leaving the game the [independent reader](../../../tools/flow_water_check.py) counted 14,149,735 units in the stopped save at step 1,279. Starting storage of 13,070,336 plus 1,131,915 from the fall and 11,385,028 from the sea, less 11,437,544 returned to the sea, gives the same total.
 

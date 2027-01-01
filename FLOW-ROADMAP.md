@@ -26,7 +26,7 @@ The public [first Cove release](https://github.com/TheApple05/Flow/releases/tag/
 
 ## Next playable goal
 
-**Current priority.** Repeat the following circuit on the new standalone build. The [released game](flow-proof/cove/motion/README.md) already demonstrates a moving waterfall and a playable dam. Recover old worlds, remove the visible vegetation boxes and measure the cost of the surface before promoting another build.
+**Current priority.** Repeat the following circuit on the new standalone build. The [released game](flow-proof/cove/motion/README.md) already demonstrates a moving waterfall and a playable dam. The [first upgrade and restore](flow-proof/cove/recovery/upgrade.md) passed. The [development client and two-player test](https://github.com/TheApple05/Flow/blob/fd712e699f66c319a891b14f17f89347a03fdb30/flow-proof/cove/river/README.md) removed the visible vegetation boxes and kept the gate totals through restart. Follow the [river development branch](https://github.com/TheApple05/Flow/tree/develop/river-life) for the next build. Fix the remaining waterline and lighting artifacts and measure frame times before promoting it.
 
 Start with one rock shelf, one section of the main fall, a tide pool and the exposed and sheltered sides of the same outcrop. Keep the old basin and village fixtures as controls.
 
@@ -43,6 +43,7 @@ The results below are attached to specific versions. [Original acceptance notes]
 
 | What ran | Observed result | Limit of the evidence |
 | --- | --- | --- |
+| [Upgrade and rollback](flow-proof/cove/recovery/upgrade.md) | The 0.1.0-alpha.3 spring and sealed side balanced on 0.2.0-alpha.1 and on a restored copy. All 26 backup files matched. | Removing Flow gave no warning and made no backup on this disabled save. Test dedicated removal and pending displacement separately. |
 | [Native package circuit](flow-proof/cove/native/README.md) | Nine destinations, both tours, both gates, four spring rates, bucket, silt and a 99-cell shelf cleared. The independent reader reconciled 13,799,506 units at shutdown. | Installed native game on nightly `66610a2`. Visible edges near the fall, rocks and submerged plants remain. |
 | [Portable recovery](flow-proof/cove/recovery/saved-water.json) | 2,054 steps, full spring rate after saturation, impact rose by 62.50 blocks and returned to the lower pool. | Stock Windows client. One saved patch on a new copy of the generated world. |
 | [Dedicated recovery](flow-proof/cove/recovery/two-players.json) | 14,140,819 units through restart and release. Two players confirmed both gates. Remote lab ticks, rejoin and visitor permissions passed. | Two local clients. Ocean closed for the tray measurement. Remote water here refers to the managed laboratory. |
@@ -105,7 +106,7 @@ The [seasonal spring branch](https://github.com/TheApple05/Flow/blob/dc89242fbf5
 
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |
-| [11 Persistent supplies](Flow.md#11-protect-the-supply-of-existing-flows) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/coverage.md#water-model) · [Legacy source migration](flow-proof/cove/unit-2676f81.txt#L7) | Test a natural spring, stream, river, cave flow, waterfall and player fountain through drought, diversion, damming, release and reload. Remove one protection independently. Confirm a drained pond stays empty. |
+| [11 Persistent supplies](Flow.md#11-protect-the-supply-of-existing-flows) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/coverage.md#water-model) · [Legacy source migration](flow-proof/cove/unit-2676f81.txt#L7) · [Live save](flow-proof/cove/recovery/upgrade.md) | Test a natural spring, stream, river, cave flow, waterfall and player fountain through drought, diversion, damming, release and reload. Remove one protection independently. Confirm a drained pond stays empty. |
 | [09 Small-scale water](Flow.md#09-water-smaller-than-a-block) | [Partial](flow-proof/cove/README.md#water-on-blocks) · [Roof drip](flow-proof/cove/unit-2676f81.txt#L38) | Let drops merge, run down a wall, cling to an edge, drip into a puddle and soak in or evaporate. Account for fractions retained, transferred and removed. |
 | [22 Block contacts](Flow.md#22-contact-with-minecraft-blocks) | [Partial](flow-proof/cove/README.md#water-on-blocks) · [Slab and stair](flow-proof/cove/unit-2676f81.txt#L5) | Route water through the open parts of stairs, slabs, a fence and waterlogged shapes. Compare glass, soil, rock and leaves through wetting and drying. Inspect the last wave mark. |
 | [10 Weather cycle](Flow.md#10-weather-and-the-water-cycle) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#bucket-freezing-held-water-and-groundwater) · [Meltwater accounting](flow-proof/cove/unit-2676f81.txt#L37) | Run rain, runoff, saturation, groundwater recharge, seepage, snowmelt, evaporation, freeze and thaw. Compare soils. Trigger temporary falls and flood a valley. Toggle flooding and drought separately. |
