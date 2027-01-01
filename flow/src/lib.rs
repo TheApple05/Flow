@@ -628,6 +628,9 @@ impl Hooks for FlowMod {
     fn client_block_changed(&self, _: &dyn ClientHost, e: &mut ClientBlockChangedEvent<'_>) {
         surface::invalidate(e.pos.x, e.pos.z);
     }
+    fn setting_changed(&self, h: &mut dyn ClientHost, e: &mut SettingChangedEvent<'_>) {
+        surface::controls::changed(h, e);
+    }
     fn client_setup(&self, h: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
         surface::resolve(h);
         shore::view::resolve(h);

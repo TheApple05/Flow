@@ -1,4 +1,5 @@
 //! Visuals read only the local client's loaded chunks. Works without a Flow server.
+pub(crate) mod controls;
 mod inland;
 use mod_api::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -34,6 +35,8 @@ const EFFECTS: [&str; 17] = [
 struct Settings {
     style: u8,
     quality: u8,
+    target: u8,
+    radius: u8,
     effects: [bool; EFFECTS.len()],
     volume: [u8; crate::soundscape::NAMES.len()],
 }
@@ -42,6 +45,8 @@ impl Default for Settings {
         Self {
             style: 1,
             quality: 0,
+            target: 60,
+            radius: 0,
             effects: [true; EFFECTS.len()],
             volume: [60, 55, 45, 30, 40, 25],
         }
@@ -64,6 +69,8 @@ impl Settings {
                     .position(|&s| s == if value == "medium" { "balanced" } else { value })?
                     as u8
             }
+            "target" => self.target = value.parse().ok().filter(|n| (20..=240).contains(n))?,
+            "radius" => self.radius = value.parse().ok().filter(|n| *n <= MAX_RADIUS as u8)?,
             _ if key.starts_with("level.") => {
                 let ix = crate::soundscape::NAMES
                     .iter()
@@ -88,12 +95,28 @@ impl Settings {
         }
         Some(settings)
     }
+    fn preset(bytes: &[u8]) -> Option<Self> {
+        // Import only known local options, once each. Parse the whole file
+        // before publishing anything, never as commands or world settings.
+        let s = Self::parse(bytes)?;
+        let mut names = std::collections::BTreeSet::new();
+        for line in std::str::from_utf8(bytes).ok()?.lines().map(str::trim) {
+            if !line.is_empty()
+                && !line.starts_with('#')
+                && !names.insert(line.split_once('=')?.0.trim())
+            {
+                return None;
+            }
+        }
+        (!names.is_empty()).then_some(s)
+    }
     fn text(self) -> String {
         use std::fmt::Write as _;
         let mut out = format!(
             "style={}\nquality={}\n",
             STYLES[self.style as usize], QUALITIES[self.quality as usize]
         );
+        let _ = writeln!(out, "target={}\nradius={}", self.target, self.radius);
         for (name, on) in EFFECTS.into_iter().zip(self.effects) {
             let _ = writeln!(out, "{name}={on}");
         }
@@ -103,6 +126,9 @@ impl Settings {
         out
     }
     fn radius(self, render_distance: i32, smooth: bool, particles: u8) -> i32 {
+        if self.radius != 0 {
+            return i32::from(self.radius);
+        }
         match self.quality {
             1 => 8,
             2 => 12,
@@ -119,13 +145,7 @@ fn config_path() -> ConfigPath {
     ConfigPath::new("flow/surface.cfg").expect("valid Flow settings path")
 }
 fn settings(client: &mut Client, h: &dyn ClientHost) -> Settings {
-    *client.settings.get_or_insert_with(|| {
-        h.config_files()
-            .read(&config_path())
-            .ok()
-            .and_then(|bytes| Settings::parse(&bytes))
-            .unwrap_or_default()
-    })
+    *client.settings.get_or_insert_with(|| controls::load(h))
 }
 
 pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
@@ -145,6 +165,8 @@ pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
         "flowstyle effect <name:word> <enabled:boolean>",
         "flowstyle volume <name:word> <percent:integer>",
         "flowstyle status",
+        "flowstyle export",
+        "flowstyle import",
         "flowstyle reset",
     ] {
         e.commands.push(Command::new(usage));
@@ -154,6 +176,9 @@ pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
 fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> String {
     let mut options = settings(client, host);
     let message = match cmd.literals.as_slice() {
+        [_, s] if s == "export" || s == "import" => {
+            return controls::share(client, host, s == "export");
+        }
         [_, s] if s == "status" => {
             let disabled = EFFECTS
                 .into_iter()
@@ -223,15 +248,41 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
     store_settings(client, host, options, message)
 }
 
+fn apply(client: &mut Client, options: Settings) {
+    let old = client.settings.replace(options).unwrap_or_default();
+    // Sliders should not erase a travelling wake or force remeshing.
+    if old.style != options.style
+        || old.quality != options.quality
+        || old.effects != options.effects
+        || old.radius != options.radius
+    {
+        client.scene.dirty = true;
+        if options.style == 0 {
+            client.scene = WaterScene::default();
+        }
+    }
+    client.scene.options = options;
+    ENABLED.store(options.style != 0, Ordering::Relaxed);
+}
+
+pub fn frame_target() -> u8 {
+    CLIENT
+        .try_lock()
+        .ok()
+        .and_then(|c| c.settings)
+        .unwrap_or_default()
+        .target
+}
+
 fn store_settings(
     client: &mut Client,
     host: &dyn ClientHost,
     options: Settings,
     message: String,
 ) -> String {
-    client.settings = Some(options);
-    client.scene = WaterScene::default();
-    ENABLED.store(options.style != 0, Ordering::Relaxed);
+    let old = settings(client, host);
+    options.sync(host, old);
+    apply(client, options);
     match host
         .config_files()
         .write(&config_path(), options.text().as_bytes())
@@ -252,6 +303,9 @@ pub fn selection() -> (&'static str, &'static str) {
 pub fn change(host: &dyn ClientHost, key: &str, value: &str) -> Option<String> {
     let mut client = CLIENT.try_lock().ok()?;
     let mut s = settings(&mut client, host);
+    if key == "preset" && matches!(value, "export" | "import") {
+        return Some(controls::share(&mut client, host, value == "export"));
+    }
     if key == "volume" {
         let ix = crate::soundscape::NAMES
             .iter()
@@ -573,6 +627,7 @@ pub fn visibility(h: &mut dyn ClientHost) {
     crate::terrain::sync(h, enabled, area.filter(|_| enabled));
 }
 pub fn register(r: &mut dyn Registrar) {
+    controls::register(r);
     let splash = r.particle_key("minecraft:splash");
     let bubble = r.particle_key("minecraft:bubble");
     if let Ok(mut client) = CLIENT.lock() {
@@ -981,6 +1036,12 @@ pub fn tick(host: &mut dyn ClientHost) {
     let Ok(mut client) = CLIENT.lock() else {
         return;
     };
+    // Client ticks also run in the main menu. Seed the native controls
+    // from an older local preset before the first world is opened.
+    if client.settings.is_none() && settings(&mut client, host).style == 0 {
+        ENABLED.store(false, Ordering::Relaxed);
+        return;
+    }
     let Some(player) = host.local_player() else {
         if client.scene.level.is_some() {
             client.scene = WaterScene::default();
@@ -1024,7 +1085,7 @@ pub fn tick(host: &mut dyn ClientHost) {
             level: Some(level),
             ..WaterScene::default()
         };
-    } else if now == scene.clock && style == scene.style {
+    } else if now == scene.clock && style == scene.style && !scene.dirty {
         return;
     }
     scene.clock = now;

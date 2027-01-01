@@ -107,6 +107,14 @@ pub fn observe(bytes: usize, cells: usize, drops: usize) {
         g.drops = drops;
     }
 }
+fn frame_budget(target: u8, limit: u32) -> f32 {
+    1000.
+        / f32::from(target.clamp(20, 240)).min(if (1..260).contains(&limit) {
+            limit as f32
+        } else {
+            240.
+        })
+}
 pub fn frame(h: &dyn ClientHost, e: &RenderLevelStageEvent<'_>) {
     if e.stage != RenderLevelStage::AfterLevel {
         return;
@@ -147,12 +155,15 @@ pub fn frame(h: &dyn ClientHost, e: &RenderLevelStageEvent<'_>) {
     }
     g.previous_check = Some(now);
     let ms = g.frames[..g.count].iter().sum::<f32>() / g.count as f32;
-    g.slow = if ms > 35. {
+    // Intervals include the game's limiter. A deliberately capped client
+    // can meet its own budget without being pushed onto Low forever.
+    let budget = frame_budget(surface::frame_target(), h.graphics_options().max_fps);
+    g.slow = if ms > budget * 1.25 {
         g.slow.saturating_add(1)
     } else {
         0
     };
-    g.fast = if ms < 22. {
+    g.fast = if ms < budget * 1.06 {
         g.fast.saturating_add(1)
     } else {
         0
@@ -190,10 +201,19 @@ pub fn open(h: &dyn ClientHost, e: &CommandEvent<'_>) -> bool {
     }
     true
 }
-fn layout([x, y, w, h]: [f32; 4]) -> [f32; 4] {
-    let width = (w - 10.).clamp(188., 264.);
+fn layout([x, y, w, h]: [f32; 4], page: Page) -> [f32; 4] {
+    let preview = matches!(
+        page,
+        Page::Water | Page::Optics | Page::Audio | Page::Contact | Page::Developer
+    ) && w >= 358.;
+    let width = (w - 10.).clamp(188., if preview { 232. } else { 264. });
     let height = (h - 8.).clamp(148., 204.);
-    [x + (w - width) * 0.5, y + (h - height) * 0.5, width, height]
+    [
+        x + if preview { 6. } else { (w - width) * 0.5 },
+        y + (h - height) * 0.5,
+        width,
+        height,
+    ]
 }
 type Button = (&'static str, &'static str);
 const HOME: &[Button] = &[
@@ -259,6 +279,8 @@ const AUDIO: &[Button] = &[
     ("volume/rainfall", "Rain"),
     ("reset", "Reset all"),
     ("water", "Appearance"),
+    ("preset/export", "Export preset"),
+    ("preset/import", "Import preset"),
 ];
 const OPTICS: &[Button] = &[
     ("toggle/foam", "Foam"),
@@ -282,6 +304,7 @@ const CONTACT: &[Button] = &[
     ("toggle/refraction", "Refraction"),
     ("toggle/optics", "Optics"),
     ("optics", "Back"),
+    ("settings", "All settings"),
 ];
 const DEVELOPER: &[Button] = &[("report", "Water balance"), ("region", "Region status")];
 
@@ -339,7 +362,7 @@ pub fn widgets(h: &dyn ClientHost, e: &mut ScreenWidgetsEvent<'_>) {
         return;
     }
     let Ok(g) = GUIDE.try_lock() else { return };
-    let [x, y, w, b] = layout(e.screen.rect);
+    let [x, y, w, b] = layout(e.screen.rect, g.page);
     let margin = 9.;
     let stride = (b - 68.) / 5.;
     let dx = (w - 2. * margin + 4.) * 0.5;
@@ -408,7 +431,7 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
     let Ok(g) = GUIDE.try_lock() else {
         return;
     };
-    let [x, y, w, b] = layout(e.screen.rect);
+    let [x, y, w, b] = layout(e.screen.rect, g.page);
     let d = &mut e.draw;
     d.fill_gradient([x, y, w, b], 0xee0d2633, 0xee07131d);
     d.fill([x, y, w, 1.], 0xff5bdece);
@@ -453,8 +476,23 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
             );
         }
         let ms = g.frames[..g.count].iter().sum::<f32>() / g.count.max(1) as f32;
+        let frame = ((e.screen.mouse[0] - x - 9.) / bar).floor();
+        let hover = frame >= 0.
+            && frame < g.count as f32
+            && (y + 36. ..=y + 36. + plot).contains(&e.screen.mouse[1]);
+        let stats = if hover {
+            let n = frame as usize;
+            d.fill(
+                [x + 9. + frame * bar, y + 36., bar.max(1.), plot],
+                0x99ffffff,
+            );
+            let v = g.frames[(g.next + 128 - g.count + n) % 128];
+            format!("Frame {}  ·  {v:.2} ms  ·  mean {ms:.1}", n + 1)
+        } else {
+            format!("Mean {ms:.1} ms  ·  {} frames", g.count)
+        };
         let lines = [
-            format!("Mean {ms:.1} ms  ·  {} frames", g.count),
+            stats,
             format!("{} wet cells  ·  {} parcels", g.wet, g.drops),
             format!("{} updates  ·  {} KiB received", g.updates, g.bytes / 1024),
         ];
@@ -556,6 +594,15 @@ pub fn tick(h: &mut dyn ClientHost) {
         return;
     }
     h.mod_screen_close(MOD);
+    if id == "settings" {
+        if !h.open_mod_settings(MOD) {
+            let _ = h.chat_line_tagged(
+                "guide",
+                Text::literal("Open Options > Mods > Flow > Config"),
+            );
+        }
+        return;
+    }
     if id == "benchmark"
         && let Ok(mut g) = GUIDE.lock()
     {
@@ -571,6 +618,22 @@ pub fn tick(h: &mut dyn ClientHost) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn preview_leaves_water_visible_and_small_screens_keep_the_full_dialog() {
+        for w in [320., 358., 426., 512., 684., 854.] {
+            let [x, y, a, b] = layout([0., 0., w, 240.], Page::Water);
+            assert!(x >= 0. && y >= 0. && x + a <= w && y + b <= 240.);
+            if w >= 358. {
+                assert!(w - x - a >= 120.);
+            } else {
+                assert_eq!(2. * x + a, w);
+            }
+        }
+        assert_eq!(frame_budget(120, 30), 1000. / 30.);
+        assert_eq!(frame_budget(60, 260), 1000. / 60.);
+        assert_eq!(frame_budget(144, 0), 1000. / 144.);
+    }
+
     #[test]
     fn widget_actions_have_bounded_command_vocabulary() {
         assert!(server_action("open").is_some());

@@ -105,6 +105,10 @@ For an elevated pool use `/flow shelf <min> <max>` with both opposite corners in
 
 ## Set your own view and sound
 
+**Development build 0.2.0-alpha.2** adds **Options → Mods → Flow → Config**. Choose a style there or open the field guide beside playing water. Auto targets 60 FPS initially and respects Horizon's own limit. The target is a budget for adjusting local detail. It never caps the game or changes simulation speed. The radius slider sets the nearby detail range in blocks. Leave it at zero to follow your quality preset. The sound sliders adjust six separate sources. Hover over the frame chart on the Developer page to read one interval.
+
+To share appearance and sound, use **Water settings → Details → Sound → Export preset** or `/flowstyle export`. This writes `config/flow/appearance.cfg` in your game folder, replacing any previous export. Copy it to the same location in another instance, then choose **Import preset** or run `/flowstyle import`. Keep your current preset elsewhere if you want to return to it. Import starts from defaults and accepts up to 2,048 bytes of local preferences. Unknown settings, repeated keys and invalid values leave the current appearance unchanged. Server rules, operator permissions and world data stay local to their world.
+
 Open `/flowmenu` and choose **Water settings**. Each client can use `/flowstyle smooth`, `realistic`, `voxel` or `off`. Use `/flowstyle quality` followed by `auto`, `potato`, `low`, `balanced`, `high` or `cinematic`. Check the shader and active options with `/flowstyle status`. Use `/flowstyle reset` to restore defaults. Switching graphics off leaves server water running.
 
 - `/flowstyle effect <name> true` or `false` controls `biome`, `depth`, `transparency`, `refraction`, `underwater`, `caustics`, `sediment`, `mud`, `algae`, `storms`, `foam`, `ripples`, `spray`, `bubbles`, `mist` or `wetness`.
