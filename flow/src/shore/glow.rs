@@ -32,7 +32,13 @@ fn excitation(
     // packet must not amplify a slow change in speed into an impact.
     let dv = [0, 1].map(|i| c.velocity[i] - b.velocity[i]);
     let acceleration = dv[0].hypot(dv[1]) / interval.max(0.10);
-    let impulse = ((acceleration - 2.8) * 0.25).clamp(0., 1.);
+    // A wave can reverse its current without breaking. A low-speed
+    // reversal produces a large acceleration but little new agitation.
+    // Weight the impulse by the speed of the faster sample. Breaking
+    // bubbles still trigger a flash in otherwise motionless water.
+    let speed = |v: [f32; 2]| v[0].hypot(v[1]);
+    let activity = speed(c.velocity).max(speed(b.velocity)).min(1.);
+    let impulse = ((acceleration * activity - 2.8) * 0.25).clamp(0., 1.);
     let bubbles = ((c.foam - b.foam - 0.055) * 2.4).clamp(0., 1.);
     let start = impulse * impulse + bubbles * bubbles;
     let water = (1. - c.fresh) * (1. - pollution) * (1. - c.mud);
@@ -124,6 +130,15 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(excitation(c, Some(c), living, 20., 0.15), 0.);
+        let quiet = Sample {
+            velocity: [-0.38, 0.],
+            ..c
+        };
+        let reverse = Sample {
+            velocity: [0.38, 0.],
+            ..c
+        };
+        assert_eq!(excitation(reverse, Some(quiet), living, 20., 0.15), 0.);
         let old = c;
         c.velocity[0] += 1.;
         c.foam = 0.22;

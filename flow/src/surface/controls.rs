@@ -227,7 +227,8 @@ mod tests {
         a.radius = 9;
         a.target = 144;
         a.drift = 0;
-        a.effects.fill(false);
+        // Include opt-in controls such as droplets as well as the default-on effects.
+        a.effects = a.effects.map(|enabled| !enabled);
         a.volume.fill(17);
         let mut b = Settings::default();
         let mut count = 0;

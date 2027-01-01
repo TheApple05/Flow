@@ -169,7 +169,7 @@ def ridge(c, report, frames=None):
                 if e["event"] == "chat" and "disabled effects" in e["text"]
             ]
             row = status(c, travelling=True)
-            lod = c.call("state").get("lod", {})
+            lod = c.call("status").get("lod", {})
             observations.append({
                 "client": lines, "server": row,
                 "terrain": {k: lod.get(k) for k in (

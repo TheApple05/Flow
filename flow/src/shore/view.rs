@@ -231,7 +231,10 @@ pub fn status() -> String {
     }
     let stream = if !f.now.distant {
         "local"
-    } else if c.terrain.is_some_and(|site| site.visible(&f.now)) {
+    } else if c.terrain.is_some_and(|site| {
+        site.visible(&f.now)
+            || (site.needs_depth(&f.now) && c.replacement.is_none() && c.pipeline.is_some())
+    }) {
         "ridge"
     } else {
         "pending"
@@ -241,7 +244,19 @@ pub fn status() -> String {
     let coverage = c
         .terrain
         .filter(|_| f.now.distant)
-        .map(|site| format!(" pool_y={:?} crest_y={:?}", site.pool, site.crest))
+        .map(|site| {
+            let support = if site.needs_depth(&f.now) {
+                "depth"
+            } else if site.retained {
+                "tile"
+            } else {
+                "surface"
+            };
+            format!(
+                " pool_y={:?} crest_y={:?} support={support}",
+                site.pool, site.crest
+            )
+        })
         .unwrap_or_default();
     format!(
         "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} {motion}{coverage}",
@@ -255,6 +270,7 @@ struct Support {
     step: u64,
     pool: Option<i32>,
     crest: Option<i32>,
+    retained: bool,
 }
 
 impl Support {
@@ -265,6 +281,57 @@ impl Support {
             && p.mouth
                 .is_none_or(|[_, y, _]| self.crest.is_some_and(|h| h >= b + y as i32 - 16))
     }
+
+    fn needs_depth(self, p: &Picture) -> bool {
+        self.origin == p.origin
+            && self.pool.is_some_and(|y| y >= p.origin[1] - 20)
+            && p.mouth.is_some()
+            && self.crest.is_none()
+    }
+}
+
+// The CPU surface cache and the tile material runs have independent
+// lifetimes. Consult the latter only when all crest samples were missing.
+// Work in exact signed tile coordinates, including just west/north of zero.
+fn retained_cell((x, z): (i32, i32), level: u8) -> ((i32, i32, u8), usize) {
+    let u = x.div_euclid(1 << level);
+    let v = z.div_euclid(1 << level);
+    (
+        (u.div_euclid(16), v.div_euclid(16), level),
+        (v.rem_euclid(16) * 16 + u.rem_euclid(16)) as usize,
+    )
+}
+
+fn retained_crest(h: &dyn ClientHost, banks: &[(i32, i32)]) -> Option<i32> {
+    let mut cells = std::collections::BTreeMap::<_, Vec<usize>>::new();
+    for &bank in banks {
+        for level in 0..=4 {
+            let (key, i) = retained_cell(bank, level);
+            cells.entry(key).or_default().push(i);
+        }
+    }
+    let keys: Vec<_> = cells.keys().copied().collect();
+    let data = h.client_lod_columns(&keys).ok()?;
+    // Prefer the finest available material. A stale coarse mountain
+    // must not override a valley already resolved at a finer level.
+    let mut best: Option<(u8, i32)> = None;
+    for ((key, indices), tile) in cells.into_iter().zip(data) {
+        let Some(tile) = tile else { continue };
+        if tile.cell_width != 1 << key.2 {
+            continue;
+        }
+        for i in indices {
+            if let Some(Some(span)) = tile.columns.get(i) {
+                let top = i32::from(span.top_y);
+                best = Some(match best {
+                    Some((level, y)) if level < key.2 => (level, y),
+                    Some((level, y)) if level == key.2 => (level, y.max(top)),
+                    _ => (key.2, top),
+                });
+            }
+        }
+    }
+    best.map(|(_, y)| y)
 }
 
 // Far tiles can describe the unedited generator. Require a pool and a
@@ -305,11 +372,19 @@ fn covered(h: &dyn ClientHost, p: &Picture) -> Support {
                     .map(|s| s.height.max(s.water.unwrap_or(s.height)))
             })
     };
+    let pool = top(0);
+    let crest = (1..sites.len()).filter_map(top).max();
+    let tile = if crest.is_none() && pool.is_some() && p.mouth.is_some() {
+        retained_crest(h, &sites[1..])
+    } else {
+        None
+    };
     Support {
         origin: p.origin,
         step: p.step,
-        pool: top(0),
-        crest: (1..sites.len()).filter_map(top).max(),
+        pool,
+        crest: crest.or(tile),
+        retained: tile.is_some(),
     }
 }
 
@@ -663,6 +738,7 @@ struct Mesh {
 #[derive(Clone, Copy)]
 struct Material {
     optics: bool,
+    depth_guard: bool,
     origin: [f64; 3],
     eye: [f64; 3],
     style: u8,
@@ -726,7 +802,9 @@ impl Material {
             } else {
                 0
             };
-        let time = (self.sun * 1023.).round() + 1024. * (self.storm * 7.).round();
+        let time = (self.sun * 1023.).round()
+            + 1024. * (self.storm * 7.).round()
+            + if self.depth_guard { 8192. } else { 0. };
         let tex = uv.map(|[u, v]| [u + 64. * flags as f32, v + 64. * time]);
         PipelineQuad::new(vertex, tex, color)
     }
@@ -1727,10 +1805,14 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     let elapsed = f.at.elapsed().as_secs_f32();
     let eye = e.view.camera;
     let limit = if f.now.distant { 1088. } else { 300. };
+    // Only the built-in shader implements the per-fragment terrain test.
+    let depth_guard = f.now.distant
+        && replacement.is_none()
+        && terrain.is_some_and(|site| site.needs_depth(&f.now));
     if (!f.frozen && elapsed > 4.)
         || (eye[0] - f64::from(x)).abs() > limit
         || (eye[2] - f64::from(z)).abs() > limit
-        || (f.now.distant && !terrain.is_some_and(|site| site.visible(&f.now)))
+        || (f.now.distant && !depth_guard && !terrain.is_some_and(|site| site.visible(&f.now)))
     {
         let _ = crate::surface::shoreline(None);
         return;
@@ -1754,6 +1836,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     }
     let mat = Material {
         optics: enabled,
+        depth_guard,
         origin: f.now.origin.map(f64::from),
         foam: optics.as_ref().map_or(1., |m| m.foam),
         lit_mist: f
@@ -2128,6 +2211,7 @@ mod tests {
         };
         let mat = Material {
             optics: true,
+            depth_guard: false,
             origin: f.now.origin.map(f64::from),
             eye: [3., 70., 2.],
             style: 1,
@@ -2369,6 +2453,21 @@ mod tests {
     }
 
     #[test]
+    fn retained_tile_and_guard_do_not_alias_negative_cells_or_weather() {
+        assert_eq!(retained_cell((-1, -1), 0), ((-1, -1, 0), 255));
+        assert_eq!(retained_cell((-33, 31), 1), ((-2, 0, 1), 255));
+        assert_eq!(retained_cell((256, -256), 4), ((1, -1, 4), 0));
+        let (_, mut mat) = water_scene();
+        mat.sun = 1.;
+        mat.storm = 1.;
+        let packet = |m: Material| m.packed([[0.; 3]; 4], [[1., 3.]; 4], 0, 0).uv[0][1] as u32;
+        let base = packet(mat);
+        mat.depth_guard = true;
+        assert_eq!(base, 8191 * 64 + 3);
+        assert_eq!(packet(mat), base | (8192 * 64));
+    }
+
+    #[test]
     fn distant_water_needs_the_actual_bay_and_a_crest_close_to_the_mouth() {
         let (mut f, _) = water_scene();
         f.now.origin = [-16, 63, -12];
@@ -2382,15 +2481,25 @@ mod tests {
             step: 1,
             pool: None,
             crest: Some(175),
+            retained: false,
         };
         assert!(!site.visible(&f.now));
         site.pool = Some(63);
         assert!(site.visible(&f.now));
         site.crest = Some(158);
         assert!(!site.visible(&f.now));
+        assert!(!site.needs_depth(&f.now));
         site.crest = None;
         assert!(!site.visible(&f.now));
+        assert!(site.needs_depth(&f.now));
+        site.origin[2] += 1;
+        assert!(!site.needs_depth(&f.now));
+        site.origin[2] -= 1;
+        site.pool = None;
+        assert!(!site.needs_depth(&f.now));
+        site.pool = Some(63);
         f.now.mouth = None;
+        assert!(!site.needs_depth(&f.now));
         assert_eq!(sites(&f.now), vec![(0, 8)]);
         assert!(site.visible(&f.now));
         site.origin[0] += 1;

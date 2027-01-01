@@ -213,3 +213,15 @@ On alpha.14 the client and dedicated build of Horizon 0632bb9 recorded the same 
 The mean forward speed with drag was 91.42% of the mean without it. No server push was observed. The earlier stalled walk did not recur. In a separate run, the walker emerged, took 13 strides, shed five drops and left a print. The last carried water returned to the pool ledger. On dry ground both movement coefficients fell to zero. In water, iron armor increased the measured displaced volume from about 253 to 299 liters. Switching the effects off cleared carried water. All 2,379,776 units remained accounted for. Repeat with a remote swimmer before declaring multiplayer prediction verified.
 
 In the [ordinary water control](plain43.json) the wider bare area eliminated the six stray leaves. With a canopy it reached 26, as did the [detailed shore](drift43.json). Both showed three at reduced density and none with drifting detail off or on Potato. These earlier runs use the alpha.8 package.
+
+## Returning to the cove
+
+Two short runs on stock 0632bb9 and Flow alpha.14 started with the same released save. On the [resident route](resident44.json) every shore step was local. On the [expedition](away44.json) 682 steps ran remotely. That count stopped on return and stayed at 682 after a save, restart and another walk. The spring supplied 885 units per step and the ledger balanced on both runs. These are short travel checks. The player returned at different ticks, so total feed and stored water cannot be compared directly.
+
+The [alpha.14 ridge flight](ridge44.json) failed the second distant view. At [Z 259](edge44.png) the pool and crest were present and Flow submitted 661 quads. At [Z 340](high44.png) the cliff was visible. The client reported a pool at Y 64, no crest height and zero quads for all 12 observations from step 371 through 791. The terrain counters in this older report are null because the harness looked in `state`. Later runs read `status`. A packet counter alone cannot establish that water appeared on screen.
+
+The same canopy fixture on [alpha.11](shade41.json) and [alpha.14](shade44.json) went from zero drifters on bare ground to 26 under leaves. Both reached five rings, showed three drifters at reduced density and cleared them with the effect disabled or Potato selected. Each retained all 3,551,232 units.
+
+## Findings before the next build
+
+The alpha.19 SDK run passed 239 tests and failed two, with one ignored. The settings round trip exercised only 28 of 29 controls because it left the new opt-in camera drops at their default. A single splash also excited too much glowing water late in a closed-basin test. The next candidate reverses every effect for the setting round trip and weights acceleration by speed in the glow model. The original late-life limits stay in place. No alpha.19 binary was published.

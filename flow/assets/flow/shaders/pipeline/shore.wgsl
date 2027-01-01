@@ -33,7 +33,7 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let cube=style==3u;
     let real=style==2u;
     let phase=f32(bits.y&1023u)*(6.2831853/1024.0);
-    let storm=f32(bits.y>>10u)/7.0;
+    let storm=f32((bits.y>>10u)&7u)/7.0;
     let sun=normalize(vec3<f32>(cos(phase),sin(phase),-0.105));
     let noon=smoothstep(-0.12,0.35,sun.y);
     let dawn=(1.0-smoothstep(0.0,0.38,abs(sun.y)))*0.82;
@@ -49,6 +49,9 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let plane=cross(dpdx(input.position),dpdy(input.position));
     let normal=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
     let geom=select(normal,-normal,normal.y<0.0);
+    // When only the pool has CPU coverage, require a nearby opaque
+    // backdrop along each ray. Sky and bare ocean cannot carry a fall.
+    if (bits.y&8192u)!=0u && depth>32.0 {discard;}
     // The same vertices, projected with a single fixed light. The
     // diagnostic has no time-varying color, sky, mist, foam or noise.
     if style==0u {
