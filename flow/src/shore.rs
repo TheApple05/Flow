@@ -280,7 +280,7 @@ impl Shore {
             "active"
         };
         format!(
-            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={} shelves={} perched={} remote_steps={} mapped={} ridge_bytes={} ridge_updates={}",
+            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={} shelves={} perched={} remote_steps={} mapped={} ridge_bytes={} ridge_updates={} coating={} strides={} strokes={} drips={} prints={}",
             p.step,
             p.stored(),
             f.start,
@@ -313,7 +313,12 @@ impl Shore {
             self.relief.ticks,
             u8::from(self.relief.ready()),
             self.ridge_bytes,
-            self.ridge_updates
+            self.ridge_updates,
+            p.trails.stored(),
+            p.trails.steps,
+            p.trails.strokes,
+            p.trails.drops,
+            p.trails.prints
         )
     }
     pub(crate) fn write(&self, h: &dyn ServerHost) -> bool {
@@ -445,6 +450,9 @@ impl Shore {
                     "Stop the feed and drain the elevated pools or remove their floors first",
                 );
             }
+            if old.pool.trails.stored() > 0 {
+                return Err("Step out and let the water drain from wet bodies first");
+            }
             if !old.pool.held.is_empty() {
                 return Err("Release retained water before ending simulation");
             }
@@ -503,7 +511,18 @@ impl Shore {
                 let Some(CommandArgumentValue::Boolean(on)) = cmd.argument("enabled") else {
                     return Err("Expected true or false");
                 };
-                if !s.pool.fleet.switch(name, *on) {
+                if matches!(name.as_str(), "trails" | "drag") {
+                    let inverse = if name == "trails" {
+                        crate::waders::NO_TRAILS
+                    } else {
+                        crate::waders::NO_DRAG
+                    };
+                    if *on {
+                        s.effects &= !inverse;
+                    } else {
+                        s.effects |= inverse;
+                    }
+                } else if !s.pool.fleet.switch(name, *on) {
                     let bit = match name.as_str() {
                         "rain" => crate::cycle::RAIN,
                         "blast" => crate::surge::SURGE,
@@ -511,13 +530,14 @@ impl Shore {
                         "snowmelt" => crate::cycle::SNOWMELT,
                         "freeze" => crate::frost::FREEZE,
                         "evaporation" => crate::cycle::EVAPORATION,
+                        "gear" => crate::waders::GEAR,
                         "currents" => crate::forces::CURRENTS,
                         "boats" => crate::forces::BOATS,
                         "float" => crate::forces::FLOAT,
                         "sink" => crate::forces::SINK,
                         _ => {
                             return Err(
-                                "Choose currents, boats, rocking, capsize, flooding, sinking, float, sink, rain, evaporation, groundwater, snowmelt, blast or freeze",
+                                "Choose currents, drag, gear, trails, boats, rocking, capsize, flooding, sinking, float, sink, rain, evaporation, groundwater, snowmelt, blast or freeze",
                             );
                         }
                     };
@@ -671,7 +691,10 @@ impl Shore {
             c.occupied = 0.;
         }
         let [x, y, z] = self.origin.map(f64::from);
-        let highest = y + f64::from(self.pool.high_water());
+        let mut highest = y + f64::from(self.pool.high_water());
+        if self.pool.trails.stored() > 0 {
+            highest = highest.max(y + f64::from(MAX_BED + 2));
+        }
         let Some(list) =
             level.entities_in(h, [x, y - 8., z], [x + W as f64, highest, z + H as f64])
         else {
@@ -718,14 +741,74 @@ impl Shore {
                 y
             };
             let depth = bottom + f64::from(c.altitude()) - lo[1];
-            if c.mass < UNIT / 32 || depth < -0.1 || hi[1] < bottom + f64::from(c.bed) {
+            let submerged =
+                c.mass >= UNIT / 32 && depth >= -0.1 && hi[1] >= bottom + f64::from(c.bed);
+            let area = ((hi[0] - lo[0]) * (hi[2] - lo[2])).clamp(0.05, 6.);
+            let height = (hi[1] - lo[1]).clamp(0.05, 8.) as f32;
+            let mut load = 0.;
+            if !boat
+                && !drop
+                && shelf.is_none()
+                && id != "minecraft:armor_stand"
+                && (submerged || self.pool.trails.active(e.id()))
+                && let Some(living) = h.living(e)
+                && !living
+                    .player(h)
+                    .and_then(|p| p.abilities(h))
+                    .is_some_and(|a| a.flying)
+            {
+                if self.effects & crate::waders::GEAR != 0 {
+                    use EquipmentSlot::{Body, Chest, Feet, Head, Legs};
+                    for (slot, scale) in [
+                        (Feet, 0.14),
+                        (Legs, 0.27),
+                        (Chest, 0.42),
+                        (Head, 0.17),
+                        (Body, 0.66),
+                    ] {
+                        if let Some(item) = living.equipment(h, slot) {
+                            load += crate::waders::weight(&item.item().id(h)) * scale;
+                        }
+                    }
+                    load = load.min(1.5);
+                }
+                if self.effects & crate::waders::NO_TRAILS == 0 {
+                    self.pool.wade(crate::waders::Contact {
+                        key: e.id(),
+                        pos: [x0 as f32, feet[1], z0 as f32],
+                        velocity: vel,
+                        height,
+                        area: area as f32,
+                        depth: if submerged { depth as f32 } else { 0. },
+                        load,
+                        grounded: e.on_ground(h).unwrap_or(false),
+                    });
+                }
+                if submerged && (self.effects & crate::waders::NO_DRAG == 0 || load > 0.) {
+                    let dragging = self.effects & crate::waders::NO_DRAG == 0;
+                    let delta = crate::waders::drag(
+                        if dragging { vel } else { [0.; 3] },
+                        if dragging && currents {
+                            c.velocity()
+                        } else {
+                            [0.; 2]
+                        },
+                        depth as f32,
+                        height,
+                        load,
+                    );
+                    for (value, delta) in push.iter_mut().zip(delta) {
+                        *value += delta;
+                    }
+                }
+            }
+            if !submerged {
                 if push.iter().any(|d| d.abs() > 0.0005) && e.push(h, push) {
                     self.wake += 1;
                 }
                 continue;
             }
             let velocity = c.velocity();
-            let area = ((hi[0] - lo[0]) * (hi[2] - lo[2])).clamp(0.05, 6.);
             let occupants = if boat {
                 e.passengers(h).map_or(0, |v| v.len().min(4))
             } else {
@@ -757,7 +840,7 @@ impl Shore {
             } else if drop {
                 0.29
             } else {
-                0.39
+                0.39 + 0.072 * load
             };
             let moved = if shelf.is_some() {
                 self.pool.stir_ledge(at, vel, area as f32);
@@ -766,7 +849,8 @@ impl Shore {
                 self.pool.occupy(feet, local(hi), shape)
             };
             if moved > 0. && v[1] < -0.15 && depth < (hi[1] - lo[1]).max(0.22) {
-                self.pool.impact_spray(i, (-v[1]) as f32, area as f32);
+                self.pool
+                    .impact_spray(i, (-v[1]) as f32, area as f32 * (1. + load * 0.5));
             }
             let speed = (v[0].hypot(v[2]) + 0.7 * v[1].abs()).min(1.);
             if shelf.is_none() && speed > 0.035 && self.pool.step.is_multiple_of(2) {

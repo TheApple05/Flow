@@ -6,7 +6,7 @@ Follow the river over a 112-block fall. You can swim behind the water, change it
 
 ## Open the world
 
-1. Use the gameplay build of Flow **0.2.0-alpha.1** with its matching Horizon build. This is a development version. Earlier packages and the client-only Visuals edition cannot run the showcase.
+1. Use a matching gameplay build and world. This branch targets **0.2.0-alpha.3** and is still in development. Keep the original world archive and begin with a fresh copy. Earlier packages and the client-only Visuals edition cannot run the showcase.
 2. With the game stopped, extract `CascadeCove.zip` into the instance's `saves` folder. Check that the path ends in `saves/CascadeCove/level.dat`. Keep the `horizon-mod-data` folder inside that same save. Give an existing copy a different name first.
 3. Load Cascade Cove in singleplayer. In multiplayer the server needs the world and every participant needs the matching gameplay mod. Use operator permissions for the experiment controls.
 4. Open chat and enter `/flowmenu`. Choose **Explore** to start on the deck. The first water takes several seconds to fall from the lip. Use **Travel** to look around in Spectator. Return with **Back to deck**.

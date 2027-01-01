@@ -32,6 +32,7 @@ mod surge;
 mod survey;
 mod terrain;
 mod vessel;
+mod waders;
 mod wakes;
 mod world;
 use hydraulics::Pos;

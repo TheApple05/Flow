@@ -116,6 +116,8 @@ For each run, record starting and ending storage, inputs, outputs, held volume a
 
 ## M3 Gameplay and appearance
 
+The [shore contact experiment](flow/src/waders.rs) spends real water on drips and prints. It adds [world controls](FLOW-GUIDE.md#walk-out-onto-a-dry-bank) for drag, equipment and trails. The SDK type check passed. The walking, swimming, gear and saved-film tests still need to run. This is later work than the first two Cove packages.
+
 Finish the interactions together in Cascade Cove. Repeat them in the connected sites and in ordinary worlds. Save matching cameras at the shore, near the bed, behind the falls, on a boat and high above the coast. Compare real-time footage with stock and the [reference scenes](Flow.md#development-and-delivery). Mark different terrain, camera, speed or lighting explicitly. Include sound. A still cannot demonstrate a wake or the lifetime of foam.
 
 ### Motion and environment
@@ -149,7 +151,7 @@ The [isolated drop and impulse checks](flow-proof/cove/forcing.md) measured land
 
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |
-| [15 Bodies and items](Flow.md#15-players-mobs-and-items) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#public-download-verification) · [Body crosses a jet](flow-proof/cove/unit-2676f81.txt#L67) | Compare footsteps, swimming strokes, dives from two heights, mobs of different sizes and loads, iron and feathers. Test water shed on exit, wet gear, currents, wave lift, beaching, drag, undertow, drowning and blast pressure independently. |
+| [15 Bodies and items](Flow.md#15-players-mobs-and-items) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#public-download-verification) · [Body crosses a jet](flow-proof/cove/unit-2676f81.txt#L67) · [Wet bank trial](tools/flow_waders.py) | Compare footsteps, swimming strokes, dives from two heights, mobs of different sizes and loads, iron and feathers. Test water shed on exit, wet gear, currents, wave lift, beaching, drag, undertow, drowning and blast pressure independently. |
 | [16 Watercraft](Flow.md#16-boats-and-larger-vessels) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/alpha3/README.md#open-the-dam) · [Hull response](flow-proof/cove/unit-2676f81.txt#L43) | Steer, paddle, board, load cargo, surf, take water, spin, invert, right and recover a hull. Verify draft, bow wave, wake and both clients' view of passengers. Switch rocking, flooding, capsize and sinking separately. |
 | [32 Configuration](Flow.md#32-settings-diagnostics-and-sharing) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/coverage.md#gameplay-and-rendering) · [World settings](flow-proof/cove/unit-2676f81.txt#L78) | Change an effect in the live preview, edit physics as owner, inspect a source and drainage route, view performance, export, import and reset. Reject unauthorized edits, including via presets. |
 | [33 Interface](Flow.md#33-interface-design) | [Partial](flow-proof/cove/native/tour.json) · [Guide](flow-proof/cove/native/home.png) · [Native settings](flow/src/surface/controls.rs) | Have a new player choose a style through Horizon settings. Use the advanced graphs and collapsible tools to diagnose a flow. Return to a clear view with overlays hidden. |

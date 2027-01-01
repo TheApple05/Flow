@@ -1,6 +1,8 @@
 # Try Flow on a disposable world
 
-**Cascade Cove · 0.2.0-alpha.1 candidate** · [Build evidence](flow-proof/cove/README.md) · [Tested versions](flow-proof/cove/recovery/compatibility.md) · [Try the optional world](FLOW-SHOWCASE.md) · [Previous release and instructions](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3)
+**Cascade Cove · 0.2.0-alpha.3 in development** · [Build evidence](flow-proof/cove/README.md) · [Tested versions](flow-proof/cove/recovery/compatibility.md) · [Try the optional world](FLOW-SHOWCASE.md) · [Previous release and instructions](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3)
+
+The links below describe the first Cove package. This branch adds later experiments. Use matching client and server versions. Keep saves and profiles separate for each build.
 
 Flow changes water in the Overworld. In an ordinary world you choose where physics starts. The optional Cascade Cove world starts with working water, two gates and a field guide. No showcase download is required for ordinary play.
 
@@ -102,6 +104,20 @@ In a separate, loaded test area with no active basin or automatic simulation, us
 Read `/flow surf` for the balance, `/flow phases` for film, soil, groundwater, snow, slush, ice, vapor and hanging drops, and `/flow composition <pos>` for a water sample. Shore measurements use **4,096 units per block**. Regional measurements use **eight**. See [Cascade Cove](FLOW-SHOWCASE.md) for currents, brushes, weather, wave events, waterfall controls and the nine-site route.
 
 For an elevated pool use `/flow shelf <min> <max>` with both opposite corners in increasing coordinate order. In Cascade Cove, `/flow shelf -4 126 -9 4 126 -3` measures the inside of the test tray. It counts only water resting on supports in the inclusive box. The `perched` reading from `/flow surf` covers the entire cliff.
+
+### Walk out onto a dry bank
+
+On the development build, wade into shallow water, swim into the current, then step out and keep walking. The server counts strides and swimming strokes separately. Each wet body carries up to 24 of the shore's 4,096 units per block. A drop from a sleeve or water deposited by a foot spends one of those units.
+
+| Owner command | Default | What to watch |
+| --- | --- | --- |
+| `/flow shoreeffect trails true` | On | Strides, swimming pulses, retained film and water shed on dry ground |
+| `/flow shoreeffect drag true` | On | Resistance to movement relative to the local current |
+| `/flow shoreeffect gear true` | Off | Heavier equipment increases displacement, retained water and downward force |
+
+Substitute `false` to disable one effect. Use `/flow surf` to read `coating`, `strides`, `strokes`, `drips` and `prints`. The first is the amount still on bodies. The others count events since the patch loaded. A teleported or departing swimmer releases the remaining water at the previous contact. Saving queues it there for the next load. Temporary motion history stays out of the save.
+
+If a mob stays in the pool while you prepare to release the shore, turn trails off and wait for the retained water to clear. This experiment wets the bank at block scale. It does not change the player's clothing texture.
 
 ## Set your own view and sound
 

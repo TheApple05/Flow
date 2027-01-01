@@ -99,6 +99,7 @@ pub struct Ledger {
 #[derive(Clone)]
 pub struct Pool {
     pub fleet: crate::craft::Fleet,
+    pub trails: crate::waders::Trails,
     pub tuning: crate::forcing::Tuning,
     pub cell: Vec<Column>,
     pub air: Vec<Drop>,
@@ -127,6 +128,7 @@ impl Pool {
         assert_eq!(cell.len(), N);
         Self {
             fleet: Default::default(),
+            trails: Default::default(),
             tuning: Default::default(),
             flow: Ledger {
                 start: cell
@@ -156,6 +158,7 @@ impl Pool {
             + self.air.iter().map(|d| i64::from(d.mass)).sum::<i64>()
             + self.perched()
             + self.fleet.stored()
+            + self.trails.stored()
             + self.held.iter().map(|r| i64::from(r.1)).sum::<i64>()
     }
     /// An absent end means a deliberate external source or sink. A pump
@@ -205,13 +208,7 @@ impl Pool {
         let n = moved.min(c.mass);
         if n > 0 {
             let f = c.take(n);
-            if let Some(prev) = self.held.iter_mut().find(|p| p.0 == i) {
-                prev.1 += n;
-                prev.2 += f;
-                prev.3.mix(c.mix, n as f32 / prev.1 as f32);
-            } else {
-                self.held.push((i, n, f, c.mix));
-            }
+            crate::waders::hold(&mut self.held, (i, n, f, c.mix));
             c.foam = 1.;
         }
         c.bed = height;
@@ -718,6 +715,7 @@ impl Pool {
         crate::film::advance(self, 0);
     }
     pub fn tick_with(&mut self, mut solid: impl FnMut([i32; 3]) -> bool) {
+        self.trails.finish(self.step, &mut self.held);
         self.step = self.step.wrapping_add(1);
         self.release();
         self.edges();

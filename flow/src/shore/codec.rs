@@ -78,7 +78,10 @@ macro_rules! put {
 
 pub(super) fn save(s: &Shore) -> Vec<u8> {
     let p = &s.pool;
-    let mut out = Vec::with_capacity(256 + N * 94 + p.air.len() * 71 + p.held.len() * 46);
+    // An offline body has no reliable entity handle. Queue any coating at
+    // its last contact exactly once, using the existing displacement format.
+    let held = p.trails.for_save(&p.held);
+    let mut out = Vec::with_capacity(256 + N * 94 + p.air.len() * 71 + held.len() * 46);
     let boats = p.fleet.saved();
     if s.relief.ready() || s.relief.ticks != 0 {
         out.extend_from_slice(SAVE_MAP);
@@ -144,8 +147,8 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
         }
         put!(out, d.mass, d.fresh, d.age, d.lane);
     }
-    put!(out, p.held.len() as u16);
-    for &(i, n, f, _) in &p.held {
+    put!(out, held.len() as u16);
+    for &(i, n, f, _) in held.iter() {
         put!(out, i as u16, n, f);
     }
     put!(out, s.offset as u16, s.dirty.len() as u16);
@@ -176,12 +179,7 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
             put!(out, x);
         }
     }
-    for sample in p
-        .air
-        .iter()
-        .map(|d| d.mix)
-        .chain(p.held.iter().map(|v| v.3))
-    {
+    for sample in p.air.iter().map(|d| d.mix).chain(held.iter().map(|v| v.3)) {
         for x in sample.values() {
             put!(out, x);
         }
@@ -388,6 +386,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     }
     let pool = Pool {
         fleet: Default::default(),
+        trails: Default::default(),
         tuning: Default::default(),
         ledges: BTreeMap::new(),
         cell,
@@ -1141,6 +1140,56 @@ impl Read<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn wet_coats_join_saved_displacement_without_saving_actor_handles() {
+        let mut s = Shore::new(
+            [0, 64, 0],
+            Pool::new(vec![
+                Column {
+                    mass: UNIT,
+                    fresh: UNIT / 2,
+                    ..Default::default()
+                };
+                N
+            ]),
+        );
+        let i = W + 2;
+        s.pool.cell[i].mix.mud = 0.42;
+        let take = s.pool.cell[i].take(8);
+        s.pool.held.push((i, 8, take, s.pool.cell[i].mix));
+        for key in [127, 955] {
+            s.pool.wade(crate::waders::Contact {
+                key,
+                pos: [2.2, 0., 1.4],
+                velocity: [0.; 3],
+                area: 0.4,
+                height: 1.62,
+                load: 0.5,
+                depth: 0.98,
+                grounded: true,
+            });
+        }
+        let wet = s.pool.trails.stored();
+        assert!(wet > 0);
+        assert_eq!(s.pool.error(), 0);
+        let data = save(&s);
+        assert_eq!(data, save(&s));
+        assert_eq!(s.pool.trails.stored(), wet);
+        assert_eq!(s.pool.held.len(), 1);
+        assert_eq!(s.pool.held[0].1, 8);
+        let mut back = restore(&data).unwrap();
+        let p = &mut back.pool;
+        assert_eq!(p.trails.stored(), 0);
+        assert_eq!(p.held.len(), 1);
+        assert_eq!(i64::from(p.held[0].1), 8 + wet);
+        assert!((p.held[0].3.mud - 0.42).abs() < 1e-6);
+        assert_eq!(p.error(), 0);
+        assert_eq!(p.cell[i].fresh + p.held[0].2, UNIT / 2);
+        p.tick();
+        assert!(p.held.is_empty());
+        assert_eq!(p.error(), 0);
+    }
 
     #[test]
     fn flooded_boat_keeps_its_water_and_orientation_and_returns_it_once() {
