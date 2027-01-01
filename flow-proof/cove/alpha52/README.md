@@ -31,3 +31,52 @@ The two native archives are unsigned and have the same mod ID. Install only one 
 The launcher built [one client and a dedicated server](install.json) from a fresh extraction of `Flow.hmod` in separate directories. The prebuilt Horizon game was reused. The launcher reported 70 seconds for the client and 88 seconds for the server. Both records listed only Flow `0.2.0-alpha.52` with installed source SHA-256 `5102179751ac4f3fd06b4eff0118f84fd5af4a9411b4c95b92cc1e8aaafbbbbf`. Neither was a trial build and neither left out a mod. The source hash identifies the launcher input. Use the archive checksum above to check the file itself.
 
 The gameplay tests use copies of the [published Cove](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/CascadeCove.zip), SHA-256 `823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196`. This keeps the terrain and the starting water the same as alpha.50.
+
+## Crossing the inlet
+
+[Alpha.50 measurements](../alpha50/coast.json) · [Alpha.52 measurements](coast.json) · [Camera and scan code](https://github.com/TheApple05/Flow/blob/ca19ada4abd9c0546f525611860ccf09c46280d8/tools/flow_coast_views.py)
+
+We ran `--offshore --transect --window-particles` on the freshly installed client. Both runs used the same public world, high quality, 1,024 × 576 viewport, 70° field of view and 12 combinations of camera height and style. Both paused at server step 480 on client packet 478. The wall was placed and removed on slightly different ticks. Alpha.50 had 13,949,745 stored units and alpha.52 had 13,954,805. This comparison matches the camera and incident wave phase. It cannot isolate every pixel to a shader change.
+
+The table counts rows or columns where mean RGB changed by at least 32 out of 255 across four pixels. The median is the largest such change per scan line, including those below the threshold. The high camera follows the previous edge of the white reflection through 88 rows. The underwater camera scans 316 columns inside the channel. The same functions measured both sets of captures.
+
+| View | Alpha.50 | Alpha.52 | Median before → after |
+| --- | ---: | ---: | ---: |
+| Smooth, looking across the inlet | [88/88](previous-plane-high-smooth.png) | [0/88](plane-high-smooth.png) | 73.33 → 12.33 |
+| Realistic, looking across the inlet | [88/88](../alpha50/plane-high-realistic.png) | [1/88](plane-high-realistic.png) | 77.33 → 12.00 |
+| Smooth, looking under the swell | [316/316](previous-plane-under-smooth.png) | [10/316](plane-under-smooth.png) | 72.67 → 30.33 |
+| Realistic, looking under the swell | [316/316](../alpha50/plane-under-realistic.png) | [2/316](plane-under-realistic.png) | 69.00 → 26.67 |
+
+| Above the inlet in alpha.50 | Same view in alpha.52 |
+| --- | --- |
+| ![Bright wedge on either side of the channel](../alpha50/plane-high-realistic.png) | ![Reflection fades toward the incoming swell](plane-high-realistic.png) |
+| ![Dark water below the swell](../alpha50/plane-under-realistic.png) | ![A brighter water column, still with a visible boundary](plane-under-realistic.png) |
+
+The old wedge fades toward the crest. The water below still changes abruptly along the underside, especially on the left. The [level camera](plane-level-realistic.png) and [camera near the lip](plane-lip-smooth.png) show facets and a few violet particles farther offshore. The [geometry diagnostic above](plane-high-geometry.png) and [below](plane-under-geometry.png) still show high contrast. Smoothing the light has not removed a geometric boundary.
+
+The [incoming swell](offshore-swell.png) used 336 offshore quads. A wall stopped that draw. [Removing the wall](offshore-reopened.png) restored all 336. Turning the tide off brought it back to zero. The feed resumed after the pause. At step 851 the independent save reader counted 13,499,889 units on the ground and 94,100 airborne, matching the 13,593,989 stored after accounting for the spring and ocean exchange.
+
+### The cliff window
+
+| All | Minimal | All restored |
+| --- | --- | --- |
+| ![All particles](window-all.png) | ![Minimal particles](window-minimal.png) | ![All particles restored](window-restored.png) |
+| 5 visible grains | 0 | 3 visible grains |
+
+The [earlier live window](../alpha50/README.md#violet-squares-below-the-surface) had 461, 0 and 325 pixels in the violet range. The three new frames had zero each. The game continued to run during these shots. The number of random particles, the waves and the lighting vary. The three counts measure the cliff window only. The camera at the outer end of the inlet looks beyond the local particle volume.
+
+## Through the sluice
+
+[Server and client measurements](dam.json) · [First opening](sluice-1-near.png) · [Fourth change](sluice-4-near.png) · [Obstructed far bank](sluice-1-far.png)
+
+**Passed on the dedicated server.** Two clients watched the sluice operate four times. Both matched the server each time. The downstream readings were 165, 248, 722 and 792 eighths. The dam survey retained 4,488 eighths and the separate tank retained 800. The sampled solid blocks outside the gate plane were unchanged. The test also checked a guest's permissions, the graphs and the panel.
+
+A chest boat started on gravel at (−96.5, 66, 18.5). Its X position advanced 7.8125 blocks to −88.6875 and the heading changed 2.605 degrees. After the boat drifted farther along Z, the reconnect and server restart samples agreed at (−88.6875, 65.1511, 26.2181) with a yaw of −1.278 degrees. Three return trips included 126 distant steps. These observations establish motion and persistence for this run. They do not establish a fixed drift per gate cycle. A roof blocked the guest camera. The near view includes chat. Neither frame proves a clear view from both banks.
+
+## Losing the passenger
+
+[Two-client record](hull.json) · [Swamped](flooded.png) · [Floating again](afloat.png) · [Overturned](inverted.png) · [Righting click](attempt-click.png) · [Boarding click](boarding-click.png) · [One rider](righted.png) · [After the wait](seated.png)
+
+**Failed after boarding.** With the chest half full, the first crossing left 3,072 units of water aboard and one passenger. The 13,454,012 units in the ledger, including the hull water, survived a restart. Switching flooding off returned that water without changing the total. The empty hull then rose from Y 60.0117 to 62.6878 without help. Both clients saw the next capsize at 180 degrees. The upside-down boat had no passenger and refused a forced mount.
+
+The first empty-hand click righted the boat. The next seated the player at a measured hull Y of 62.4694 with a 255 mm draft estimate, three degrees of roll and zero water aboard. After the wait and observer move the upright hull was at Y 60.6455. The local gauge reported a surface at 63.147. The passenger count fell from one to zero with one degree of roll, no recovery in progress and no water aboard. The boat sank 1.824 blocks between those samples. Its final position was 2.501 blocks below the surface. The stills alone cannot distinguish a movement problem from a drawing problem. The position and rider readings confirm a gameplay failure. Keep this build out of releases until an upright boat carries a rider through the handoff.
