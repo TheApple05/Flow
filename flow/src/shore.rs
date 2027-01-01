@@ -229,12 +229,14 @@ impl Shore {
         let p = &self.pool;
         let f = &p.flow;
         let occupied = p.cell.iter().filter(|c| c.mass > 0).count();
+        // A bead of rain on top of a cliff is not a ten metre wave.
+        // Compare the water surface over the original submerged bed.
         let top = p
             .cell
             .iter()
-            .filter(|c| c.mass > 0)
+            .filter(|c| c.mass > 0 && c.bed < 0)
             .map(|c| c.altitude())
-            .fold(-8f32, f32::max);
+            .fold(0f32, f32::max);
         let phase = if self.fault {
             "error"
         } else if !self.enabled {

@@ -45,6 +45,10 @@ Use `--showcase CascadeCove.zip` with the Cove client and server to run the [sep
 
 ## Water on blocks
 
+Render packet version 3 uses two bytes per detached parcel for velocity and a volume class. Connected jets still use a lane and age. The packet also carries the most recent impact, so a shelf high above the pool can move the mist and sound source. The full storm fixture with 1,024 airborne parcels stays below 18,000 bytes. The new reader accepts version 2. Use the same gameplay build for all participants. The server saves full water accounts separately. The crest reading now measures water above a submerged bed relative to the sea level, excluding beads on cliffs.
+
+The renderer joins neighbouring corners only across connected columns. A perched film and a pool below the ledge can now have different elevations and foam at the same horizontal position. The earlier [circuit](integrated.json) predates these changes. The new fall needs a fresh visual comparison.
+
 The server counts 4,096 units per water block in an active shore. Use `/flow phases` to inspect beads, soil, groundwater, snow, slush, ice, vapor and pendant droplets. Use `/flow shoreeffect groundwater true`, `/flow shoreeffect snowmelt true` or `/flow shoreeffect freeze true` to enable the optional stores. Rain and evaporation can be changed independently, even with a different managed region selected. The material and local roof are sampled when loading the shore or changing a column.
 
 The [contact model](../../flow/src/film.rs) and [save tests](../../flow/src/shore/codec.rs) run with the [surf tests](../../flow/src/surf.rs). All 16 passed in isolation. Glass kept a six-unit bead on the lip where stone released a drop. A ceiling condensed two units by tick 30, released three together at tick 40, and returned all three to the column. The test started with three units of vapor and had no rain. Freezing six units out of twelve left six salty units. Thaw and four units of snowmelt brought the total to sixteen.

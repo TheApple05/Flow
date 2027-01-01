@@ -7,7 +7,7 @@ use crate::surf::{
 use std::collections::BTreeSet;
 
 const SAVE: &[u8] = b"FCS\x02";
-const WIRE: &[u8] = b"FCV\x02";
+const WIRE: &[u8] = b"FCV\x03";
 
 struct Read<'a>(&'a [u8]);
 macro_rules! read_num {
@@ -320,6 +320,8 @@ pub(super) struct Bead {
     pub pos: [f32; 3],
     pub age: u16,
     pub lane: u8,
+    pub jet: u8,
+    pub speed: [f32; 3],
 }
 pub(super) struct Picture {
     pub origin: Pos,
@@ -327,6 +329,34 @@ pub(super) struct Picture {
     pub cells: Vec<Sample>,
     pub air: Vec<Bead>,
     pub mouth: Option<[f32; 3]>,
+    pub impact: Option<[f32; 3]>,
+}
+
+// A detached drop doesn't need a curtain lane or an age on the client.
+// In the same two bytes send its approximate velocity and volume class.
+// Never use this display estimate for transfers or the conservation ledger.
+fn motion(d: &Drop) -> u16 {
+    if d.lane != FREE {
+        return u16::from(d.lane) << 8 | d.age.min(255) as u16;
+    }
+    let [x, y, z] = d.v;
+    let side = |v: f32| (v.round() + 8.).clamp(0., 15.) as u16;
+    let vertical = ((y * 0.5).round() + 24.).clamp(0., 31.) as u16;
+    let size = match d.mass {
+        ..=5 => 0,
+        6..=32 => 1,
+        33..=130 => 2,
+        _ => 3,
+    };
+    0x8000 | (size << 13) | (vertical << 8) | (side(z) << 4) | side(x)
+}
+
+fn read_vector(r: &mut Read<'_>) -> Option<[f32; 3]> {
+    let pos = [r.i16()?, r.i16()?, r.i16()?].map(|v| v as f32 / 128.);
+    ((0.0..=W as f32).contains(&pos[0])
+        && (-16.0..=200.).contains(&pos[1])
+        && (0.0..=H as f32).contains(&pos[2]))
+    .then_some(pos)
 }
 
 pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
@@ -340,6 +370,13 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
     if let Some(feed) = p.feed {
         for x in feed {
             put!(out, x as u8);
+        }
+    }
+    let hit = p.feed.is_some() && p.flow.impacts > 0;
+    put!(out, hit as u8);
+    if hit {
+        for x in p.impact {
+            put!(out, (x * 128.).round() as i16);
         }
     }
     for c in &p.cell {
@@ -380,13 +417,15 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
         for x in d.pos {
             put!(out, (x * 128.).round() as i16);
         }
-        put!(out, d.age as u8, d.lane);
+        put!(out, motion(d));
     }
     out
 }
 
 pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
-    let mut r = Read(bytes.strip_prefix(WIRE)?);
+    let old = bytes.starts_with(b"FCV\x02");
+    let prefix: &[u8] = if old { b"FCV\x02" } else { WIRE };
+    let mut r = Read(bytes.strip_prefix(prefix)?);
     let origin = r.position()?;
     let step = r.u64()?;
     let mouth = if r.bit()? {
@@ -394,6 +433,12 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         let y = r.count8(176)?;
         let z = r.count8(H - 1)?;
         Some([x + 0.5, y, z + 0.5])
+    } else {
+        None
+    };
+    let impact = if !old && r.bit()? {
+        mouth?;
+        Some(read_vector(&mut r)?)
     } else {
         None
     };
@@ -444,17 +489,32 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     }
     let mut air = Vec::with_capacity(n);
     for _ in 0..n {
-        let pos = [r.i16()?, r.i16()?, r.i16()?].map(|v| v as f32 / 128.);
-        if !(0.0..=W as f32).contains(&pos[0])
-            || !(-16.0..=200.).contains(&pos[1])
-            || !(0.0..=H as f32).contains(&pos[2])
-        {
-            return None;
-        }
+        let pos = read_vector(&mut r)?;
+        let v = r.u16()?;
+        let (age, lane, jet, speed) = if !old && v & 0x8000 != 0 {
+            (
+                0,
+                FREE,
+                ((v >> 13) & 3) as u8,
+                [
+                    (v & 15) as f32 - 8.,
+                    ((v >> 8) & 31) as f32 * 2. - 48.,
+                    ((v >> 4) & 15) as f32 - 8.,
+                ],
+            )
+        } else {
+            let lane = (v >> 8) as u8;
+            if lane as usize >= LANES && !(old && lane == FREE) {
+                return None;
+            }
+            (v & 255, lane, 0, [0.; 3])
+        };
         air.push(Bead {
             pos,
-            age: r.u8()? as u16,
-            lane: r.lane()?,
+            age,
+            lane,
+            jet,
+            speed,
         });
     }
     Some(Picture {
@@ -463,6 +523,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         cells,
         air,
         mouth,
+        impact,
     })
 }
 impl Read<'_> {
@@ -535,12 +596,40 @@ mod tests {
         s.pool.cell[0].film.corners = [1, 2, 5, 8];
         s.pool.cell[1].film.ice = 160;
         s.pool.air.resize(MAX_AIR, s.pool.air[0]);
+        s.pool.air[0].lane = FREE;
+        s.pool.air[0].mass = 235;
+        s.pool.air[0].v = [-4.16, -31.8, 2.34];
         let snap = snapshot(&s);
         assert!(snap.len() < 18000);
         let pic = picture(&snap).unwrap();
+        assert_eq!(pic.air[0].jet, 3);
+        assert_eq!(pic.air[0].speed, [-4., -32., 2.]);
+        assert_eq!(pic.air[0].lane, FREE);
+        let hit = pic.impact.unwrap();
+        for (x, y) in hit.into_iter().zip(s.pool.impact) {
+            assert!((x - y).abs() <= 1. / 256.);
+        }
         assert_eq!(pic.cells[0].beads, [1, 2, 5, 8]);
         assert_eq!(pic.cells[0].substrate, crate::film::GLASS);
         assert!((pic.cells[1].frost - 2. / 3.).abs() < 0.001);
+    }
+    #[test]
+    fn older_snapshots_keep_lanes_without_inventing_detached_velocity() {
+        let mut state = running();
+        state.pool.feed = None;
+        state.pool.air.truncate(1);
+        state.pool.air[0].lane = FREE;
+        let mut msg = snapshot(&state);
+        msg[3] = 2;
+        // v2 stopped the header immediately after the missing feed.
+        msg.remove(4 + 12 + 8 + 1);
+        let len = msg.len();
+        msg[len - 2..].copy_from_slice(&[84, FREE]);
+        let decoded = picture(&msg).unwrap();
+        assert_eq!(decoded.air[0].speed, [0.; 3]);
+        assert_eq!(decoded.air[0].age, 84);
+        assert_eq!(decoded.air[0].lane, FREE);
+        assert!(decoded.impact.is_none());
     }
     #[test]
     fn messages_are_bounded_and_reject_extra_truncated_or_inconsistent_data() {

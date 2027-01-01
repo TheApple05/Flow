@@ -56,6 +56,12 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let f=p*2.0-1.0;
         let r=dot(f,f);
         if r>0.94 { discard; }
+        if info.x>0.53 {
+            let grain=cove_noise(p*vec2<f32>(4.6,3.2)+vec2<f32>(0.0,-t*5.2));
+            let veil=(1.0-smoothstep(0.14,0.94,r))*(0.45+0.47*grain);
+            let color=mix(vec3<f32>(0.09,0.42,0.48)*light,mist,0.36+0.51*grain);
+            return PipelineSurface(vec4<f32>(color,veil),input.position);
+        }
         let top=f+vec2<f32>(0.27,0.36);
         let shine=pow(max(0.0,1.0-dot(top,top)),13.0);
         let ring=smoothstep(0.44,0.94,r);
@@ -102,31 +108,41 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         return PipelineSurface(vec4<f32>(mist,0.44*haze),input.position);
     }
     if kind==1u {
-        // A connected curtain. Age follows the gravitational fall so an
-        // individual streak lengthens as it descends. All threads share UVs.
+        // Material time follows a parcel released with 1 block/s of downward
+        // speed. The footprint of a transverse eddy stretches as it falls.
         let height=max(3.0,info.z*176.0);
         let down=max(0.0,height-p.y*4.0);
-        let fall=sqrt(0.01+down*0.204);
-        let u=clamp(down/height,0.0,1.0);
-        let along=(fall-t);
-        let warp=cove_noise(vec2<f32>(p.x*1.43,along*1.91));
-        // A thinning stream develops pockets of air and finer transverse
-        // turbulence. The release-time coordinate carries them downhill.
-        let billow=cove_noise(vec2<f32>(p.x*2.15+warp,along*9.7));
-        let lift=0.51*(warp-0.5)+0.4*(billow-0.5)+0.11*sin(along*12.3+p.x*2.71);
-        let q=vec2<f32>(p.x+lift*(0.13+u),along+0.022*billow);
-        let ribbons=cove_noise(q*vec2<f32>(3.31,3.74));
-        let streaks=cove_noise(q*vec2<f32>(13.7,8.87)+ribbons*1.13);
-        let ripple=cove_noise(q*vec2<f32>(33.67,20.62)+streaks);
-        let f=0.44*ribbons+0.32*streaks+0.24*ripple;
-        let edge=smoothstep(1.52,2.62,abs(p.x-2.5)+u*0.36*warp);
-        let air=smoothstep(0.27,1.08,f+0.22*u+0.42*(billow-0.44)-0.11*edge);
-        let gleam=pow(max(0.0,streaks*0.76+ripple*0.48),4.0);
-        let blue=mix(vec3<f32>(0.018,0.158,0.24),vec3<f32>(0.13,0.56,0.61),f);
-        let rim=1.0-smoothstep(0.48,0.61,abs(p.x-2.5)*0.23);
-        let col=mix(blue*light,mist,air*0.89)+gleam*light*0.27*detail+mist*(1.0-rim)*0.09;
-        let opacity=clamp(0.20+0.52*air+0.22*f-0.45*edge,0.045,0.97);
-        if f<0.049+0.34*edge+0.11*u+0.26*u*(0.45-billow) { discard; }
+        let speed=sqrt(1.0+19.62*down);
+        let along=(speed-1.0)*(1.0/9.81)-t;
+        let u=smoothstep(0.0,1.0,down/height);
+        let side=p.x-2.5;
+        let density=cove_noise(vec2<f32>(p.x*1.38,along*4.2));
+        let route=vec2<f32>(p.x*2.42+0.84*density,along*13.6);
+        let fold=cove_noise(route);
+        let roll=cove_noise(vec2<f32>(p.x*4.9+1.21*fold,along*30.3+0.82*density));
+        let spread=0.13+0.71*u;
+        let swirl=spread*(0.61*(density-0.5)+0.47*(fold-0.5)+0.24*(roll-0.5));
+        let stream=vec2<f32>(p.x+swirl,along+0.009*roll+0.015*fold);
+        let fingers=cove_noise(stream*vec2<f32>(7.8,30.5)+density);
+        let bubbles=cove_noise(stream*vec2<f32>(17.7,74.0)+1.28*fingers);
+        let fleck=cove_noise(stream*vec2<f32>(37.1,148.0)+1.43*bubbles);
+        let froth=mix(0.5,mix(bubbles,fleck,0.38),detail);
+        let broken=0.44*roll+0.26*fingers+0.30*froth;
+        let thickness=0.47*density+0.35*fold+0.18*broken;
+        let margin=abs(side+0.56*swirl)+u*0.45*(broken-0.45);
+        let edge=smoothstep(1.34,2.54,margin);
+        let shreds=smoothstep(0.26,0.7,broken+0.69*(fold-0.44));
+        let core=1.0-edge;
+        let white=clamp(0.16+0.38*u+0.53*shreds+0.29*(froth-0.5),0.0,1.0);
+        let body=mix(vec3<f32>(0.016,0.112,0.145),vec3<f32>(0.13,0.52,0.55),thickness);
+        let backlight=pow(max(0.0,dot(face,-sun)),4.0);
+        let glint=detail*smoothstep(0.76,0.98,fleck)*smoothstep(0.55,0.85,bubbles);
+        let shade=0.61+0.33*fold+0.15*noon+0.18*backlight;
+        let col=mix(body*light,mist,white)*shade + 0.44*glint*light;
+        let coverage=0.39*thickness+0.44*broken+0.17*fold;
+        let mask=smoothstep(0.08+0.36*edge+0.065*u,0.42+0.39*edge,coverage);
+        let opacity=clamp((0.48*core+0.28*white+0.24*thickness)*mask,0.0,0.97);
+        if opacity<0.022 { discard; }
         return PipelineSurface(vec4<f32>(col,opacity),input.position);
     }
     let packed=vec4<u32>(round(vec4<f32>(age,info)*255.0));

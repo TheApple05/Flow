@@ -7,7 +7,6 @@ use mod_api::*;
 use std::sync::{LazyLock, Mutex};
 
 const ID: &str = "flow:shore";
-const CORNERS: usize = (W + 1) * (H + 1);
 const TRACK: usize = 256;
 pub struct Receive;
 struct Frame {
@@ -83,9 +82,10 @@ fn acoustics(p: &Picture) {
             .filter(|d| d.lane != FREE)
             .max_by_key(|d| d.age)
     {
-        let h = (mouth[1] - last.pos[1]).max(0.);
+        let hit = p.impact.unwrap_or(last.pos);
+        let h = (mouth[1] - hit[1]).max(0.);
         let power = (h / 100.).sqrt().min(1.);
-        let at = world(last.pos);
+        let at = world(hit);
         fall = Emitter { at, power };
         let air = p.air.iter().filter(|d| d.lane == FREE).count() as f32;
         spray = Emitter {
@@ -241,11 +241,16 @@ pub fn fog(e: &mut RenderFogEvent<'_>) {
     }
 }
 
+#[derive(Clone, Copy, Default)]
+struct Rim {
+    point: [f32; 3],
+    air: f32,
+}
+
 #[derive(Default)]
 struct Mesh {
     sheet: usize,
-    grid: Vec<[f32; 3]>,
-    air_fraction: Vec<f32>,
+    rims: Vec<[Rim; 4]>,
     cell: Vec<Sample>,
     quads: Vec<PipelineQuad>,
     tracks: Vec<Option<Bead>>,
@@ -296,10 +301,89 @@ fn around_corner(x: usize, z: usize) -> impl Iterator<Item = usize> {
 }
 
 impl Mesh {
+    // A wet ledge can be several blocks above a second sheet of water.
+    // Share vertices only across a face with a common vertical interval.
+    // A diagonal contact alone cannot carry water through a stone corner.
+    fn join(&mut self, x: usize, z: usize, voxel: bool) {
+        let mut ids = [0usize; 4];
+        let mut wet = 0u8;
+        for i in around_corner(x, z) {
+            if self.cell[i].depth <= 0. {
+                continue;
+            }
+            let k = match (i % W < x, i / W < z) {
+                (false, false) => 0,
+                (false, true) => 1,
+                (true, true) => 2,
+                (true, false) => 3,
+            };
+            ids[k] = i;
+            wet |= 1 << k;
+        }
+        let mut links = [0u8; 4];
+        for k in 0..4 {
+            let m = (k + 1) % 4;
+            if wet & (1 << k) == 0 || wet & (1 << m) == 0 {
+                continue;
+            }
+            let a = self.cell[ids[k]];
+            let b = self.cell[ids[m]];
+            // Depth is quantized in sixteenths. Heights retain 1/512.
+            if a.height + 0.063 >= b.height - b.depth && b.height + 0.063 >= a.height - a.depth {
+                links[k] |= 1 << m;
+                links[m] |= 1 << k;
+            }
+        }
+        while wet != 0 {
+            let mut frontier = 1u8 << wet.trailing_zeros();
+            let mut members = 0u8;
+            let (mut level, mut weight, mut shallow, mut foam, mut maximum) =
+                (0., 0., 0., 0., 0f32);
+            let mut current = [0., 0.];
+            while frontier != 0 {
+                let k = frontier.trailing_zeros() as usize;
+                let bit = 1 << k;
+                wet &= !bit;
+                members |= bit;
+                frontier = (frontier | links[k]) & wet;
+                let c = self.cell[ids[k]];
+                let w = c.depth.clamp(0.1, 1.);
+                weight += w;
+                foam += w * c.foam;
+                maximum = maximum.max(c.foam);
+                level += w * c.height;
+                current[0] += w * c.velocity[0];
+                current[1] += w * c.velocity[1];
+                shallow += w * (1. - c.depth / 3.).max(0.);
+            }
+            let mut y = level / weight;
+            let lean = if !voxel && weight >= 3.5 {
+                (shallow / weight) * 0.058 / weight
+            } else {
+                0.
+            };
+            if voxel {
+                y = (y * 16.).round() / 16.;
+            }
+            let rim = Rim {
+                point: [
+                    x as f32 + (current[0] * lean).clamp(-0.24, 0.24),
+                    y + 0.018,
+                    z as f32 + (current[1] * lean).clamp(-0.24, 0.24),
+                ],
+                air: 0.72 * foam / weight + 0.28 * maximum,
+            };
+            while members != 0 {
+                let k = members.trailing_zeros() as usize;
+                members &= members - 1;
+                self.rims[ids[k]][k] = rim;
+            }
+        }
+    }
+
     fn assemble(&mut self, frame: &Frame, mat: Material, alpha: f32) {
         self.quads.clear();
-        self.grid.clear();
-        self.air_fraction.clear();
+        self.rims.resize(N, [Rim::default(); 4]);
         self.cell.clear();
         let now = &frame.now;
         for (i, s) in now.cells.iter().enumerate() {
@@ -320,53 +404,22 @@ impl Mesh {
             c.foam = (c.foam * mat.foam).min(1.);
             self.cell.push(c);
         }
-        self.grid.reserve(CORNERS);
+        // Only wet columns read these entries, and every one is replaced.
         for z in 0..=H {
             for x in 0..=W {
-                let mut level = 0.;
-                let mut weight = 0.;
-                let mut foam = 0.;
-                let mut maximum = 0f32;
-                let mut shallow = 0.;
-                let mut current = [0., 0.];
-                for i in around_corner(x, z) {
-                    let c = self.cell[i];
-                    if c.depth == 0. {
-                        continue;
-                    }
-                    let w = c.depth.clamp(0.1, 1.);
-                    weight += w;
-                    foam += w * c.foam;
-                    maximum = maximum.max(c.foam);
-                    level += w * c.height;
-                    current[0] += w * c.velocity[0];
-                    current[1] += w * c.velocity[1];
-                    shallow += w * (1. - c.depth / 3.).max(0.);
-                }
-                let div = weight.max(0.001);
-                self.air_fraction.push(0.72 * foam / div + 0.28 * maximum);
-                let mut y = level / div;
-                let mut lean = (shallow / div) * 0.058 / div;
-                if x == 0 || z == 0 || x == W || z == H || weight < 3.5 {
-                    lean = 0.;
-                }
-                if mat.style == 3 {
-                    y = (y * 16.).round() / 16.;
-                    lean = 0.;
-                }
-                self.grid.push([
-                    x as f32 + (current[0] * lean).clamp(-0.24, 0.24),
-                    y + 0.018,
-                    z as f32 + (current[1] * lean).clamp(-0.24, 0.24),
-                ]);
+                self.join(x, z, mat.style == 3);
             }
         }
         for i in 0..N {
             let c = self.cell[i];
             let x = i % W;
             let z = i / W;
-            let j = i + z;
-            let vs = [j, j + W + 1, j + W + 2, j + 1].map(|k| self.grid[k]);
+            let vs = if c.depth > 0. {
+                self.rims[i].map(|rim| rim.point)
+            } else {
+                [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]]
+                    .map(|[a, b]| [a as f32, c.height, b as f32])
+            };
             if c.frost > 0. {
                 let ice = vs.map(|v| {
                     [
@@ -414,9 +467,8 @@ impl Mesh {
                 c.velocity[0] + 3.,
                 c.velocity[1] + 3.,
             ];
-            let indices = [j, j + W + 1, j + W + 2, j + 1];
             let packed = std::array::from_fn(|k| {
-                let foam = (self.air_fraction[indices[k]] * 31.).round();
+                let foam = (self.rims[i][k].air * 31.).round();
                 (foam * 8. + extra[k].round().clamp(0., 7.)) / 255.
             });
             self.quads.push(mat.quad(vs, uv, 0, packed));
@@ -555,6 +607,8 @@ impl Mesh {
                     pos,
                     age: 0,
                     lane: lane as u8,
+                    jet: 0,
+                    speed: [0.; 3],
                 });
             }
         }
@@ -644,7 +698,9 @@ impl Mesh {
         if mat.effects & 2 == 0 {
             return;
         }
-        if let Some([x, y, z]) = plume {
+        // A bridge can catch the whole sheet above the height field.
+        // Track the real collision there even without a pool underneath.
+        if let Some([x, y, z]) = plume.or(now.impact) {
             // Keep the cloud at the actual impact, including when a dam
             // diverts it. The denser layers fade out toward either bank.
             let dx = mat.eye[0] - mat.origin[0] - f64::from(x);
@@ -679,28 +735,38 @@ impl Mesh {
             2 => 2,
             _ => 1,
         };
-        for (i, d) in now.air.iter().enumerate().step_by(skip) {
-            if d.lane != FREE {
+        let lag = frame
+            .prev
+            .as_ref()
+            .map_or(0., |p| (now.step - p.step) as f32 * 0.05);
+        for (i, d) in now.air.iter().enumerate() {
+            if d.lane != FREE || (d.jet < 2 && i % skip != 0) {
                 continue;
             }
             let dx = mat.eye[0] - mat.origin[0] - f64::from(d.pos[0]);
             let dz = mat.eye[2] - mat.origin[2] - f64::from(d.pos[2]);
             let norm = dx.hypot(dz).max(0.001);
-            let scale = 0.012 + 0.023 * ((i % 7) as f32 / 6.);
+            let scale = [0.024, 0.068, 0.15, 0.218][d.jet as usize];
             let a = (dz / norm) as f32 * scale;
             let b = (dx / norm) as f32 * scale;
-            let [x, y, z] = d.pos;
-            let h = scale * 1.45;
+            // All detached parcels between two observations move together
+            // with the curtain. Reverse just the last fraction of a step.
+            let dt = (lag * (1. - alpha)).min(0.10);
+            let [x, y, z] = std::array::from_fn(|k| d.pos[k] - d.speed[k] * dt);
+            let stretch = if d.jet >= 2 { 0.027 } else { 0.005 };
+            let dir = if d.speed[1] > 0. { 1. } else { -1. };
+            let [sx, sy, sz] = d.speed.map(|v| v * stretch * dir);
+            let h = scale * 1.23 + sy;
             self.quads.push(mat.quad(
                 [
-                    [x - a, y + h, z + b],
-                    [x - a, y - h, z + b],
-                    [x + a, y - h, z - b],
-                    [x + a, y + h, z - b],
+                    [x - a + sx, y + h, z + b + sz],
+                    [x - a - sx, y - h, z + b - sz],
+                    [x + a - sx, y - h, z - b - sz],
+                    [x + a + sx, y + h, z - b + sz],
                 ],
                 [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
                 2,
-                [1., 1., 1., 1.],
+                [1., d.jet as f32 / 3., 1., 1.],
             ));
         }
     }
@@ -795,6 +861,49 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
 mod tests {
     use super::*;
     #[test]
+    fn perched_film_and_diagonal_water_do_not_pull_the_pool_up_a_wall() {
+        let mut m = Mesh {
+            rims: vec![[Rim::default(); 4]; N],
+            cell: vec![Sample::default(); N],
+            ..Mesh::default()
+        };
+        m.cell[0] = Sample {
+            height: 0.,
+            depth: 2.,
+            ..Sample::default()
+        };
+        m.cell[1] = Sample {
+            height: 4.002,
+            depth: 0.0625,
+            foam: 1.,
+            ..Sample::default()
+        };
+        m.cell[W + 1] = Sample {
+            height: 0.4,
+            depth: 1.,
+            ..Sample::default()
+        };
+        m.join(1, 1, false);
+        let pool = m.rims[0][2];
+        let shelf = m.rims[1][1];
+        let back = m.rims[W + 1][0];
+        assert_eq!(pool.point, [1., 0.018, 1.]);
+        assert_eq!(pool.air, 0.);
+        assert!(shelf.point[1] > 4. && shelf.air > 0.99);
+        assert!(back.point[1] > 0.4);
+        // Flood the fourth cell. The pools now share the real corner.
+        m.cell[W] = Sample {
+            height: 0.12,
+            depth: 2.,
+            ..Sample::default()
+        };
+        m.join(1, 1, false);
+        assert_eq!(m.rims[0][2].point, m.rims[W + 1][0].point);
+        assert_eq!(m.rims[0][2].point, m.rims[W][3].point);
+        assert_eq!(m.rims[1][1].point, shelf.point);
+        assert!(m.rims[0][2].point[1] < 0.3);
+    }
+    #[test]
     fn joined_surface_uses_signed_world_coordinates_and_previous_levels() {
         let make = |y: f32| Picture {
             origin: [-16, 63, -12],
@@ -809,6 +918,7 @@ mod tests {
             ],
             air: vec![],
             mouth: None,
+            impact: None,
         };
         let f = Frame {
             now: make(0.),
