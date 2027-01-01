@@ -9,6 +9,7 @@ mod glow;
 pub mod hulls;
 mod keel;
 mod light;
+mod rail;
 mod relief;
 pub(crate) mod route;
 pub(crate) mod travel;
@@ -51,6 +52,7 @@ pub struct Shore {
     writes: u64,
     bytes: u64,
     last_water: Vec<i32>,
+    rails: rail::Rails,
     pub effects: u16,
     pub(crate) hulls: Vec<crate::api::Body>,
     pub(crate) requests: u8,
@@ -86,6 +88,7 @@ impl Shore {
             writes: 0,
             bytes: 0,
             last_water,
+            rails: Default::default(),
             offset: 0,
             effects: 15 | crate::cycle::RAIN | crate::surge::SURGE,
             hulls: Vec::new(),
@@ -779,13 +782,20 @@ impl Shore {
         palette: &crate::world::Palette,
     ) {
         let mut budget = 36;
+        // A rider needs wave contact now, even if the normal scan has
+        // not yet reached the boat. Keep half the budget for that scan.
+        let mut urgent = 0..self.rails.priority.len().min(budget / 2);
         while budget > 0 {
-            let i = self.offset;
-            self.offset = (self.offset + 1) % N;
-            let c = self.pool.cell[i];
-            let next = (c.bed * 8 + c.mass / (UNIT / 8)).min(MAX_BED * 8);
+            let priority = urgent.next();
+            let i = if let Some(k) = priority {
+                self.rails.priority[k]
+            } else {
+                let i = self.offset;
+                self.offset = (self.offset + 1) % N;
+                i
+            };
             let old = self.last_water[i];
-            if next != old && ((next - old).abs() >= 2 || c.mass == 0 || old == c.bed * 8) {
+            if let Some(next) = self.rails.target(i, &self.pool.cell[i], old) {
                 let row = if next > old {
                     old.div_euclid(8)
                 } else {
@@ -812,9 +822,14 @@ impl Shore {
                         budget -= 1;
                     }
                     self.last_water[i] = row * 8 + target as i32;
+                    if self.last_water[i] == next {
+                        self.rails.settled(i);
+                    }
                 }
+            } else {
+                self.rails.settled(i);
             }
-            if self.offset == 0 {
+            if priority.is_none() && self.offset == 0 {
                 break;
             }
         }
@@ -972,16 +987,19 @@ impl Shore {
             } else {
                 None
             };
-            if let Some((_, response)) = motion {
-                for (value, delta) in push.iter_mut().zip(response) {
+            if let Some(drive) = motion {
+                if drive.support_driver && e.controlling_passenger(h).is_some() {
+                    self.rails.cover(feet, local(hi));
+                }
+                for (value, delta) in push.iter_mut().zip(drive.push) {
                     *value += delta;
                 }
             }
             if !submerged {
-                if let Some((shape, _)) = motion {
+                if let Some(drive) = motion {
                     // Displacement uses the actual volume intersecting each
                     // column. Even with a dry center, a rail can be in water.
-                    self.pool.occupy(feet, local(hi), shape);
+                    self.pool.occupy(feet, local(hi), drive.shape);
                     push = push.map(|v| v.clamp(-0.055, 0.055));
                 }
                 if push.iter().any(|d| d.abs() > 0.0005) && e.push(h, push) {
@@ -1005,7 +1023,7 @@ impl Shore {
             }
             let velocity = c.velocity();
             let shape = if boat {
-                motion.map_or(0.49 + occupants as f32 * 0.085, |m| m.0)
+                motion.map_or(0.49 + occupants as f32 * 0.085, |m| m.shape)
             } else if drop {
                 0.29
             } else {
@@ -1148,6 +1166,7 @@ impl Shore {
         if (self.pool.step.is_multiple_of(4) || self.pool.step == 1) && !self.relief.ready() {
             self.relief.observe(h, level, self.origin);
         }
+        self.rails.begin();
         self.entities(h, level);
         self.pool.leave_boats();
         self.requests = 0;

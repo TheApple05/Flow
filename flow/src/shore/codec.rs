@@ -621,6 +621,9 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
             {
                 return None;
             }
+            if trim.riders > 0 {
+                s.rails.reopen(cell);
+            }
             fleet.boats.insert(
                 key,
                 crate::craft::Boat {
@@ -1950,6 +1953,28 @@ mod tests {
         p.tick();
         assert!(p.held.is_empty());
         assert_eq!(p.error(), 0);
+    }
+
+    #[test]
+    fn a_departed_driver_releases_the_last_projected_eighth_after_restart() {
+        let mut s = running();
+        let i = W + 1;
+        let target = s.pool.cell[i].bed * 8 + s.pool.cell[i].mass / (UNIT / 8);
+        s.last_water[i] = target - 1;
+        let boat = s.pool.fleet.boats.entry(8).or_default();
+        boat.cell = 0;
+        boat.trim.riders = 1;
+        let before = s.pool.stored();
+        let mut loaded = restore(&save(&s)).unwrap();
+        loaded.rails.begin();
+        assert_eq!(loaded.pool.stored(), before);
+        assert_eq!(loaded.pool.error(), 0);
+        assert_eq!(
+            loaded
+                .rails
+                .target(i, &loaded.pool.cell[i], loaded.last_water[i]),
+            Some(target)
+        );
     }
 
     #[test]

@@ -209,12 +209,14 @@ impl Hull {
     }
 }
 
-pub fn drive(
-    p: &mut Pool,
-    h: &mut dyn ServerHost,
-    e: EntityRef,
-    hull: Hull,
-) -> Option<(f32, [f64; 3])> {
+#[derive(Clone, Copy)]
+pub struct Drive {
+    pub shape: f32,
+    pub push: [f64; 3],
+    pub support_driver: bool,
+}
+
+pub fn drive(p: &mut Pool, h: &mut dyn ServerHost, e: EntityRef, hull: Hull) -> Option<Drive> {
     let key = e.known_uuid(h).or_else(|| e.uuid(h))?;
     let known = p.fleet.boats.contains_key(&key);
     if !known && p.fleet.boats.len() >= vessel::MAX {
@@ -276,7 +278,11 @@ pub fn drive(
         }
     }
     let [dx, dz] = if hull.currents { r.lateral } else { [0.; 2] };
-    Some((shape, [dx.into(), r.lift.into(), dz.into()]))
+    Some(Drive {
+        shape,
+        push: [dx.into(), r.lift.into(), dz.into()],
+        support_driver: r.support_driver,
+    })
 }
 
 #[cfg(test)]

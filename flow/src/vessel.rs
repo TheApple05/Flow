@@ -75,6 +75,7 @@ pub struct Response {
     pub fill: i32,
     pub stroke: Option<usize>,
     pub eject: bool,
+    pub support_driver: bool,
     pub wet: u8,
     pub beam_mm: i32,
     pub heel_permille: i32,
@@ -225,6 +226,14 @@ impl Trim {
         }
         let buoyancy = if self.inverted { 0.12 } else { draft };
         let depth = mean - c.height;
+        out.support_driver = self.riders > 0
+            && wet >= 2
+            && !self.inverted
+            && !self.recovering
+            && !sinking
+            // A crest no more than three coarse levels over
+            // a 9/16-block boat. A real plunge still goes under.
+            && depth <= 0.5625 + 3. / 8.;
         let heave = (depth - buoyancy) * 0.095 - vy * 0.18;
         // Under a source block Horizon applies -0.04 gravity but only
         // 0.01 of the normal buoyant response. Cover the missing support
@@ -271,6 +280,23 @@ mod tests {
             switches,
         }
     }
+    #[test]
+    fn a_dry_driver_uses_the_rail_without_disabling_real_capsize_or_sinking() {
+        let mut t = Trim::default();
+        let driven = |depth, water| {
+            let mut c = ride([depth; 4], MODES, water);
+            c.load.riders = 1;
+            c
+        };
+        assert!(!t.step(ride([0.60; 4], MODES, 0)).support_driver);
+        assert!(t.step(driven(0.60, 0)).support_driver);
+        assert!(!t.step(driven(0.60, CAPACITY)).support_driver);
+        assert!(!t.step(driven(1.30, 0)).support_driver);
+        t.inverted = true;
+        let r = t.step(driven(0.60, 0));
+        assert!(r.eject && !r.support_driver);
+    }
+
     #[test]
     fn stations_turn_with_hull_and_a_calm_lake_supplies_no_torque() {
         let a = stations([0., 0.], [0., 1.]);
