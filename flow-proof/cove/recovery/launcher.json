@@ -1,0 +1,53 @@
+{
+  "source": "2676f816eb5a21794f4272f43737579490c6f505",
+  "horizon": "66610a21ef0f07dd79a9c333f58d96a10c3b4186",
+  "Flow": {
+    "bytes": 230133,
+    "sha256": "e157a83f2d80e84bb40bdaa3e1205c25c4f66d14161e4209b0936fce8781ff33",
+    "entries": 46,
+    "layouts": {
+      "flow": {
+        "mod_flow::api::Body": "32ff134ff413ed8d",
+        "mod_flow::api::Composition": "5556f7c47911e19b",
+        "mod_flow::api::Interface": "eecc8b2cc7785473",
+        "mod_flow::api::Optics": "b6bbbb4b534e0432",
+        "mod_flow::api::Sample": "239085b05d9d804b",
+        "mod_flow::api::Step": "1315070c12c55e39"
+      }
+    },
+    "members_checked": 44
+  },
+  "Visuals": {
+    "bytes": 62880,
+    "sha256": "22ea7f3c036c061ff619dc9eb492b5e8ec70fafac103b34824e44752495d96b4",
+    "entries": 13,
+    "layouts": null,
+    "members_checked": 12
+  },
+  "installed_source": {
+    "id": "flow",
+    "version": "0.2.0-alpha.1",
+    "sha256": "a79abd955a8b694dad702efe4811a114c3b03190688521264b772e062fe16aaa"
+  },
+  "distribution": "Unmodified Horizon native launcher",
+  "builds": [
+    "client",
+    "dedicated server"
+  ],
+  "Portable": {
+    "api": "0.2",
+    "capabilities": [
+      "registries"
+    ],
+    "game": null,
+    "id": "flow",
+    "kind": "mod",
+    "requires": [],
+    "sha256": "46386f0db8e91c590f348df00cf36de987e1063696b96e203d07dc99a2640460",
+    "side": "both",
+    "signed": false,
+    "size": 4925080,
+    "version": "0.2.0-alpha.1",
+    "wasm": true
+  }
+}
