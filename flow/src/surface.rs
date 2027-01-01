@@ -303,6 +303,29 @@ pub fn live_quality() -> Option<u8> {
     let c = CLIENT.try_lock().ok()?;
     (c.scene.style != 0).then_some(c.scene.options.quality)
 }
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) struct WaterEffects {
+    pub underwater: bool,
+    pub sediment: bool,
+    pub algae: bool,
+    pub mud: bool,
+    pub depth: bool,
+}
+pub(crate) fn water_effects() -> Option<WaterEffects> {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return None;
+    }
+    let client = CLIENT.try_lock().ok()?;
+    let scene = &client.scene;
+    let on = |s| scene.options.enabled(s);
+    (scene.style > 0).then(|| WaterEffects {
+        underwater: on("underwater"),
+        sediment: on("sediment"),
+        algae: on("algae"),
+        mud: on("mud"),
+        depth: on("depth"),
+    })
+}
 pub fn effect(key: &str) -> bool {
     CLIENT
         .try_lock()

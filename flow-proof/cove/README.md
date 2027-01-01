@@ -2,6 +2,14 @@
 
 [Roadmap](../../FLOW-ROADMAP.md) · [World generator](../../tools/flow_cove.py) · [Water check](../../tools/flow_cove_run.py) · [Measurements](isolated-splash.json)
 
+## Color and water samples
+
+The [transport changes](https://github.com/TheApple05/Flow/commit/85d5254634dcec6b5f9a5c3330c875a4c017a1b0) apply to the 32 by 40 shore solver. Temperature and normalized material indices travel in surface flux, pumps, measured buckets, splashes and retained water. Salinity uses counted fresh and total volume. Fall water enters fresh, the Cove starts saline, and newly sampled inland water starts fresh. A finite bed deposit can enter suspension and settle. Warm, lit, quiet, nutrient-rich water encourages algae. These indices model appearance and local conditions. They do not represent measured concentrations in real water.
+
+In an isolated Rust test, a copy of the earlier sealed save at step 5,078 upgraded from FCS2 to FCS3 and retained **13,990,239 units**, including 34,601 airborne. An independent Python read agreed. Saving, reopening and advancing both copies one step produced identical data. The upgrade initializes previously absent tracers from local conditions without replacing the recorded mud or fresh volume. Back up the world before testing. Earlier readers cannot open FCS3.
+
+The display message averages dissolved color by water volume over four-block squares. A coarser temperature field controls visibility underwater. The client receives no authority to change either. With 1,024 parcels and impact coordinates the maximum observation was **17,999 bytes**. The independent run covered 27 checks across transport, buckets, contacts, decoding and visibility. The stock native SDK accepted both project variants and Naga compiled the updated lagoon shader. These results still need a visual comparison in play. The atmospheric and ground stores do not yet preserve every dissolved tracer separately.
+
 ## Native SDK checks
 
 The Windows SDK for stock Horizon `66610a21ef0f07dd79a9c333f58d96a10c3b4186` ran 96 tests with warnings denied and a single test thread. All passed after a regression test exposed a truncated settings record. The tests include legacy saves, region protections, gate storage, partial blocks, rain, groundwater, sub-block films and the extension protocol. In-game checks are recorded separately.

@@ -11,7 +11,7 @@ const BODIES: usize = 8;
 const HEADER: usize = 4 + BODIES * 2;
 const MATERIALS: usize = HEADER + SIDE * SIDE;
 const ROW_BYTES: usize = 16 * SIDE;
-const BYTES: u32 = ((MATERIALS + crate::surf::N) * 16) as u32;
+const BYTES: u32 = ((MATERIALS + crate::surf::N + super::codec::SWATCHES) * 16) as u32;
 type Vec4 = [f32; 4];
 fn encode(out: &mut Vec<u8>, v: Vec4) {
     for value in v {
@@ -41,7 +41,7 @@ pub struct Field {
     row: usize,
     filled: bool,
     dirty: u8,
-    stamp: Option<u64>,
+    stamp: Option<(u64, crate::surface::WaterEffects)>,
     land: Vec<u8>,
     dye: Vec<u8>,
     actors: Vec<[Vec4; 2]>,
@@ -255,18 +255,35 @@ impl Field {
                 .ok()?;
             self.dirty &= !bit;
         }
-        if self.stamp != Some(frame.step) {
+        let filters = crate::surface::water_effects()?;
+        if self.stamp != Some((frame.step, filters)) {
             self.dye.clear();
             for c in &frame.cells {
                 encode(
                     &mut self.dye,
-                    [c.fresh, c.mud, c.velocity[0], c.velocity[1]],
+                    [
+                        c.fresh,
+                        if filters.sediment { c.mud } else { 0. },
+                        c.velocity[0],
+                        c.velocity[1],
+                    ],
+                );
+            }
+            for &[green, amber, stain, mineral] in &frame.color {
+                encode(
+                    &mut self.dye,
+                    [
+                        if filters.algae { green } else { 0. },
+                        if filters.sediment { amber } else { 0. },
+                        if filters.sediment { stain } else { 0. },
+                        mineral,
+                    ],
                 );
             }
             e.draw
                 .write_pipeline_buffer(pipeline, 0, (MATERIALS * 16) as u32, &self.dye)
                 .ok()?;
-            self.stamp = Some(frame.step);
+            self.stamp = Some((frame.step, filters));
         }
         Some(pipeline)
     }
@@ -279,7 +296,8 @@ mod tests {
     fn rows_and_tracer_planes_have_separate_aligned_writes() {
         assert_eq!(HEADER, 20);
         assert_eq!(MATERIALS, 4116);
-        assert_eq!(BYTES, 86336);
+        assert_eq!(MATERIALS + crate::surf::N, 5396);
+        assert_eq!(BYTES, 87616);
         assert_eq!(SIDE / ROWS, u8::BITS as usize);
         assert_eq!(ROW_BYTES * SIDE + HEADER * 16, MATERIALS * 16);
         let mut row = Vec::new();

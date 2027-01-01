@@ -8,7 +8,11 @@ use crate::surf::{
 use std::collections::BTreeSet;
 
 const SAVE: &[u8] = b"FCS\x03";
-const WIRE: &[u8] = b"FCV\x03";
+const WIRE: &[u8] = b"FCV\x04";
+const TILE: usize = 4;
+pub(super) const SWATCHES: usize = (W / TILE) * (H / TILE);
+pub(super) const TEMPERATURES: usize = SWATCHES / 4;
+const COLOR_BYTES: usize = SWATCHES * 2 + TEMPERATURES / 2;
 
 struct Read<'a>(&'a [u8]);
 macro_rules! read_num {
@@ -389,6 +393,8 @@ pub(super) struct Picture {
     pub origin: Pos,
     pub step: u64,
     pub cells: Vec<Sample>,
+    pub color: [[f32; 4]; SWATCHES],
+    pub celsius: [f32; TEMPERATURES],
     pub air: Vec<Bead>,
     pub mouth: Option<[f32; 3]>,
     pub impact: Option<[f32; 3]>,
@@ -421,9 +427,34 @@ fn read_vector(r: &mut Read<'_>) -> Option<[f32; 3]> {
     .then_some(pos)
 }
 
+// Project dissolved material onto a coarser plane. This keeps 1,024
+// independent airborne parcels within the original packet budget. Use
+// volume weighting so a shallow stain cannot recolor a deep adjacent pool.
+fn pigment(cells: &[Column], start: usize, thermal: &mut [f32; 2]) -> [u8; 2] {
+    let mut sums = [0.; 4];
+    let mut volume = 0.;
+    for row in 0..TILE {
+        let offset = start + row * W;
+        for c in &cells[offset..offset + TILE] {
+            let amount = c.mass as f32;
+            volume += amount;
+            let w = c.mix;
+            thermal[0] += amount * w.celsius;
+            sums[0] += w.algae * amount;
+            sums[1] += w.organic * amount;
+            sums[2] += w.pollution * amount;
+            sums[3] += (w.minerals * 0.75 + w.dissolved * 0.25) * amount;
+        }
+    }
+    thermal[1] += volume;
+    let [green, amber, stain, mineral] =
+        sums.map(|sum| ((sum / volume.max(1.)) * 15.).round().clamp(0., 15.) as u8);
+    [green | amber << 4, stain | mineral << 4]
+}
+
 pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
     let p = &s.pool;
-    let mut out = Vec::with_capacity(32 + N * 7 + N / 2 + 8 * p.air.len());
+    let mut out = Vec::with_capacity(37 + N * 7 + N / 2 + 8 * p.air.len() + COLOR_BYTES);
     out.extend_from_slice(WIRE);
     for x in s.origin {
         put!(out, x);
@@ -481,12 +512,35 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
         }
         put!(out, motion(d));
     }
+    let mut heat = [[0.; 2]; TEMPERATURES];
+    for z in (0..H).step_by(TILE) {
+        for x in (0..W).step_by(TILE) {
+            let k = (z / 8) * (W / 8) + x / 8;
+            out.extend(pigment(&p.cell, z * W + x, &mut heat[k]));
+        }
+    }
+    // A coarse thermal estimate is only for optics. The server retains
+    // every temperature in full precision. Dry tiles use the neutral value.
+    let packed = |[sum, n]: [f32; 2]| {
+        let degrees = if n > 0. { sum / n } else { 15. };
+        (degrees / 5. + 1.).round().clamp(0., 15.) as u8
+    };
+    for pair in heat.chunks_exact(2) {
+        out.push(packed(pair[0]) | packed(pair[1]) << 4);
+    }
     out
 }
 
 pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     let old = bytes.starts_with(b"FCV\x02");
-    let prefix: &[u8] = if old { b"FCV\x02" } else { WIRE };
+    let colored = bytes.starts_with(WIRE);
+    let prefix: &[u8] = if old {
+        b"FCV\x02"
+    } else if colored {
+        WIRE
+    } else {
+        b"FCV\x03"
+    };
     let mut r = Read(bytes.strip_prefix(prefix)?);
     let origin = r.position()?;
     let step = r.u64()?;
@@ -546,7 +600,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         pair[1].frost = (b >> 4) as f32 / 15.;
     }
     let n = r.count(MAX_AIR)?;
-    if r.0.len() != 8 * n {
+    if r.0.len() != 8 * n + if colored { COLOR_BYTES } else { 0 } {
         return None;
     }
     let mut air = Vec::with_capacity(n);
@@ -579,10 +633,25 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
             speed,
         });
     }
+    let mut color = [[0.; 4]; SWATCHES];
+    let mut celsius = [15.; TEMPERATURES];
+    if colored {
+        for swatch in &mut color {
+            let (a, b) = (r.u8()?, r.u8()?);
+            *swatch = [a & 15, a >> 4, b & 15, b >> 4].map(|v| v as f32 / 15.);
+        }
+        for pair in celsius.chunks_exact_mut(2) {
+            let t = r.u8()?;
+            pair[0] = 5. * ((t & 15) as f32 - 1.);
+            pair[1] = 5. * ((t >> 4) as f32 - 1.);
+        }
+    }
     Some(Picture {
         origin,
         step,
         cells,
+        color,
+        celsius,
         air,
         mouth,
         impact,
@@ -692,12 +761,39 @@ mod tests {
         assert!((pic.cells[1].frost - 2. / 3.).abs() < 0.001);
     }
     #[test]
+    fn glass_thin_films_cannot_hide_a_deep_pool_in_the_color_plane() {
+        let mut state = running();
+        for row in 0..TILE {
+            for col in 0..TILE {
+                let c = &mut state.pool.cell[row * W + col];
+                c.mass = 1;
+                c.mix.algae = 1.;
+                c.mix.organic = 1.;
+                c.mix.pollution = 1.;
+            }
+        }
+        let deep = &mut state.pool.cell[3 * W + 3];
+        deep.mass = 3 * UNIT;
+        deep.mix = Blend::sea();
+        let mut bytes = snapshot(&state);
+        let image = picture(&bytes).unwrap();
+        let colors = image.color;
+        assert_eq!(colors[0], [0., 1. / 15., 0., 10. / 15.]);
+        assert_eq!(image.celsius[0], 15.);
+        bytes.truncate(bytes.len() - COLOR_BYTES);
+        bytes[3] = 3;
+        let old = picture(&bytes).unwrap();
+        assert_eq!(old.color[0], [0.; 4]);
+        assert!(old.impact.is_some());
+    }
+    #[test]
     fn older_snapshots_keep_lanes_without_inventing_detached_velocity() {
         let mut state = running();
         state.pool.feed = None;
         state.pool.air.truncate(1);
         state.pool.air[0].lane = FREE;
         let mut msg = snapshot(&state);
+        msg.truncate(msg.len() - COLOR_BYTES);
         msg[3] = 2;
         // v2 stopped the header immediately after the missing feed.
         msg.remove(4 + 12 + 8 + 1);

@@ -7,6 +7,18 @@ def client_files(files):
     """Map gameplay package paths and bytes to a render-only mod project."""
     text = files["src/lib.rs"].decode()
     hooks = text[text.index("    fn register("):text.index("    fn register_commands(")]
+    if "if !shore::view::fog(e)" in hooks:
+        # Visuals uses ordinary Horizon water at the camera. Retain just
+        # that branch, including when generating from a CRLF checkout.
+        newline = "\r\n" if "\r\n" in hooks else "\n"
+        delegated = newline.join((
+            "        if !shore::view::fog(e) {",
+            "            surface::fog(e);",
+            "        }",
+        ))
+        if hooks.count(delegated) != 1:
+            raise ValueError("unrecognized gameplay fog dispatch")
+        hooks = hooks.replace(delegated, "        surface::fog(e);")
     # Visuals never registers the gameplay mod's network protocol.
     hooks = "".join(
         line for line in hooks.splitlines(keepends=True)
@@ -48,6 +60,8 @@ impl Hooks for Visuals {
             .replace(b"pub fn observe(", b"#[allow(dead_code)]\npub fn observe(")
             .replace(b"pub fn replay(", b"#[allow(dead_code)]\npub fn replay("),
         "src/surface.rs": files["src/surface.rs"].replace(
+            b"pub(crate) struct WaterEffects", b"#[allow(dead_code)]\npub(crate) struct WaterEffects").replace(
+            b"pub(crate) fn water_effects(", b"#[allow(dead_code)]\npub(crate) fn water_effects(").replace(
             b"pub fn live_quality(", b"#[allow(dead_code)]\npub fn live_quality(").replace(
             b"pub fn incoming(", b"#[allow(dead_code)]\npub fn incoming(").replace(
             b"pub fn shoreline(", b"#[allow(dead_code)]\npub fn shoreline("),

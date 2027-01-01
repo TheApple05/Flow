@@ -34,6 +34,19 @@ fn tracer(p:vec2<f32>)->vec4<f32> {
     return mix(mix(dye(grid),dye(grid+vec2<i32>(1,0)),a.x),
                mix(dye(grid+vec2<i32>(0,1)),dye(grid+vec2<i32>(1,1)),a.x),a.y);
 }
+// Block sediment and flow remain at full resolution. Interpolate the
+// volume-weighted dissolved color at the centers of four-block patches.
+fn swatch(cell:vec2<i32>)->vec4<f32> {
+    let q=clamp(cell,vec2<i32>(0),vec2<i32>(7,9));
+    return cove[5396+q.y*8+q.x];
+}
+fn chemistry(p:vec2<f32>)->vec4<f32> {
+    let uv=p*0.25-0.5;
+    let q=vec2<i32>(floor(uv));
+    let f=fract(uv);
+    return mix(mix(swatch(q),swatch(q+vec2<i32>(1,0)),f.x),
+        mix(swatch(q+vec2<i32>(0,1)),swatch(q+vec2<i32>(1,1)),f.x),f.y);
+}
 // Reflected rays meet nearby cliffs, trees and builds before reaching sky.
 // The field stores height, map color and sky and block light. Objects use a
 // small list of moving bounds. Missing columns never occlude the horizon.
@@ -203,8 +216,18 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let tint=mix(vec3<f32>(0.014,0.29,0.27),vec3<f32>(0.066,0.46,0.42),fresh);
     let coast=mix(tint,biome,select(0.18,0.05,realistic));
     let blue=mix(coast,vec3<f32>(0.003,0.025,0.076),1.0-exp(-depth*0.22));
-    let silty=mix(blue,vec3<f32>(0.24,0.16,0.063),mud*0.91);
-    let absorption=vec3<f32>(0.36,0.12,0.067)+mud*vec3<f32>(0.12,0.36,0.52);
+    let material=chemistry(s);
+    let algal=material.x;
+    let tannin=material.y;
+    let effluent=material.z;
+    let spring=material.w*fresh;
+    let mineral=mix(blue,vec3<f32>(0.058,0.49,0.54),spring*0.35);
+    let stained=mix(mineral,vec3<f32>(0.17,0.111,0.026),tannin*0.81);
+    let bloom=mix(stained,vec3<f32>(0.106,0.29,0.052),algal*0.95);
+    let cloudy=mix(bloom,vec3<f32>(0.081,0.092,0.068),effluent*0.89);
+    let silty=mix(cloudy,vec3<f32>(0.24,0.16,0.063),mud*0.91);
+    let extinction=algal*vec3<f32>(0.54,0.18,0.84)+tannin*vec3<f32>(0.08,0.21,0.51)+0.96*effluent;
+    let absorption=vec3<f32>(0.36,0.12,0.067)+mud*vec3<f32>(0.12,0.36,0.52)+extinction;
     let transmittance=exp(-depth*absorption);
     let scattering=1.0-dot(transmittance,vec3<f32>(0.28,0.53,0.19));
     let bent=refract(-eye,normal,0.751);
@@ -214,7 +237,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let prism=micro(spot*1.48,t*0.8);
     let bright=1.0-smoothstep(0.0,0.18,abs(prism.x+0.68*prism.y+0.44*sin(spot.y*9.34+t)));
     let focus=select(0.0,bright*detail*exp(-depth*0.38)*sunlit,(effects&16u)!=0u);
-    let caustics=(vec3<f32>(0.62,0.92,1.0)+bed_light)*focus*0.48;
+    let caustics=(vec3<f32>(0.62,0.92,1.0)+bed_light)*focus*0.48*exp(-depth*(extinction+0.43*mud));
     let glow=select(0.0,0.54*sunlit+0.15,lip);
     let lit=silty*(0.52+0.54*sunlit)+vec3<f32>(0.027,0.47,0.43)*glow;
     let transmitted=((lit+0.24*bed_light+caustics)*light+warm*0.61)*cove[2].xyz;
@@ -224,7 +247,8 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         let total=1.0-smoothstep(0.62,0.72,cosine);
         let shafts=0.36*bright*sunlit*exp(-0.12*span);
         let surface=mix(vec3<f32>(0.17,0.55,0.61),vec3<f32>(0.032,0.21,0.23),total);
-        col=(surface+shafts*vec3<f32>(0.46,0.94,1.0))*light+glint*0.21;
+        let through=exp(-min(span,16.0)*(extinction+0.43*mud));
+        col=(mix(silty,surface,through)+through*shafts*vec3<f32>(0.46,0.94,1.0))*light+glint*0.21;
         opacity=0.34+0.62*total;
     }
     // Crossfade two advected samples at their wrap. The server transports

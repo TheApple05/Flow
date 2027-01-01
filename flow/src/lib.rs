@@ -578,8 +578,9 @@ impl Hooks for FlowMod {
         menu::draw(h, e);
     }
     fn render_fog(&self, _: &dyn ClientHost, e: &mut RenderFogEvent<'_>) {
-        surface::fog(e);
-        shore::view::fog(e);
+        if !shore::view::fog(e) {
+            surface::fog(e);
+        }
     }
     fn render_level_stage(&self, h: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         menu::frame(h, e);

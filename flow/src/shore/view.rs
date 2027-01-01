@@ -228,17 +228,110 @@ pub fn extend(h: &mut dyn ClientHost) {
         c.optics = Some(input);
     }
 }
-pub fn fog(e: &mut RenderFogEvent<'_>) {
-    if e.fog_type == FogType::Water
-        && let Ok(c) = CLIENT.try_lock()
-        && let Some(v) = &c.optics
-    {
+fn blend_plane<const N: usize, const D: usize>(
+    grid: &[[f32; D]; N],
+    tile: usize,
+    x: f32,
+    z: f32,
+) -> [f32; D] {
+    let width = W / tile;
+    let x = (x / tile as f32 - 0.5).clamp(0., (width - 1) as f32);
+    let z = (z / tile as f32 - 0.5).clamp(0., (N / width - 1) as f32);
+    let row = |i: usize, k: usize| {
+        let v = &grid[i * width..(i + 1) * width];
+        lerp(v[x.floor() as usize][k], v[x.ceil() as usize][k], x.fract())
+    };
+    std::array::from_fn(|k| {
+        lerp(
+            row(z.floor() as usize, k),
+            row(z.ceil() as usize, k),
+            z.fract(),
+        )
+    })
+}
+
+// Evaluate the same dissolved material as the surface around the camera.
+// Stay out of unrelated water, caves beneath the patch and dry columns.
+fn underwater(
+    p: &Picture,
+    camera: [f64; 3],
+    effects: crate::surface::WaterEffects,
+) -> Option<([f32; 3], f32)> {
+    let [x, y, z] = std::array::from_fn(|k| (camera[k] - f64::from(p.origin[k])) as f32);
+    let c = p.cells[crate::surf::cell_at(x, z)?];
+    let depth = c.height - y;
+    if c.depth <= 0. || depth < 0. || depth > c.depth + 0.0625 {
+        return None;
+    }
+    let [a, b, q, m] = blend_plane(&p.color, 4, x, z);
+    let [t] = blend_plane(&p.celsius.map(|v| [v]), 8, x, z);
+    let silt = if effects.mud && effects.sediment {
+        c.mud
+    } else {
+        0.
+    };
+    let green = if effects.algae { a } else { 0. };
+    let (amber, waste) = if effects.sediment { (b, q) } else { (0., 0.) };
+    let attenuation = if effects.depth {
+        (-depth * 0.086).exp().max(0.19)
+    } else {
+        1.
+    };
+    let thermal = (t - 14.).max(0.) * 0.003;
+    let current = c.velocity[0].hypot(c.velocity[1]);
+    let turbidity = 2.6 * silt
+        + green * 1.4
+        + amber * 1.1
+        + waste * 3.
+        + 0.91 * c.foam
+        + thermal
+        + 0.045 * current;
+    let sea = mix3([0.014, 0.125, 0.205], [0.033, 0.296, 0.269], c.fresh);
+    let minerals = mix3(sea, [0.074, 0.39, 0.414], c.fresh * m * 0.85);
+    let bog = mix3(minerals, [0.11, 0.069, 0.019], amber);
+    let bloom = mix3(bog, [0.092, 0.19, 0.038], green);
+    let cloud = mix3(bloom, [0.177, 0.098, 0.039], silt);
+    let stained = mix3(cloud, [0.051, 0.066, 0.038], waste);
+    let tint = mix3(stained, [0.31, 0.52, 0.56], c.foam * 0.62);
+    let range = (attenuation.sqrt() * (1.01 + 0.12 * c.fresh) / (1. + turbidity)).clamp(0.11, 1.14);
+    Some((tint.map(|v| v * attenuation), range))
+}
+
+pub fn fog(e: &mut RenderFogEvent<'_>) -> bool {
+    if e.fog_type != FogType::Water {
+        return false;
+    }
+    let Some(effects) = crate::surface::water_effects().filter(|x| x.underwater) else {
+        return false;
+    };
+    let Ok(client) = CLIENT.try_lock() else {
+        return false;
+    };
+    let Some(frame) = client
+        .frame
+        .as_ref()
+        .filter(|f| f.at.elapsed().as_secs_f32() <= 4.)
+    else {
+        return false;
+    };
+    let Some((color, mut range)) = underwater(&frame.now, e.camera, effects) else {
+        return false;
+    };
+    // Keep the engine's lighting adaptation so a night dive stays dark.
+    let daylight = e.fog.color.iter().take(3).copied().fold(0f32, f32::max);
+    let light = (daylight * 4.).clamp(0.12, 1.);
+    for (dst, src) in e.fog.color.iter_mut().zip(color) {
+        *dst = lerp(*dst, src * light, 0.77);
+    }
+    if let Some(v) = &client.optics {
         for (dst, src) in e.fog.color.iter_mut().zip(v.tint) {
             *dst = (*dst * src.clamp(0., 2.)).clamp(0., 1.);
         }
-        e.fog.environmental_start *= v.fog_distance;
-        e.fog.environmental_end *= v.fog_distance;
+        range *= v.fog_distance;
     }
+    e.fog.environmental_start *= range;
+    e.fog.environmental_end *= range;
+    true
 }
 
 #[derive(Clone, Copy, Default)]
@@ -904,10 +997,51 @@ mod tests {
         assert!(m.rims[0][2].point[1] < 0.3);
     }
     #[test]
+    fn diving_through_a_plume_shortens_visibility_only_within_water() {
+        let mut p = Picture {
+            origin: [-16, 63, -12],
+            step: 0,
+            cells: vec![
+                Sample {
+                    depth: 4.,
+                    fresh: 1.,
+                    ..Default::default()
+                };
+                N
+            ],
+            color: [[0.; 4]; super::super::codec::SWATCHES],
+            celsius: [5.; super::super::codec::TEMPERATURES],
+            air: Vec::new(),
+            mouth: None,
+            impact: None,
+        };
+        let mut fx = crate::surface::WaterEffects {
+            underwater: true,
+            depth: true,
+            algae: true,
+            sediment: true,
+            mud: true,
+        };
+        let pos = [-14., 62., -10.];
+        let clear = underwater(&p, pos, fx).unwrap();
+        p.color[0] = [1., 0., 0., 0.];
+        let bloom = underwater(&p, pos, fx).unwrap();
+        assert!(bloom.1 < clear.1 / 2. && bloom.0[2] < clear.0[2]);
+        fx.algae = false;
+        assert_eq!(underwater(&p, pos, fx), Some(clear));
+        p.celsius[0] = 45.;
+        assert!(underwater(&p, pos, fx).unwrap().1 < clear.1);
+        for outside in [[-17., 62., -10.], [-14., 58., -10.], [-14., 64., -10.]] {
+            assert!(underwater(&p, outside, fx).is_none());
+        }
+    }
+    #[test]
     fn joined_surface_uses_signed_world_coordinates_and_previous_levels() {
         let make = |y: f32| Picture {
             origin: [-16, 63, -12],
             step: 30,
+            color: [[0.; 4]; super::super::codec::SWATCHES],
+            celsius: [15.; super::super::codec::TEMPERATURES],
             cells: vec![
                 Sample {
                     height: y,
