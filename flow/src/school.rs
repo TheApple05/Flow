@@ -91,8 +91,25 @@ impl School {
         });
     }
     fn add(&mut self, s: Signal) {
+        // A crowd leaving one cell passes on one heading. Otherwise the
+        // first 32 fish can evict the very splash the others should hear.
+        if s.heading.is_some()
+            && self.signals.iter().rev().any(|old| {
+                old.cell == s.cell && old.heading.is_some() && s.step.wrapping_sub(old.step) < 3
+            })
+        {
+            return;
+        }
         if self.signals.len() == 32 {
-            self.signals.pop_front();
+            // At capacity, preserve direct disturbances ahead of second-hand
+            // signals. Removing in place keeps expiration ordered by step.
+            if let Some(i) = self.signals.iter().position(|old| old.heading.is_some()) {
+                self.signals.remove(i);
+            } else if s.heading.is_some() {
+                return;
+            } else {
+                self.signals.pop_front();
+            }
         }
         self.signals.push_back(s);
     }
@@ -295,6 +312,26 @@ mod tests {
         assert_eq!(p.trails.steps, 0);
     }
     #[test]
+    fn a_school_shares_a_heading_without_drowning_out_the_next_splash() {
+        let mut p = pond();
+        p.school.alert(0, I, 0.8);
+        for key in 0..40 {
+            assert!(p.school.turn(&p.cell, 5, key, I + 1)[0] > 0.);
+        }
+        assert_eq!(p.school.signals.len(), 2);
+        assert!(p.school.turn(&p.cell, 8, 41, I + 3)[0] > 0.);
+        for i in 0..31 {
+            p.school.alert(8, i, 0.8);
+        }
+        assert_eq!(p.school.signals.len(), 32);
+        assert!(p.school.signals.iter().all(|s| s.heading.is_none()));
+        assert_eq!(p.school.signals.front().unwrap().cell, I);
+        p.school.alert(9, I + 4, 0.9);
+        assert_eq!(p.school.signals.back().unwrap().cell, I + 4);
+        assert_eq!(p.school.signals.front().unwrap().cell, 0);
+    }
+
+    #[test]
     fn a_crowded_pool_bounds_alerts_and_keeps_non_fish_on_land_rules() {
         let mut p = pond();
         for i in 0..N {
@@ -304,7 +341,12 @@ mod tests {
         for id in 0..400 {
             let _ = p.school.turn(&p.cell, 5, id, N - W - 4);
         }
+        assert_eq!(p.school.turns, 400);
         assert_eq!(p.school.recent.len(), 128);
+        assert_eq!(p.school.recent.front(), Some(&(272, 5)));
+        assert_eq!(p.school.turn(&p.cell, 6, 399, N - W - 4), [0.; 2]);
+        assert_eq!(p.school.turn(&p.cell, 40, 399, N - W - 4), [0.; 2]);
+        assert!(p.school.recent.is_empty() && p.school.signals.is_empty());
         assert!(fish("minecraft:cod") && fish("minecraft:salmon"));
         assert!(!fish("example:salmon") && !fish("minecraft:player"));
     }
