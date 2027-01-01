@@ -3,6 +3,8 @@ pub(crate) mod controls;
 pub(crate) mod drift;
 mod inland;
 pub(crate) mod lens;
+pub(crate) mod visibility;
+use visibility::Frustum;
 mod motion;
 use mod_api::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -595,6 +597,9 @@ struct WaterScene {
     foam: Vec<[f64; 3]>,
     ripples: Vec<Ripple>,
     highlights: Vec<PipelineQuad>,
+    // Original patch indices in the exact order of the compact draw batch.
+    visible: Vec<usize>,
+    clip: Option<Frustum>,
     submitted: [usize; 2],
     lens: lens::Lens,
     waterline_tiles: usize,
@@ -750,6 +755,7 @@ impl WaterScene {
         self.patches.clear();
         self.vertices.clear();
         self.highlights.clear();
+        self.visible.clear();
         self.material_eye = None;
         self.caustics.clear();
         self.foam.clear();
@@ -1486,10 +1492,20 @@ impl WaterScene {
     // simulation. Preserve the full quad batch between those changes.
     fn materials(&mut self) {
         self.highlights.clear();
+        self.visible.clear();
+        let origin = [f64::from(self.origin[0]), 0., f64::from(self.origin[1])];
         let refraction = self.options.enabled("optics") && self.options.enabled("refraction");
         let foam_on = self.options.enabled("optics") && self.options.enabled("foam");
-        for patch in &self.patches {
+        for (key, patch) in self.patches.iter().enumerate() {
             if self.dirty && self.stale[patch.cell] {
+                continue;
+            }
+            if self.clip.is_some_and(|f| {
+                let base = patch
+                    .corners
+                    .map(|v| std::array::from_fn(|i| (v[i] - origin[i]) as f32));
+                f.excludes(&base)
+            }) {
                 continue;
             }
             let Some(w) = self.water[patch.cell] else {
@@ -1510,6 +1526,7 @@ impl WaterScene {
             // local surface is. The render pipeline and buffers do not grow.
             let tag = foam + 32. * (15. - (15. * w.motion.grain()).round());
             let color = patch.tint | u32::from_be_bytes([0, r, g, b]);
+            self.visible.push(key);
             self.highlights.push(PipelineQuad::new(
                 patch.corners,
                 patch.uv.map(|[u, v]| [u + 512.0 * tag, v]),
@@ -1519,20 +1536,22 @@ impl WaterScene {
         self.material_eye = Some(self.eye);
     }
 
+    fn set_view(&mut self, clip: Option<Frustum>) {
+        // Includes the maximum smooth crest and the rounded voxel crest.
+        let clip = clip.map(|f| f.rising(0.38));
+        if self.clip != clip {
+            self.clip = clip;
+            self.material_eye = None;
+        }
+    }
+
     fn sheets(&mut self, time: f64, partial: f32) {
-        if self.material_eye.is_none() || (self.dirty && self.material_eye != Some(self.eye)) {
-            self.materials();
-        } else if self.material_eye != Some(self.eye)
-            && self.options.enabled("optics")
-            && self.options.enabled("refraction")
+        if self.material_eye.is_none()
+            || (self.material_eye != Some(self.eye)
+                && self.options.enabled("optics")
+                && self.options.enabled("refraction"))
         {
-            for (i, patch) in self.patches.iter().enumerate() {
-                if let Some(w) = self.water[patch.cell] {
-                    let [r, g, b] = self.refract(patch.corners[0], w);
-                    self.highlights[i].color = patch.tint | u32::from_be_bytes([0, r, g, b]);
-                }
-            }
-            self.material_eye = Some(self.eye);
+            self.materials();
         }
         // Three time phases per frame, shared by every active vertex.
         let (sa, ca) = (time * 2.63).sin_cos();
@@ -1553,11 +1572,8 @@ impl WaterScene {
                 y
             };
         }
-        let visible = self
-            .patches
-            .iter()
-            .filter(|patch| !self.dirty || !self.stale[patch.cell]);
-        for (patch, quad) in visible.zip(&mut self.highlights) {
+        for (&key, quad) in self.visible.iter().zip(&mut self.highlights) {
+            let patch = &self.patches[key];
             for i in 0..4 {
                 quad.corners[i][1] = patch.corners[i][1] + self.lift[patch.indices[i]];
             }
@@ -1636,7 +1652,10 @@ impl WaterScene {
         let turbidity = if silt { water.optics.turbidity } else { 0. };
         lens::crossing(host, e, handle, self.sun, turbidity, |[x, _, z]| {
             let i = slot(self.origin, self.side, x.floor() as i32, z.floor() as i32)?;
-            let k = self.patches.binary_search_by_key(&i, |p| p.cell).ok()?;
+            let k = self
+                .visible
+                .binary_search_by_key(&i, |&k| self.patches[k].cell)
+                .ok()?;
             if k >= self.submitted[0] + self.submitted[1] {
                 return None;
             }
@@ -1675,7 +1694,13 @@ impl WaterScene {
             )?;
             // Patches retain column order. Read the four positions from
             // the exact quad just submitted, including the latest wake.
-            let key = self.patches.binary_search_by_key(&index, |p| p.cell).ok()?;
+            let key = self
+                .visible
+                .binary_search_by_key(&index, |&k| self.patches[k].cell)
+                .ok()?;
+            if key >= self.submitted[0] + self.submitted[1] {
+                return None;
+            }
             let corners = self.highlights.get(key)?.corners.map(|v| {
                 [
                     (v[0] - f64::from(ox)) as f32,
@@ -1926,6 +1951,14 @@ fn draw(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         return;
     }
     if !scene.ripples.is_empty() || (!scene.patches.is_empty() && pipeline.is_some()) {
+        if pipeline.is_some() && !scene.patches.is_empty() {
+            let [x, z] = scene.origin;
+            scene.set_view(Frustum::current(
+                host,
+                &e.view,
+                [f64::from(x), 0., f64::from(z)],
+            ));
+        }
         draw_water(scene, *pipeline, *inland, *drift_pipeline, e);
     }
     if let Some(handle) = *lens_pipeline
@@ -2351,6 +2384,64 @@ mod tests {
         }
         let ([_, below, _], _) = s.corner(0, 0, -35.8);
         assert!((below + 36.0 - y).abs() < 1e-9);
+    }
+
+    #[test]
+    fn inland_view_keeps_the_submitted_crests_when_turning_and_editing() {
+        let mut clipped = pond();
+        let mut reference = pond();
+        for s in [&mut clipped, &mut reference] {
+            s.style = 2;
+            s.storm = 1.;
+            s.cache_patches();
+            s.pulse([0.5, 0.89, -1.5], 1.7);
+            s.advance();
+            s.eye = [0.5, 1.1, 0.5];
+        }
+        let p = [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 0., -1., 0., 0., 0.05, 0.,
+        ];
+        let offset = [-8.5, -1.1, -8.5];
+        for sign in [1., -1., 1.] {
+            let v = [
+                sign, 0., 0., 0., 0., 1., 0., 0., 0., 0., sign, 0., 0., 0., 0., 1.,
+            ];
+            clipped.set_view(Frustum::new(v, p, offset));
+            for t in [0., 0.25, 0.875, 1.] {
+                clipped.sheets(t * 4., t as f32);
+                reference.sheets(t * 4., t as f32);
+                assert!(clipped.visible.len() < reference.visible.len() / 2);
+                for (key, q) in reference.highlights.iter().enumerate() {
+                    let hidden = [(0, 1.), (0, -1.), (1, 1.), (1, -1.)]
+                        .iter()
+                        .any(|&(i, side)| {
+                            q.corners.iter().all(|pt| {
+                                let depth = f64::from(sign) * (0.5 - pt[2]);
+                                side * (pt[i] - clipped.eye[i]) > depth
+                            })
+                        });
+                    if !hidden {
+                        let k = clipped
+                            .visible
+                            .binary_search(&key)
+                            .expect("dropped visible tile");
+                        let shown = &clipped.highlights[k];
+                        assert_eq!(shown.corners, q.corners);
+                        assert_eq!(shown.uv, q.uv);
+                        assert_eq!(shown.color, q.color);
+                    }
+                }
+            }
+        }
+        let removed = clipped.visible[clipped.visible.len() / 2];
+        clipped.dirty = true;
+        clipped.stale[clipped.patches[removed].cell] = true;
+        clipped.material_eye = None;
+        clipped.sheets(1., 1.);
+        assert!(clipped.visible.binary_search(&removed).is_err());
+        clipped.set_view(None);
+        clipped.sheets(1., 1.);
+        assert_eq!(clipped.visible.len() + 1, reference.visible.len());
     }
 
     #[test]

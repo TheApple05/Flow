@@ -70,7 +70,7 @@ impl Hooks for Visuals {
         **{
             p: files[p]
             for p in ("src/surface/controls.rs", "src/surface/motion.rs", "src/surface/drift.rs",
-                      "src/surface/lens.rs",
+                      "src/surface/lens.rs", "src/surface/visibility.rs",
                       "src/terrain/material.rs")
             if p in files
         },
@@ -99,7 +99,7 @@ def main():
     paths = [root / "Cargo.toml", root / "horizon-mod.toml", root / "src/lib.rs",
              root / "src/surface.rs", root / "src/surface/inland.rs", root / "src/surface/controls.rs",
              root / "src/surface/motion.rs", root / "src/surface/drift.rs",
-             root / "src/surface/lens.rs",
+             root / "src/surface/lens.rs", root / "src/surface/visibility.rs",
              root / "src/terrain.rs", root / "src/terrain/material.rs",
              root / "src/menu.rs", root / "src/soundscape.rs",
              *(root / "assets").rglob("*")]

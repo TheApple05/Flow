@@ -1,62 +1,4 @@
-//! The stock vertex stage projects the corners we send. Reject a face only
-//! when a single side of the view excludes its entire convex hull. An edge
-//! crossing the view can have all four corners outside different sides.
-use mod_api::{ClientHost, WorldRenderView};
-
-#[derive(Clone, Copy)]
-pub(super) struct Frustum([[f32; 4]; 4]);
-
-impl Frustum {
-    pub(super) fn current(
-        host: &dyn ClientHost,
-        view: &WorldRenderView,
-        origin: [f64; 3],
-    ) -> Option<Self> {
-        let camera = host.camera()?;
-        if camera.position != view.camera
-            || camera.partial_tick != view.partial_tick
-            || camera.dimension != "minecraft:overworld"
-            || host.shader_pack_active()
-        {
-            return None;
-        }
-        // Subtract in double precision, including near the world border.
-        let offset = std::array::from_fn(|i| (origin[i] - camera.position[i]) as f32);
-        Self::new(camera.view, camera.projection, offset)
-    }
-
-    pub(super) fn new(view: [f32; 16], projection: [f32; 16], offset: [f32; 3]) -> Option<Self> {
-        // Matrices in Horizon's camera snapshot are column major. The depth
-        // convention is reversed Z. Leave both depth planes to the rasterizer.
-        let row = |i: usize| -> [f32; 4] {
-            std::array::from_fn(|j| {
-                projection[i] * view[j * 4]
-                    + projection[4 + i] * view[j * 4 + 1]
-                    + projection[8 + i] * view[j * 4 + 2]
-                    + projection[12 + i] * view[j * 4 + 3]
-            })
-        };
-        let w = row(3);
-        let planes = [(0, 1.), (0, -1.), (1, 1.), (1, -1.)].map(|(axis, sign)| {
-            let side = row(axis);
-            let mut p: [f32; 4] = std::array::from_fn(|i| w[i] * 1.06 + sign * side[i]);
-            let length = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
-            // Leave room for rasterization at the edge and numerical error.
-            p[3] += p[0] * offset[0] + p[1] * offset[1] + p[2] * offset[2] + 0.2 * length;
-            (length > 0.0001 && p.iter().all(|x| x.is_finite())).then_some(p)
-        });
-        Some(Self([planes[0]?, planes[1]?, planes[2]?, planes[3]?]))
-    }
-
-    #[inline]
-    pub(super) fn excludes(&self, corners: &[[f32; 3]; 4]) -> bool {
-        self.0.iter().any(|&[a, b, c, d]| {
-            corners
-                .iter()
-                .all(|&[x, y, z]| a * x + b * y + c * z + d < 0.)
-        })
-    }
-}
+use crate::surface::visibility::Frustum;
 
 #[cfg(test)]
 mod tests {
@@ -90,6 +32,15 @@ mod tests {
         assert!(!f.excludes(&[[0., 0., 2.], [1., 0., -1.], [-1., 0., -1.], [-1., 0., 2.]]));
         assert!(Frustum::new([0.; 16], P, [0.; 3]).is_none());
         assert!(Frustum::new(I, P, [f32::NAN; 3]).is_none());
+    }
+
+    #[test]
+    fn a_wave_can_enter_the_bottom_of_the_projection() {
+        let f = Frustum::new(I, P, [0.; 3]).unwrap();
+        let base = [[0., -1.4, -1.]; 4];
+        assert!(f.excludes(&base));
+        assert!(!f.rising(0.38).excludes(&base));
+        assert!(f.rising(0.38).excludes(&[[0., 1.4, -1.]; 4]));
     }
 
     #[test]

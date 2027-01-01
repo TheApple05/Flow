@@ -13,11 +13,12 @@ use std::sync::{LazyLock, Mutex};
 mod banks;
 #[path = "crests.rs"]
 mod crests;
+#[cfg(test)]
 #[path = "frustum.rs"]
 mod frustum;
 #[path = "haze.rs"]
 mod haze;
-use frustum::Frustum;
+use crate::surface::visibility::Frustum;
 #[path = "layout.rs"]
 mod layout;
 
