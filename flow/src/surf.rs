@@ -439,17 +439,22 @@ impl Pool {
         let reserve = if self.feed.is_some() { 12 * LANES } else { 0 };
         self.samples() < MAX_AIR - reserve
     }
-    /// Under pressure combine detached water within one open block.
-    /// Keep the curtain lanes intact and upward spray separate from
-    /// downward runoff. No parcel can grow beyond the save format.
-    fn join_spray(&mut self) {
+    /// Combine only water in one open voxel moving the same way
+    /// vertically. An emergency pass may compact a single curtain lane
+    /// inside that voxel. Never mix lanes, detached spray or breaking crests.
+    fn join_drops(&mut self, curtain: bool) {
         let mut by_cell = std::collections::BTreeMap::<_, usize>::new();
         for i in 0..self.air.len() {
             let d = self.air[i];
-            if d.lane != FREE {
+            let eligible = if curtain {
+                (d.lane as usize) < LANES
+            } else {
+                d.lane == FREE
+            };
+            if !eligible {
                 continue;
             }
-            let key = (d.pos.map(|v| v.floor() as i32), d.v[1] > 0.);
+            let key = (d.pos.map(|v| v.floor() as i32), d.v[1] > 0., d.lane);
             let first = by_cell.entry(key).or_insert(i);
             if *first == i {
                 continue;
@@ -518,7 +523,13 @@ impl Pool {
             let drive = (rate as f32 / 885.).sqrt().clamp(0.11, 1.7);
             let count = weights.iter().filter(|&&n| n > 0).count();
             if self.samples() + count > MAX_AIR {
-                return;
+                // Removing a large shelf can leave the secondary runoff
+                // spread across hundreds of unique cells. Near the lip,
+                // consecutive observations still occupy the same block.
+                self.join_drops(true);
+                if self.samples() + count > MAX_AIR {
+                    return;
+                }
             }
             for (lane, n) in weights.into_iter().enumerate() {
                 if n == 0 {
@@ -772,7 +783,7 @@ impl Pool {
         if self.samples() + LANES > MAX_AIR
             || (self.samples() >= MAX_AIR * 7 / 8 && self.step.is_multiple_of(6))
         {
-            self.join_spray();
+            self.join_drops(false);
         }
         if self.feed.is_some() && (self.ocean || self.stored() < (N as i64 * UNIT as i64 * 8)) {
             self.fall();
@@ -966,7 +977,7 @@ mod tests {
             Drop { mass: UNIT, ..b },
         ]);
         let before = p.stored();
-        p.join_spray();
+        p.join_drops(false);
         assert_eq!((p.air.len(), p.stored()), (5, before));
         let joined = p.air[0];
         assert_eq!((joined.mass, joined.fresh, joined.age), (40, 30, 250));
@@ -975,6 +986,56 @@ mod tests {
         assert_eq!(joined.pos, [4.625, 18.5, 1.5]);
         assert_eq!(p.air[3].lane, 3);
     }
+    #[test]
+    fn full_runoff_cannot_interrupt_a_density_limited_spring() {
+        // Two young parcels of each lane, all remaining slots occupied
+        // by detached runoff in distinct voxels. Nothing can be gained
+        // by coalescing detached water. Every lane must supply this tick.
+        let mut p = Pool::new(vec![Column::default(); N]);
+        p.feed = Some([16, 112, 1]);
+        p.fall();
+        p.step += 1;
+        p.fall();
+        for (i, d) in p.air.iter_mut().enumerate() {
+            d.pos[1] -= if i < LANES { 0.18 } else { 0.08 };
+            d.age = if i < LANES { 2 } else { 1 };
+        }
+        for i in 0..MAX_AIR - 2 * LANES {
+            p.air.push(Drop {
+                pos: [(i % W) as f32 + 0.5, 31.5, (i / W) as f32 + 0.5],
+                v: [0., -1., 0.],
+                mass: 6,
+                fresh: 3,
+                age: 48,
+                lane: FREE,
+                mix: Blend::sea(),
+            });
+            p.flow.edits += 6;
+        }
+        let seeded = p.flow.supplied;
+        assert_eq!((seeded, p.samples(), p.error()), (1770, MAX_AIR, 0));
+        p.join_drops(false);
+        assert_eq!(p.samples(), MAX_AIR);
+        p.step += 1;
+        p.fall();
+        assert_eq!(
+            (p.flow.supplied, p.error(), p.samples()),
+            (seeded + 885, 0, MAX_AIR)
+        );
+        for (lane, rate) in [90, 235, 235, 235, 90].into_iter().enumerate() {
+            let mut drops = p.air.iter().filter(|d| d.lane as usize == lane);
+            let older = drops.next().unwrap();
+            let fresh = drops.next().unwrap();
+            assert_eq!(
+                (older.mass, older.fresh, older.age),
+                (2 * rate, 2 * rate, 2)
+            );
+            assert!((older.pos[1] - 111.87).abs() < 0.0001);
+            assert_eq!((fresh.mass, fresh.age), (rate, 0));
+            assert!(drops.next().is_none());
+        }
+    }
+
     #[test]
     fn waves_do_not_amplify_into_a_grid_instability() {
         let mut p = tank(3);

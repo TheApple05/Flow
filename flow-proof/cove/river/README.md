@@ -225,3 +225,9 @@ The same canopy fixture on [alpha.11](shade41.json) and [alpha.14](shade44.json)
 ## Findings before the next build
 
 The alpha.19 SDK run passed 239 tests and failed two, with one ignored. The settings round trip exercised only 28 of 29 controls because it left the new opt-in camera drops at their default. A single splash also excited too much glowing water late in a closed-basin test. The next candidate reverses every effect for the setting round trip and weights acceleration by speed in the glow model. The original late-life limits stay in place. No alpha.19 binary was published.
+
+## The spring under a full shelf
+
+The [resident three-day trial](resident58.json) on alpha.14 delivered 885 units on every step through the 60 sprint intervals and the return at step 72,942. There were 541 airborne parcels and 473 wet shelf cells, using 1,014 of 1,024 slots. Removing the shelf dropped the measured supply from the expected 146,910 units over the next 166 steps to 146,025. The water ledger still balanced. The test stopped at the failed supply assertion before restart.
+
+The solver can skip a whole emission when fewer than five slots remain. This trace bounds the interruption to the removal interval, without identifying the specific tick. Alpha.26 tests the limiting case with all 1,024 slots occupied and no two detached drops sharing a cell. If a new discharge would otherwise be skipped, the solver may merge consecutive parcels of a single curtain lane inside one voxel. The merge preserves volume, fresh fraction and momentum. It cannot borrow from the pool or merge across blocks. The three-day comparison and restart remain required.
