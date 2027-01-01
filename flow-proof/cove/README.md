@@ -89,6 +89,17 @@ On an enabled shore, hold a single plain empty bucket in the main hand and leave
 
 ## Repeatable footage and timing
 
+Open a fresh copy for each comparison. The [camera table](../../tools/flow_take.py) uses world coordinates and look targets so the same composition can be compared on stock, with Flow disabled and with each style. The first integrated trial showed continuous bright strands in the fall, a broad white patch at the rocks and little moving light below. Those observations set the following checks.
+
+| View | What to follow at normal speed | Reference |
+| --- | --- | --- |
+| `channel`, `curtain`, `shelf` | A dark gap breaks up a strand. The sheet spreads after a rock intercepts it. A fresh drop lands below the shelf. Check that the splash moves with the contact. | [Symplect3D waterfall](https://github.com/tuzuminami/symplect3d/blob/main/docs/images/gallery/11-waterfall.jpg) |
+| `crest`, `waterline`, `estuary` | A patch of foam wraps around a rock, leaving separated openings where the bed is visible. The bubbles thin and the wet mark remains through backwash. | [Symplect3D shoreline](https://github.com/tuzuminami/symplect3d/blob/main/docs/images/gallery/01-shoreline.jpg) |
+| `below`, `impact` | Light moves across the stone under clear water. Bubbles should rise and expand under the fall, with quieter water farther away. | [Symplect3D submerged relief](https://github.com/tuzuminami/symplect3d/blob/main/docs/images/examples/clear-water-below.jpg) |
+| `cliffs` | The silhouette of the same fall remains visible at a distance. Check seams at the banks and entry into the sea. | [Cove geography](../../Flow.md#39-cascade-cove) |
+
+Flow uses its own implementation and the game's block materials. Compare motion and contact while keeping the Minecraft landscape and lighting fixed.
+
 For footage, use a fresh copy of the world in a stock offscreen single-player instance. [The capture tool](../../tools/flow_take.py) asks Horizon to export the actual frames at a fixed rate. Begin with a few frames to check the view. Repeat in a fresh world with `--style stock` in an unmodified client. The `off` option disables the visual style in a gameplay client and keeps its physics.
 
 ```sh
