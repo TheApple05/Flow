@@ -159,7 +159,10 @@ Run [performance comparisons](../../tools/flow_perf.py) separately. Each trial o
 ```sh
 python tools/flow_perf.py --stock STOCK_EXE --mod NATIVE_EXE --ctl HORIZON_CTL --resources CLIENT_RESOURCES --root TRIALS --showcase CascadeCove.zip --count 5 --seconds 6 --raw
 python tools/flow_report.py TRIALS/summary.jsonl
+python tools/flow_samples.py TRIALS/summary.jsonl --write samples.jsonl.gz
 ```
+
+[Check individual frames](../../tools/flow_samples.py) with `python tools/flow_samples.py TRIALS/summary.jsonl --read samples.jsonl.gz`. The gzip file contains one JSON line per timed window with the trial key and the original arrays of frame, CPU and GPU durations in milliseconds. The checker recalculates averages, percentiles, worst frames and the average duration of the slowest one percent of frames. Server tick summaries come directly from the server. The client does not supply a matching raw series of server ticks.
 
 The [report](../../tools/flow_report.py) rejects mixed maps, graphics settings and duplicate runs. It reproduces the [Alpha 3 frame-rate results](../uncapped.md) from the [published samples](../alpha3/public-bench.jsonl). New performance results require the current build and fresh trials.
 
