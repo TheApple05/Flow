@@ -848,6 +848,30 @@ impl Material {
         PipelineQuad::new(vertex, tex, color)
     }
 }
+const STRIDE: usize = W + 1;
+
+// The low nibble marks wet neighbours in rim order. Bit (4 + k)
+// connects neighbour k to (k + 1) % 4. Each shared face has two
+// endpoints, but its vertical overlap only needs to be checked once.
+// Re-evaluate from interpolated levels, including during a drain.
+fn corner_masks(cells: &[Sample]) -> [u8; STRIDE * (H + 1)] {
+    let mut corners = [0u8; STRIDE * (H + 1)];
+    for (i, c) in cells.iter().enumerate() {
+        if c.depth <= 0. {
+            continue;
+        }
+        let p = i + i / W;
+        let west = i % W != 0 && cells[i - 1].depth > 0. && c.touches(&cells[i - 1]);
+        let north = i >= W && cells[i - W].depth > 0. && c.touches(&cells[i - W]);
+        corners[p] |= 1 | (u8::from(west) << 7) | (u8::from(north) << 4);
+        corners[p + STRIDE] |= 2 | (u8::from(west) << 5);
+        corners[p + STRIDE + 1] |= 4;
+        corners[p + 1] |= 8 | (u8::from(north) << 6);
+    }
+    corners
+}
+
+#[cfg(test)]
 fn around_corner(x: usize, z: usize) -> impl Iterator<Item = usize> {
     (z.saturating_sub(1)..=z.min(H - 1))
         .flat_map(move |j| (x.saturating_sub(1)..=x.min(W - 1)).map(move |i| j * W + i))
@@ -879,20 +903,15 @@ impl Mesh {
     // A wet ledge can be several blocks above a second sheet of water.
     // Share vertices only across a face with a common vertical interval.
     // A diagonal contact alone cannot carry water through a stone corner.
-    fn join(&mut self, x: usize, z: usize, voxel: bool) {
+    fn join(&mut self, x: usize, z: usize, voxel: bool, mask: u8) {
         // A fully wet interior joint with four unit weights has no
         // disconnected component to search. Keep the exact traversal and
         // arithmetic order used below, including the horizontal lean.
-        if x > 0 && z > 0 && x < W && z < H {
+        if mask == 0xff {
             let i = z * W + x;
             let ids = [i, i - W, i - W - 1, i - 1];
             let [a, b, c, d] = ids.map(|j| &self.cell[j]);
-            if [a, b, c, d].iter().all(|v| v.depth >= 1.)
-                && a.touches(b)
-                && b.touches(c)
-                && c.touches(d)
-                && d.touches(a)
-            {
+            if [a, b, c, d].iter().all(|v| v.depth >= 1.) {
                 let mut y = (a.height + b.height + c.height + d.height) / 4.;
                 let slope = if voxel {
                     y = (y * 16.).round() / 16.;
@@ -920,9 +939,26 @@ impl Mesh {
                 return;
             }
         }
-        self.join_components(x, z, voxel);
+        let i = z * W + x;
+        // Only the indices selected by the low four bits are accessed.
+        let ids = [
+            i,
+            i.wrapping_sub(W),
+            i.wrapping_sub(W + 1),
+            i.wrapping_sub(1),
+        ];
+        let links = std::array::from_fn(|k| {
+            let next = (k + 1) % 4;
+            let prev = (k + 3) % 4;
+            let forward = (mask >> (4 + k)) & 1;
+            let back = (mask >> (4 + prev)) & 1;
+            (forward << next) | (back << prev)
+        });
+        self.resolve_corner(x, z, voxel, ids, mask & 15, links);
     }
 
+    // Direct four-neighbour search as an independent test oracle.
+    #[cfg(test)]
     fn join_components(&mut self, x: usize, z: usize, voxel: bool) {
         let mut ids = [0usize; 4];
         let mut wet = 0u8;
@@ -950,6 +986,18 @@ impl Mesh {
                 links[m] |= 1 << k;
             }
         }
+        self.resolve_corner(x, z, voxel, ids, wet, links);
+    }
+
+    fn resolve_corner(
+        &mut self,
+        x: usize,
+        z: usize,
+        voxel: bool,
+        ids: [usize; 4],
+        mut wet: u8,
+        links: [u8; 4],
+    ) {
         while wet != 0 {
             let mut frontier = 1u8 << wet.trailing_zeros();
             let mut members = 0u8;
@@ -1249,9 +1297,10 @@ impl Mesh {
             self.observe_air(frame, mat, alpha);
         }
         // Only wet columns read these entries, and every one is replaced.
-        for z in 0..=H {
-            for x in 0..=W {
-                self.join(x, z, mat.style == 3);
+        let masks = corner_masks(&self.cell);
+        for (p, mask) in masks.into_iter().enumerate() {
+            if mask != 0 {
+                self.join(p % STRIDE, p / STRIDE, mat.style == 3, mask);
             }
         }
         if now.distant {
@@ -2109,7 +2158,7 @@ mod tests {
             depth: 1.,
             ..Sample::default()
         };
-        m.join(1, 1, false);
+        m.join(1, 1, false, corner_masks(&m.cell)[STRIDE + 1]);
         let pool = m.rims[0][2];
         let shelf = m.rims[1][1];
         let back = m.rims[W + 1][0];
@@ -2123,7 +2172,7 @@ mod tests {
             depth: 2.,
             ..Sample::default()
         };
-        m.join(1, 1, false);
+        m.join(1, 1, false, corner_masks(&m.cell)[STRIDE + 1]);
         assert_eq!(m.rims[0][2].point, m.rims[W + 1][0].point);
         assert_eq!(m.rims[0][2].point, m.rims[W][3].point);
         assert_eq!(m.rims[1][1].point, shelf.point);
@@ -2201,6 +2250,52 @@ mod tests {
         }
     }
     #[test]
+    fn shared_faces_match_direct_search_at_every_corner_including_dry_borders() {
+        let mut m = Mesh {
+            cell: vec![Sample::default(); N],
+            rims: vec![[Rim::default(); 4]; N],
+            ..Mesh::default()
+        };
+        let mut seed = 31337u32;
+        for level in [0, 1, 3, 7, 9] {
+            for c in &mut m.cell {
+                seed = seed.wrapping_mul(1664525).wrapping_add(1013904223);
+                *c = Sample {
+                    height: ((seed >> 16) & 31) as f32 * 0.125,
+                    depth: if (seed & 7) < level {
+                        0.
+                    } else {
+                        ((seed >> 8) & 63) as f32 / 16.
+                    },
+                    velocity: [((seed >> 14) & 7) as f32 - 2., -0.75],
+                    foam: (seed >> 24) as f32 / 255.,
+                    ..Default::default()
+                };
+            }
+            let masks = corner_masks(&m.cell);
+            for voxel in [false, true] {
+                m.rims.fill([Rim::default(); 4]);
+                for (p, mask) in masks.into_iter().enumerate() {
+                    if mask != 0 {
+                        m.join(p % STRIDE, p / STRIDE, voxel, mask);
+                    }
+                }
+                let fast = m.rims.clone();
+                m.rims.fill([Rim::default(); 4]);
+                for z in 0..=H {
+                    for x in 0..=W {
+                        m.join_components(x, z, voxel);
+                    }
+                }
+                for (a, b) in fast.iter().flatten().zip(m.rims.iter().flatten()) {
+                    assert_eq!(a.point, b.point);
+                    assert_eq!(a.air, b.air);
+                }
+            }
+        }
+    }
+
+    #[test]
     fn joined_interior_matches_the_component_solver_and_color_wire() {
         let mut mesh = Mesh {
             rims: vec![[Rim::default(); 4]; N],
@@ -2220,7 +2315,7 @@ mod tests {
                 };
             }
             for voxel in [true, false] {
-                mesh.join(1, 1, voxel);
+                mesh.join(1, 1, voxel, corner_masks(&mesh.cell)[STRIDE + 1]);
                 let expected = mesh.rims[W + 1][0];
                 mesh.join_components(1, 1, voxel);
                 for (k, &id) in ids.iter().enumerate() {
