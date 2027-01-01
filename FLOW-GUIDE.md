@@ -23,6 +23,10 @@ horizon-launcher native-build FlowPackage --instance PublicFlow --version nightl
 
 4. For a server, use the launcher native server export. After review, run `horizon-launcher native-build PATH_TO_EXTRACTED_MOD --server-output EMPTY_DIRECTORY --version nightly-2026-12-30-66610a2 --trust-native-code`. Point `engine.path` in the server’s `server.toml` at the exported `horizon-engine.exe`. Follow normal server setup including the EULA. Use the same gameplay version on the server and clients. See the [two-player gate, flood and restart test](flow-proof/dedicated.md).
 
+### Check the full release against Git
+
+For an independent check, download the uploaded release assets into one empty folder. Omit GitHub's automatically generated source archives. Use a trusted Flow checkout with the release tag available and Python 3.11 or newer. Run `python tools/flow_verify.py v0.2.0-alpha.1 PATH_TO_DOWNLOADS`. The check compares every packaged source file, guide and showcase with the tag, rebuilds the expected client-only file list and checks all published hashes. It reads the downloads without running the mod. Reviewing code and testing gameplay are separate steps.
+
 ## Servers without Flow
 
 Use the matching `Flow-Visuals.zip` in a separate client instance for these servers. This is the client-only native package with a ZIP extension. It contains local shaders and style commands, with no solver or server commands. The two packages share an ID and cannot be combined. A stock Horizon server can reject the full gameplay package even with water simulation off. Other servers may have their own mod policies.

@@ -66,17 +66,7 @@ def checked_world(path, commit):
     return result
 
 
-def main():
-    parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("revision")
-    parser.add_argument("package", type=Path)
-    parser.add_argument("out", type=Path)
-    parser.add_argument("--visuals", type=Path, required=True)
-    parser.add_argument("--clip", type=Path)
-    parser.add_argument("--cove-clip", type=Path)
-    parser.add_argument("--showcase", type=Path)
-    args = parser.parse_args()
-    commit = git("rev-parse", "--verify", args.revision + "^{commit}").decode().strip()
+def revision_files(commit):
     files = (
         git(
             "ls-tree",
@@ -92,6 +82,52 @@ def main():
         .decode()
         .splitlines()
     )
+    docs = [
+        "FLOW-GUIDE.md",
+        "FLOW-ROADMAP.md",
+        "FLOW-SHOWCASE.md",
+        "Flow.md",
+        "LICENSE",
+    ]
+    companions = (
+        git(
+            "ls-tree",
+            "-r",
+            "--name-only",
+            commit,
+            "--",
+            "tools",
+            "flow-proof",
+            "flow-examples",
+        )
+        .decode()
+        .splitlines()
+    )
+    extras = [
+        name
+        for name in companions
+        if not name.startswith("tools/")
+        or (
+            name.startswith("tools/flow_")
+            and name.endswith(".py")
+            and name.count("/") == 1
+        )
+    ]
+    return files, sorted(files + docs + extras)
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("revision")
+    parser.add_argument("package", type=Path)
+    parser.add_argument("out", type=Path)
+    parser.add_argument("--visuals", type=Path, required=True)
+    parser.add_argument("--clip", type=Path)
+    parser.add_argument("--cove-clip", type=Path)
+    parser.add_argument("--showcase", type=Path)
+    args = parser.parse_args()
+    commit = git("rev-parse", "--verify", args.revision + "^{commit}").decode().strip()
+    files, archive_names = revision_files(commit)
     sources = {p[5:]: git("show", f"{commit}:{p}") for p in files}
     layouts = verify(args.package, sources)
     verify(args.visuals, client_files(sources))
@@ -127,36 +163,14 @@ def main():
     (out / "BUILD.json").write_text(
         json.dumps(receipt, indent=2) + "\n", encoding="utf8"
     )
-    docs = [
-        "FLOW-GUIDE.md",
-        "FLOW-ROADMAP.md",
-        "FLOW-SHOWCASE.md",
-        "Flow.md",
-        "LICENSE",
-    ]
-    tools = [
-        name
-        for name in git("ls-tree", "-r", "--name-only", commit, "--", "tools")
-        .decode()
-        .splitlines()
-        if name.startswith("tools/flow_")
-        and name.endswith(".py")
-        and name.count("/") == 1
-    ]
-    proof = (
-        git("ls-tree", "-r", "--name-only", commit, "--", "flow-proof", "flow-examples")
-        .decode()
-        .splitlines()
-    )
+
     with ZipFile(out / "Flow-source.zip", "w") as archive:
-        for path in sorted(files + docs + tools + proof):
+        for path in archive_names:
             archive.writestr(
                 ZipInfo(path), git("show", f"{commit}:{path}"), ZIP_DEFLATED
             )
     with ZipFile(out / "Flow-source.zip") as archive:
-        if archive.testzip() or archive.namelist() != sorted(
-            files + docs + tools + proof
-        ):
+        if archive.testzip() or archive.namelist() != archive_names:
             raise ValueError("source archive did not round trip")
     for path in ["FLOW-GUIDE.md", "FLOW-ROADMAP.md", "FLOW-SHOWCASE.md"]:
         (out / Path(path).name).write_bytes(git("show", f"{commit}:{path}"))
