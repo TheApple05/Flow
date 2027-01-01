@@ -26,6 +26,7 @@ const EFFECT_LABELS: [&str; EFFECTS.len()] = [
     "Mist",
     "Wet edges",
     "Water optics",
+    "Camera droplets",
 ];
 const SOUND_LABELS: [&str; NAMES.len()] = ["Falls", "Surf", "Creeks", "Spray", "Bubbles", "Rain"];
 

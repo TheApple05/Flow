@@ -11,9 +11,14 @@ def client_files(files):
     if "    fn camera_submersion(" in hooks:
         a = hooks.index("    fn camera_submersion(")
         b = hooks.index("    fn render_fog(", a)
-        if hooks[a:b].strip().splitlines()[1:] != ["        shore::view::submersion(e);", "    }"]:
+        body = hooks[a:b].strip().splitlines()[1:]
+        query = "        shore::view::submersion(e);"
+        if body == [query, "    }"]:
+            hooks = hooks[:a] + hooks[b:]
+        elif body != [query, "        surface::immersion(e);", "    }"]:
             raise ValueError("unrecognized shore camera dispatch")
-        hooks = hooks[:a] + hooks[b:]
+        # The client-only build observes stock submersion after stripping
+        # the gameplay height correction with the other shore calls below.
     if "if !shore::view::fog(e)" in hooks:
         # Visuals uses ordinary Horizon water at the camera. Retain just
         # that branch, including when generating from a CRLF checkout.
@@ -65,6 +70,7 @@ impl Hooks for Visuals {
         **{
             p: files[p]
             for p in ("src/surface/controls.rs", "src/surface/motion.rs", "src/surface/drift.rs",
+                      "src/surface/lens.rs",
                       "src/terrain/material.rs")
             if p in files
         },
@@ -92,6 +98,7 @@ def main():
     paths = [root / "Cargo.toml", root / "horizon-mod.toml", root / "src/lib.rs",
              root / "src/surface.rs", root / "src/surface/inland.rs", root / "src/surface/controls.rs",
              root / "src/surface/motion.rs", root / "src/surface/drift.rs",
+             root / "src/surface/lens.rs",
              root / "src/terrain.rs", root / "src/terrain/material.rs",
              root / "src/menu.rs", root / "src/soundscape.rs",
              *(root / "assets").rglob("*")]

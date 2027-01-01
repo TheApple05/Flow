@@ -336,7 +336,7 @@ const CONTACT: &[Button] = &[
     ("toggle/depth", "Depth color"),
     ("toggle/refraction", "Refraction"),
     ("toggle/optics", "Optics"),
-    ("optics", "Back"),
+    ("toggle/droplets", "Camera drops"),
     ("settings", "All settings"),
 ];
 const DEVELOPER: &[Button] = &[("report", "Water balance"), ("region", "Region status")];
@@ -376,9 +376,8 @@ impl Page {
         };
         match self {
             Self::Water => [home, ("optics", "Details"), ("exit", "Done")],
-            Self::Optics | Self::Contact => {
-                [("water", "Water"), ("audio", "Sound"), ("exit", "Done")]
-            }
+            Self::Optics => [("water", "Water"), ("audio", "Sound"), ("exit", "Done")],
+            Self::Contact => [("optics", "Back"), ("audio", "Sound"), ("exit", "Done")],
             Self::Audio => [home, ("optics", "Details"), ("exit", "Done")],
             Self::Developer => [
                 if world { home } else { ("water", "Water") },

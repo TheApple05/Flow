@@ -761,6 +761,7 @@ impl Hooks for FlowMod {
     }
     fn camera_submersion(&self, _: &dyn ClientHost, e: &mut CameraSubmersionEvent<'_>) {
         shore::view::submersion(e);
+        surface::immersion(e);
     }
     fn render_fog(&self, _: &dyn ClientHost, e: &mut RenderFogEvent<'_>) {
         if !shore::view::fog(e) {
@@ -770,7 +771,7 @@ impl Hooks for FlowMod {
     fn render_level_stage(&self, h: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         menu::frame(h, e);
         shore::view::stage(h, e);
-        surface::stage(e);
+        surface::stage(h, e);
     }
     fn register_commands(&self, _: &mut dyn ServerHost, e: &mut RegisterCommandsEvent<'_>) {
         for usage in [

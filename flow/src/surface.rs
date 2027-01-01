@@ -2,6 +2,7 @@
 pub(crate) mod controls;
 pub(crate) mod drift;
 mod inland;
+mod lens;
 mod motion;
 use mod_api::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -13,7 +14,7 @@ const ID: &str = "flow:surface";
 
 const STYLES: [&str; 4] = ["off", "smooth", "realistic", "voxel"];
 const QUALITIES: [&str; 6] = ["auto", "low", "balanced", "high", "potato", "cinematic"];
-const EFFECTS: [&str; 17] = [
+const EFFECTS: [&str; 18] = [
     "biome",
     "depth",
     "transparency",
@@ -31,6 +32,7 @@ const EFFECTS: [&str; 17] = [
     "mist",
     "wetness",
     "optics",
+    "droplets",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -51,7 +53,7 @@ impl Default for Settings {
             target: 60,
             radius: 0,
             drift: 75,
-            effects: [true; EFFECTS.len()],
+            effects: EFFECTS.map(|name| name != "droplets"),
             volume: [60, 55, 45, 30, 40, 25],
         }
     }
@@ -187,8 +189,10 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
         [_, s] if s == "terrain" => {
             let [inland, simple] = client.scene.submitted;
             return format!(
-                "{} inland={inland} simple={simple}",
-                crate::terrain::report()
+                "{} inland={inland} simple={simple} beads={} exits={}",
+                crate::terrain::report(),
+                client.scene.lens.visible,
+                client.scene.lens.exits
             );
         }
         [_, s] if s == "export" || s == "import" => {
@@ -285,6 +289,9 @@ fn apply(client: &mut Client, options: Settings) {
         if options.style == 0 {
             client.scene = WaterScene::default();
         }
+    }
+    if !options.enabled("droplets") {
+        client.scene.lens = lens::Lens::default();
     }
     client.scene.options = options;
     ENABLED.store(options.style != 0, Ordering::Relaxed);
@@ -588,6 +595,7 @@ struct WaterScene {
     ripples: Vec<Ripple>,
     highlights: Vec<PipelineQuad>,
     submitted: [usize; 2],
+    lens: lens::Lens,
     material_eye: Option<[f64; 3]>,
     caustics: Vec<PipelineQuad>,
     crests: Vec<WorldQuad>,
@@ -600,6 +608,7 @@ struct Client {
     bubble: Option<ParticleKey>,
     pipeline: Option<RenderPipelineRef>,
     inland: Option<RenderPipelineRef>,
+    lens_pipeline: Option<RenderPipelineRef>,
     drift_pipeline: Option<RenderPipelineRef>,
     scene: WaterScene,
 }
@@ -688,6 +697,7 @@ pub fn invalidate(x: i32, z: i32) {
 
 pub fn pipelines(e: &mut RegisterRenderPipelinesEvent<'_>) {
     inland::register(e);
+    lens::register(e);
     drift::register(e);
     let id = Identifier::parse(ID).expect("valid Flow pipeline id");
     e.pipelines.push(
@@ -708,6 +718,7 @@ pub fn resolve(host: &dyn ClientHost) {
     if let Ok(mut client) = CLIENT.lock() {
         client.pipeline = pipeline;
         client.inland = inland;
+        client.lens_pipeline = lens::resolve(host);
         client.drift_pipeline = drift::resolve(host);
         client.scene.banks.invalidate();
     }
@@ -1709,13 +1720,13 @@ impl WaterScene {
 
 // Custom geometry and AfterLevel occupy the same final stage. One hook
 // handles both passes without subscribing a second listener.
-pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
+pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     if !ENABLED.load(Ordering::Relaxed) {
         return;
     }
     match e.stage {
         RenderLevelStage::AfterOpaqueBlocks => bed(e),
-        RenderLevelStage::AfterLevel => draw(e),
+        RenderLevelStage::AfterLevel => draw(host, e),
         _ => {}
     }
 }
@@ -1838,7 +1849,16 @@ pub fn fog(e: &mut RenderFogEvent<'_>) {
     e.fog.environmental_start *= range;
 }
 
-fn draw(e: &mut RenderLevelStageEvent<'_>) {
+pub fn immersion(e: &CameraSubmersionEvent<'_>) {
+    if ENABLED.load(Ordering::Relaxed)
+        && let Ok(mut c) = CLIENT.try_lock()
+        && c.scene.options.enabled("droplets")
+    {
+        c.scene.lens.observe(e.fog_type);
+    }
+}
+
+fn draw(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     let Ok(mut client) = CLIENT.try_lock() else {
         return;
     };
@@ -1846,16 +1866,33 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
         scene,
         pipeline,
         inland,
+        lens_pipeline,
         drift_pipeline,
         ..
     } = &mut *client;
     scene.eye = e.view.camera;
     scene.submitted = [0; 2];
-    if scene.style == 0
-        || (scene.ripples.is_empty() && (scene.patches.is_empty() || pipeline.is_none()))
-    {
+    if scene.style == 0 {
         return;
     }
+    if !scene.ripples.is_empty() || (!scene.patches.is_empty() && pipeline.is_some()) {
+        draw_water(scene, *pipeline, *inland, *drift_pipeline, e);
+    }
+    // Remain visible on a bank after leaving the last water column.
+    if scene.options.enabled("droplets") {
+        scene
+            .lens
+            .draw(host, e, *lens_pipeline, scene.options.quality, scene.sun);
+    }
+}
+
+fn draw_water(
+    scene: &mut WaterScene,
+    pipeline: Option<RenderPipelineRef>,
+    inland: Option<RenderPipelineRef>,
+    drift_pipeline: Option<RenderPipelineRef>,
+    e: &mut RenderLevelStageEvent<'_>,
+) {
     let usage = e.draw.usage();
     let mut free = usage.quad_capacity.saturating_sub(usage.quads) as usize;
     if free == 0 {
@@ -1870,7 +1907,7 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
             free -= len;
         }
     }
-    if let Some(handle) = *pipeline
+    if let Some(handle) = pipeline
         && free > 0
         && !scene.patches.is_empty()
     {
@@ -1897,7 +1934,7 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
             } else if e.draw.pipeline_quads(handle, batch).is_ok() {
                 scene.submitted[1] = count;
             }
-            scene.draw_drift(e, *drift_pipeline, partial);
+            scene.draw_drift(e, drift_pipeline, partial);
         }
     }
 }

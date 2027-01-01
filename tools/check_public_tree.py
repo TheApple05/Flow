@@ -78,6 +78,7 @@ def prohibited(path):
     if path in {"flow/assets/flow/shaders/pipeline/surface.wgsl",
                 "flow/assets/flow/shaders/pipeline/inland.wgsl",
                 "flow/assets/flow/shaders/pipeline/drift.wgsl",
+                "flow/assets/flow/shaders/pipeline/lens.wgsl",
                 "flow/assets/flow/shaders/pipeline/shore.wgsl",
                 "flow/assets/flow/shaders/pipeline/lagoon.wgsl",
                 "flow-examples/tideglass/assets/tideglass/shaders/pipeline/gauge.wgsl"}:

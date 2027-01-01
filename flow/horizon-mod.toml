@@ -1,6 +1,6 @@
 id = "flow"
 name = "Flow"
-version = "0.2.0-alpha.17"
+version = "0.2.0-alpha.18"
 description = "Continuous surf, waterfalls, finite water and protected springs for Horizon"
 authors = ["TheApple05"]
 # A native mod: Rust in src/, compiled by the launcher against the game build [native] pins, beside data/ and assets/.
