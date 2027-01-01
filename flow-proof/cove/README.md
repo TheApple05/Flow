@@ -4,6 +4,10 @@
 
 ## Native packages
 
+**The first 0.2.0-alpha.1 packages are held for a water simulation fix.** The official 0.2.151 launcher installed the native client and exported the dedicated server from the same archive. Two local clients agreed on dam operation and on 13,998,686 total water units after the return visit. Their readings of *all* high pools five ticks apart differed by one unit (109,654 then 109,653). The test stopped there. The tray needs a separate measurement from water on other rocks.
+
+With the experimental WebAssembly package on stock `66610a2`, a 198-block shelf raised the impact by 63.44 blocks. The gauge at (0, 126, −6) read a depth of 0.514. After removing the shelf the spring was stuck at 292,050 supplied units. The step 1,430 save held 99 ledges and 925 free droplets of 1–3 units each, all at maximum age. Replaying the save with the same cliff geometry missed all 800 requested supply steps, including a second shelf placement and removal. The inventory still balanced. A zero balance error alone cannot prove that a stream is alive.
+
 Horizon built and checked [both 0.2.0-alpha.1 archives](packages.json) for 26.4.1 on `66610a2`. The gameplay archive contains 44 files. The optional client-only Visuals archive contains 12. All match revision [409f4ce](https://github.com/TheApple05/Flow/commit/409f4ce62b156ce3f17eb7f2707ceccd59b0f03b), including the gameplay [lockfile](../../flow/Cargo.lock) added after the [127 tests](unit-e6ca70e.txt). We checked the checksums of all 44 registry archives against that lockfile.
 
 Both archives also passed Horizon's `fits` metadata check against `b7fad5b`. Gameplay evidence applies only to the engine named in each run. Users must choose one archive and trust its native source before building.

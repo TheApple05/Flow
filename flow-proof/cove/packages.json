@@ -48,6 +48,24 @@
     "sdk_crates": 6,
     "local_project": "mod-flow"
   },
+  "stock_launcher": {
+    "version": "0.2.151",
+    "platform": "Windows x86-64",
+    "base": "nightly-2026-12-30-66610a2",
+    "input": "Flow.hmod",
+    "native_build_seconds": {
+      "fresh_client": 47,
+      "dedicated_server_export": 54
+    },
+    "native_mods_entry_on_both": {
+      "id": "flow",
+      "version": "0.2.0-alpha.1",
+      "sha256": "3c053c73e54799fcbcd618fa27f7732d8c3ff61798562c3ba08427710bf53c81"
+    },
+    "trial_build": false,
+    "left_out": [],
+    "tool_cache": "Existing SDK and mod tools, new instance and new server directory"
+  },
   "cli_fits": {
     "b7fad5b4222906033b3a3621924169e9256b1eee": "compatible API use, gameplay not tested on this revision"
   }
