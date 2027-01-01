@@ -113,6 +113,14 @@ For an elevated pool use `/flow shelf <min> <max>` with both opposite corners in
 
 In a managed shore, look for rooted seagrass or kelp. Read `plants` and `surveyed` with `/flow surf`. On a copy of an older world wait for 1,280 surveyed columns. Splash beside a group of cod with `/flow splash <x> <y> <z>` and watch `fish_wakes` and `turns`. The shore's `currents` switch controls the added turn impulse. The `trails` switch controls tail wakes. Fish still displace water when both are off. See the [pool experiment and save changes](flow-proof/cove/habitat.md). Back up the world before upgrading.
 
+### Watch a leaf turn in the current
+
+On the [river development branch](https://github.com/TheApple05/Flow/commit/4732347d81b0211ca5cccfac87cdb0a8eb7357c6), try a shallow managed pool with cherry or oak leaves over the water. Set Smooth and High, then use `/flowstyle drift 100`. Look beneath the canopy. Watch for petals and twigs, then disturb the water. A snagged leaf can float free when the current turns. Water striders favor shallow, calm patches in warm or temperate wet habitats. A deep bare pool can stay empty.
+
+The **Drifting leaves and insects** slider in Horizon settings accepts 0–100 and starts at 75. The same value travels in an exported local preset. Set zero to clear these details. Use `/flowstyle status` to check the number of drifting pieces, how many are caught and how many contact rings remain. These count active pieces in the simulation area, including any outside the view. At 100, Balanced allows 12 pieces, High 26 and Cinematic 48. Low and Potato skip this canopy pass. Auto follows its current budget.
+
+This first pass uses the managed shore and its light survey. It cannot see leaves beneath a higher roof. The tracers are local and temporary. They follow the measured water, including its response to wind. They cannot clog a gate, move a boat or add water to a pool. The separate Visuals package has no managed pool. [The canopy trial](tools/flow_drift.py) compares the bare pool, a canopy, a splash and lower settings on an expendable world.
+
 ### Walk out onto a dry bank
 
 On the development build, wade into shallow water, swim into the current, then step out and keep walking. The server counts strides and swimming strokes separately. Each wet body carries up to 24 of the shore's 4,096 units per block. A drop from a sleeve or water deposited by a foot spends one of those units.
