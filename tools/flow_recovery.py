@@ -10,6 +10,7 @@ import argparse
 import hashlib
 import json
 import shutil
+import struct
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -125,7 +126,6 @@ def fountain(c):
 def saved_basin(folder):
     """Count actual water eighths in the stopped 26.4.1 save, across four chunks."""
     import io
-    import struct
     import zlib
     from functools import lru_cache
 
@@ -173,16 +173,55 @@ def saved_basin(folder):
     return {"units": sum(water.values()), "sides": basin.sides(water)}
 
 
+def saved_inputs(path, version, blocks):
+    """Read the stopped tank's counters independently of both running clients."""
+    if version == "0.1.0-alpha.3":
+        require(not path.exists(), "unexpected basin in the legacy format")
+        return {"supplied": 0, "returned": 0}
+    require(version == "0.2.0-alpha.1", "no decoder for this starting version")
+    data = path.read_bytes()
+    magic, size = struct.unpack_from("<4sI", data)
+    require(magic == b"FBW\x01" and size == len(data) - 8, "expected a single saved basin")
+    header = struct.Struct("<4s6i6QhB")
+    tag, *values = header.unpack_from(data, 8)
+    require(tag == b"FBR\x02" and tuple(values[:6]) == basin.INTERIOR, "wrong saved tank")
+    supplied, returned = values[10:12]
+    require(not values[-1], "expected a loaded tank at shutdown")
+    # A tank cell stores current level, distant baseline and held eighths.
+    # Check the ledger against the independent region files on both sides.
+    x0, y0, z0, x1, y1, z1 = basin.INTERIOR
+    cell = struct.Struct("<BBI")
+    offset = 8 + header.size
+    water = {}
+    for x in range(x0, x1 + 1):
+        for z in range(z0, z1 + 1):
+            for y in range(y0, y1 + 1):
+                level, base, held = cell.unpack_from(data, offset)
+                offset += cell.size
+                require(level <= 9 and not base and not held, "unexpected water in storage")
+                if 0 < level < 9:
+                    water[x, y, z] = level
+    require(data[offset:] == b"\0\0", "unexpected apertures in closed tank")
+    require(
+        sum(water.values()) == blocks["units"] and basin.sides(water) == blocks["sides"],
+        "saved maps disagree across the gate",
+    )
+    require(basin.INITIAL + supplied == blocks["units"] + returned, "old spring balance")
+    return {"supplied": supplied, "returned": returned}
+
+
 def check_basin(c, original):
     c.call("wait", 16)
     check = {"reclosed": original["reclosed"]}
     basin.check_spring(c, None, check)
     spring = check["spring"]
-    # 0.1.0-alpha.3 persists block levels and sources but has no basin.bin.
-    # Check new inputs over the stopped world, including the final save ticks.
+    # Earlier builds may already have counted the spring's final save ticks.
+    old = original["saved"]["counters"]
+    added = spring["supplied"] - old["supplied"]
+    lost = spring["returned"] - old["returned"]
+    require(added > 0 and lost >= 0, "spring counters stopped or reset")
     require(
-        spring["units"] + spring.get("sealed", 0) + spring["returned"]
-        == original["saved"]["units"] + spring["supplied"],
+        spring["units"] + spring.get("sealed", 0) + lost == original["saved"]["units"] + added,
         "inherited basin is out of balance",
     )
     return spring
@@ -217,12 +256,11 @@ def run(args, report):
         basin.check_spring(c, None, initial)
     backup = old / PLAYERS[0] / "saves" / WORLD
     report["backup"] = snapshot(backup)
-    require(
-        report["old"]["flow"] == "0.1.0-alpha.3"
-        and not (backup / "horizon-mod-data/flow/basin.bin").exists(),
-        "expected the legacy water format",
-    )
+    old_version = report["old"]["flow"]
     saved = initial["saved"] = saved_basin(backup)
+    saved["counters"] = saved_inputs(
+        backup / "horizon-mod-data/flow/basin.bin", old_version, saved
+    )
     require(
         saved["units"] >= initial["spring"]["units"]
         and saved["sides"][1] == initial["spring"]["right"],
@@ -236,7 +274,7 @@ def run(args, report):
         "upgrade",
         args.new,
         candidate,
-        prompt={f"flow, saved with 0.1.0-alpha.3, now {version}"},
+        prompt={f"flow, saved with {old_version}, now {version}"},
         record=upgrade,
     ) as c:
         upgrade["verified_files"] = verify_backup(candidate, backup)
