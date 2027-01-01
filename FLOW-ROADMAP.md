@@ -16,6 +16,8 @@ Alpha 3 moves real water on stock Horizon. Its [dedicated two-player retest](flo
 
 [Evidence](#current-evidence) · [Five milestones](#delivery-plan) · [Performance](#m4-performance-throughout-development) · [Release checks](#m5-standalone-release) · [Future work](#future-work) · [Engine dependencies](#engine-dependencies) · [Revisions](#revision-history)
 
+The next development build [preserves cutout plants inside the water](https://github.com/TheApple05/Flow/blob/f86858c2af4270b122593735e776efb1f992e25c/flow-proof/cove/vegetation.md) and [registers local preferences with Horizon](https://github.com/TheApple05/Flow/blob/97cbad27ca27c46d79d39e2ad0551eded29a0eaf/flow/src/surface/controls.rs). The [integrated gameplay source](https://github.com/TheApple05/Flow/tree/97cbad27ca27c46d79d39e2ad0551eded29a0eaf/flow) passed [169 tests](flow-proof/cove/unit-97cbad2.txt) with warnings treated as errors on official SDK `66610a2`. These include plant faces, panel layout and preset validation. [Gameplay and Visuals archives](flow-proof/cove/packages-97cbad2.json) matched their source. The launcher installed the new stock nightly and asked for prepared Minecraft resources before installing the mod. Repeat the dive, preset, slider and menu tests once installed.
+
 ## Next playable goal
 
 Start with one rock shelf, one section of the main fall, a tide pool and the exposed and sheltered sides of the same outcrop. Keep the old basin and village fixtures as controls.
@@ -87,7 +89,7 @@ The 41 rows inherit the full [design decisions](Flow.md). The final column descr
 
 **Protect existing worlds before broad activation.** Start from copies of old generated terrain and player builds. Save a before-and-after source map, expected routes, storage, compatibility choices and rollback instructions. Prove an ambiguous fountain survives the preview unchanged. A depleted pool and a protected stream must be distinguishable after a restart.
 
-Development builds include a [read-only supply preview and local exceptions](flow-proof/cove/supplies.md) and [two independently stored basins](flow-proof/cove/README.md#continuing-a-dam-beyond-the-player). The isolated graph and hydraulics suite passed 20 tests. The server also samples partial collision shapes inside a managed region. [The live block matrix](tools/flow_apertures.py) covers flow across and along stairs, sills, waterlogging, fence posts and a rotating trapdoor. The live [conversion scenario](tools/flow_review.py), remote chunk lifetime and a real old-world recovery are separate checks. Keep broad automatic physics off on existing builds.
+Development builds include a [read-only supply preview and local exceptions](flow-proof/cove/supplies.md) and [two independently stored basins](flow-proof/cove/README.md#continuing-a-dam-beyond-the-player). The isolated graph and hydraulics suite passed 20 tests. The server also samples partial collision shapes inside a managed region. [The live block matrix](tools/flow_apertures.py) covers flow across and along stairs, sills, waterlogging, fence posts and a rotating trapdoor. The [upgrade test](tools/flow_recovery.py) builds the [conversion scenario](tools/flow_review.py) in an older standalone client. It exercises a copy, hands water back to Horizon and tries the untouched backup in the original client. Check remote chunk lifetime and naturally generated sources separately. Keep broad automatic physics off on existing builds.
 
 The [seasonal spring branch](https://github.com/TheApple05/Flow/blob/dc89242fbf521c7a6c82ffe2f99258cc99f35c42/flow-proof/cove/supplies.md#seasonal-springs) separates a protected dry flow from finite groundwater, saves the exposed soil and biome of each column, and adds independent flood and drought controls. Thirty isolated tests passed. Gameplay, migration and timing checks on this branch remain open. The first Cove package precedes these changes.
 
@@ -190,7 +192,7 @@ Publish results per scene, hardware tier and package. List untested combinations
 
 Start building these interfaces during M1. Use the release candidate to demonstrate that all four API levels, the connected world and the independent mod work together.
 
-[The three optional examples](flow-examples/README.md#verify-the-four-interfaces-together) passed stock SDK type checks. The [live add-on test](tools/flow_addons.py) compares gauge samples, applies a metered pump and a moving hull, checks that revoking access stops the extra simulation and collects a client view from underwater. This test still needs a launcher build with all three installed.
+[The three optional examples](flow-examples/README.md#verify-the-four-interfaces-together) passed stock SDK type checks. The [live add-on test](tools/flow_addons.py) compares gauge samples, applies a metered pump and a moving hull, checks that revoking access stops the extra simulation and collects a client view from underwater. The stock launcher built [one client with all four packages](flow-proof/cove/recovery/addons.json). The manifest gives Flow the same source hash as the standalone client. Runtime checks are pending.
 
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |
@@ -244,7 +246,7 @@ Keep a working stock path and an isolated experiment for every missing capabilit
 
 ### Source and runtime snapshot
 
-The [client and dedicated server](flow-proof/cove/recovery/README.md) use the official SDK `66610a21ef0f07dd79a9c333f58d96a10c3b4186`. All three candidates passed the [API compatibility check](flow-proof/cove/recovery/compatibility.md) for `b7fad5b4222906033b3a3621924169e9256b1eee`. Upstream history through [the handling of incomplete chunks](https://github.com/horizon-rust/horizon/commit/b1b763bc1c28a4b1a23fdce0ff253679d57b72b4) is present in the source tree. See [the release review](flow-proof/cove/review.md) for unverified checks.
+The [client and dedicated server](flow-proof/cove/recovery/README.md) use the official SDK `66610a21ef0f07dd79a9c333f58d96a10c3b4186`. All three candidates passed the [API compatibility check](flow-proof/cove/recovery/compatibility.md) for `b7fad5b4222906033b3a3621924169e9256b1eee`. Upstream history through [the command storage update](https://github.com/horizon-rust/horizon/commit/187caee53b84dc94a078dfccaaded5492a61592f) is present in the source tree. See [the release review](flow-proof/cove/review.md) for unverified checks.
 
 The table below records the **31 December 2026 planning baseline**. See the [live upstream integration record](flow-proof/cove/upstream.md) for subsequent changes and the [archive identities](flow-proof/cove/packages.json) for the exact runtime pin.
 

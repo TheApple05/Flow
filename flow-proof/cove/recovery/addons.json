@@ -1,0 +1,18 @@
+{
+  "estuary": {
+    "version": "0.2.0-alpha.1",
+    "sha256": "d22727c6e862c8b640b48c164f2352ad7bd45db4b26f33beaf0003e14806d747"
+  },
+  "flow": {
+    "version": "0.2.0-alpha.1",
+    "sha256": "a79abd955a8b694dad702efe4811a114c3b03190688521264b772e062fe16aaa"
+  },
+  "lockkeeper": {
+    "version": "0.2.0-alpha.1",
+    "sha256": "725cfa3811f753143e37d49f26e5dd5c3b48dd4ae92d9d367a3208bac98712fe"
+  },
+  "tideglass": {
+    "version": "0.2.0-alpha.1",
+    "sha256": "2b52753372ada3c4b690e7779bcb20001b605229cdd3179a364c775cb11631b7"
+  }
+}
