@@ -79,6 +79,22 @@ impl IPayloadHandler for Receive {
                 && now.step > p.step
                 && now.step - p.step <= if p.distant || now.distant { 20 } else { 8 }
         });
+        if !now.distant
+            && let Ok(mut stream) = crate::terrain::CURRENT.lock()
+        {
+            let continuous = prev.is_some() && stream.origin == Some(now.origin);
+            stream.origin = Some(now.origin);
+            stream.width = W;
+            stream.samples.resize(N, [0.; 4]);
+            for (s, c) in stream.samples.iter_mut().zip(&now.cells) {
+                let mut v = c.velocity;
+                if continuous && s[1] > 0. && c.depth > 0. {
+                    v[0] = lerp(s[2], v[0], 0.3);
+                    v[1] = lerp(s[3], v[1], 0.3);
+                }
+                *s = [c.height, c.depth, v[0], v[1]];
+            }
+        }
         c.mesh.banks.see(&now);
         c.frame = Some(Frame {
             now,
@@ -145,6 +161,9 @@ pub fn clear() {
         c.submitted = 0;
         c.mesh.bubbles = Default::default();
         c.mesh.banks = Default::default();
+        if let Ok(mut stream) = crate::terrain::CURRENT.lock() {
+            *stream = Default::default();
+        }
         c.light.clear();
         c.replacement = None;
         c.optics = None;

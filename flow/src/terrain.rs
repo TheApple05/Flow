@@ -10,6 +10,40 @@ static AREA: Mutex<Option<Area>> = Mutex::new(None);
 static KEYS: OnceLock<Keys> = OnceLock::new();
 static WINDOWS: OnceLock<std::collections::HashSet<BlockKey>> = OnceLock::new();
 
+// The server already sends the velocity at the surface. Retain a damped
+// sample per wet column. Terrain workers consult it only for an actual
+// plant inside the managed area, never requesting a remesh for a gust.
+#[derive(Default)]
+pub(crate) struct Current {
+    pub origin: Option<[i32; 3]>,
+    pub width: usize,
+    // Surface, wet depth and horizontal velocity in local coordinates.
+    pub samples: Vec<[f32; 4]>,
+}
+pub(crate) static CURRENT: Mutex<Current> = Mutex::new(Current {
+    origin: None,
+    width: 0,
+    samples: Vec::new(),
+});
+
+impl Current {
+    fn lean(&self, [x, y, z]: [i32; 3]) -> Option<[f32; 2]> {
+        let [ox, oy, oz] = self.origin?;
+        let dx = usize::try_from(x - ox).ok()?;
+        let dz = usize::try_from(z - oz).ok()?;
+        if dx >= self.width {
+            return None;
+        }
+        let [surface, depth, vx, vz] = *self.samples.get(dz * self.width + dx)?;
+        let above = surface - (y - oy) as f32;
+        if above <= 0. || above > depth + 0.125 {
+            return None;
+        }
+        let scale = 0.34 * above.min(1.) / (0.52 + vx.hypot(vz));
+        Some([vx * scale, vz * scale])
+    }
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Boundary {
     Hidden,
@@ -118,6 +152,22 @@ impl Frond {
         }
     }
 
+    // Keep both vertices of every joint fixed, including when the lower
+    // and upper halves belong to sections built from different snapshots.
+    fn bend(self, quad: &mut SectionQuad, [x, y, z]: [f32; 3], [u, v]: [f32; 2]) {
+        if matches!(self, Self::Base | Self::Stem) || (u == 0. && v == 0.) {
+            return;
+        }
+        for p in &mut quad.positions {
+            if p[1] > y + 0.5 {
+                p[0] += 2. * u * if u > 0. { x + 1. - p[0] } else { p[0] - x };
+                p[2] += 2. * v * if v > 0. { z + 1. - p[2] } else { p[2] - z };
+                p[1] -= 0.5 * (u * u + v * v);
+                p[0] = p[0].clamp(x, x + 1.);
+                p[2] = p[2].clamp(z, z + 1.);
+            }
+        }
+    }
     fn emit(
         self,
         [x, y, z]: [f32; 3],
@@ -259,6 +309,9 @@ pub fn geometry(e: &mut AddSectionGeometryEvent<'_>) {
 }
 pub fn unload() {
     ACTIVE.store(false, Ordering::Release);
+    if let Ok(mut speeds) = CURRENT.lock() {
+        *speeds = Current::default();
+    }
     if let Ok(mut a) = AREA.lock() {
         *a = None;
     }
@@ -383,7 +436,13 @@ impl SectionGeometry for Water {
                     {
                         let light = [LightLayer::Sky, LightLayer::Block]
                             .map(|l| level.brightness(l, p).clamp(0, 15) as u8);
-                        if !plant.emit([x as f32, y as f32, z as f32], light, |q| {
+                        let lean = area
+                            .filter(|a| a.excludes(p))
+                            .and_then(|_| CURRENT.lock().ok()?.lean(p))
+                            .unwrap_or_default();
+                        let base = [x as f32, y as f32, z as f32];
+                        if !plant.emit(base, light, |mut q| {
+                            plant.bend(&mut q, base, lean);
                             cx.add(plant.sprite(), q)
                         }) {
                             return;
@@ -466,6 +525,51 @@ mod tests {
                 assert_eq!(before[2-axis], after[2-axis]);
             }
         }
+    }
+
+    #[test]
+    fn tips_follow_the_wet_flow_and_both_sides_keep_the_same_anchored_base() {
+        let mut stream = Current {
+            origin: Some([-16, 63, -12]),
+            width: 2,
+            samples: vec![[0., 2., 3., -2.]; 4],
+        };
+        assert!(stream.lean([-14, 62, -12]).is_none());
+        assert!(stream.lean([-17, 62, -12]).is_none());
+        assert!(stream.lean([-16, 60, -12]).is_none());
+        assert!(stream.lean([-16, 63, -12]).is_none());
+        let pos = [-15, 61, -11];
+        let lean = stream.lean(pos).unwrap();
+        assert!(lean[0] > 0. && lean[1] < 0.);
+        let base = [15., 15., 15.];
+        for plant in [
+            Frond::Grass,
+            Frond::Kelp,
+            Frond::Base,
+            Frond::Top,
+            Frond::Stem,
+        ] {
+            let mut corners = Vec::new();
+            assert!(plant.emit(base, [15, 0], |mut q| {
+                let old = q.positions;
+                plant.bend(&mut q, base, lean);
+                for (a, b) in old.into_iter().zip(q.positions) {
+                    if a[1] == 15. || matches!(plant, Frond::Base | Frond::Stem) {
+                        assert_eq!(a, b);
+                    } else {
+                        assert!(b[0] >= a[0] && b[2] <= a[2] && b[1] < a[1]);
+                        assert!(b.into_iter().all(|p| (15.0..=16.0).contains(&p)));
+                    }
+                }
+                corners.push(q.positions);
+                true
+            }));
+            for pair in corners.chunks_exact(2) {
+                assert!(pair[0].iter().eq(pair[1].iter().rev()));
+            }
+        }
+        stream.samples[3] = [0., 2., 0., 0.];
+        assert_eq!(stream.lean(pos), Some([0.; 2]));
     }
 
     #[test]
