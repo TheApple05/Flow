@@ -150,3 +150,13 @@ The [test](../../../tools/flow_recovery.py) adopted and released the stream, res
 The launcher built **Flow Visuals** in its own instance from the [client-only archive](visuals.json). A second, unmodified Horizon client hosted the [loopback session](guest.json). The guest cycled through Smooth, Realistic, Voxel, Off and Smooth while both sides retained exactly the same water blocks. After the stock host opened a gap, the two clients agreed on 128 wet cells, 25 downstream.
 
 Only the appearance changes on that connection. The guest does not control a Flow solver on the host. The three enhanced styles look very similar in this small stationary tank.
+
+## A moving boat after a fresh capsize
+
+| [Afloat](resurfaced.png) | [Rising after capsize](wave-inverted.png) | [Missed click](missed-boat.png) |
+| --- | --- | --- |
+| ![Chest boat floating in the pool](resurfaced.png) | ![Boat rising keel up near a player on the bottom](wave-inverted.png) | ![The hull remained inverted on the surface](missed-boat.png) |
+
+The [fresh dedicated run](boat-wave.json) **failed the empty-hand recovery step**. Draft measured 189 mm at first, 233 mm with four stacks of iron blocks and 281 mm with the player aboard. Floodwater also increased between readings. The slower pulse added 212,992 units over four six-step intervals with capsize disabled. The server saved 3,072 units in the boat. The same amount survived restart. Bailing preserved all 13,586,056 units. The hull then rose from Y 60.01 to Y 62.70 without a rider.
+
+After enabling capsize, the second pulse added the same 212,992 units in four consecutive steps. The passenger was ejected, both clients saw 180° roll and the game refused boarding. The boat was still rising at 0.131 blocks per tick when the test aimed. Between the Y 61.89 reading and the click, the keel passed above the crosshair. No arm swing was recorded. The hull remained inverted. This differs from the [earlier successful click](#recovering-the-stranded-boat) on an already settled boat. The two waves also used different effect switches, so the result cannot isolate the impact of pulse spacing.
