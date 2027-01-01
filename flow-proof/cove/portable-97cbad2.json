@@ -1,0 +1,9 @@
+{
+  "source": "97cbad27ca27c46d79d39e2ad0551eded29a0eaf",
+  "sha256": "6557591bd85926decc75ccee52e46ef2091be3a597fac0ea637f46914996196d",
+  "module": {
+    "sha512": "593aea33f1840e96d12a06e061aa32392685090e355cdccb46d7f1d57d9ffefe784e1db5b7c879339c0f05d1bfde5c8373fc12ba95e3c84ae8e10b8135f3b12d",
+    "toolchain": "1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67"
+  },
+  "installed": false
+}
