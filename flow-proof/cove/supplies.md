@@ -48,3 +48,9 @@ Run the live regression only on an empty disposable world. It overwrites the tes
 ```text
 python tools/flow_review.py --ctl PATH_TO_HORIZON_CTL --socket CONTROL_SOCKET --disposable --out conversion.json
 ```
+
+Stop the world and reopen the same copy. The next run checks whether the fountain exemption and the rate of the restored source survived. It dams the channel, switches off the source, measures the water on both sides and releases the dam. Water downstream must increase without any additional supply. Finally it reopens the spring.
+
+```text
+python tools/flow_review.py --ctl PATH_TO_HORIZON_CTL --socket CONTROL_SOCKET --disposable --resume --out diversion.json
+```

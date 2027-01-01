@@ -2,6 +2,7 @@
 
 Overwrites the box (-13,217,-3)..(12,234,3). Requires a Flow operator.
 The server creates the initial waterfall itself using ordinary fluid ticks.
+After a clean restart, use --resume to dam the restored spring and release it.
 """
 
 import argparse
@@ -35,7 +36,66 @@ def feedback(c, cmd, text):
     return next(line for line in lines if text in line)
 
 
-def run(c, report):
+def return_to_stream(c, report):
+    original = c.blocks(BUILD)
+    require(any(v.startswith("water") for v in original.values()), "fountain missing")
+    report["kept"] = feedback(c, "kept 1", "Vanilla rules")
+    report["feed"] = feedback(c, "feed 1", "[-12, 229, 0]")
+    require("2/8 maximum" in report["feed"], "source rate changed on reload")
+    start = report["start"] = c.status()
+    require(start["springs"] == 1, "source gone on restart")
+    gate = (-8, 229, 0, -8, 233, 0)
+    require(all(s.startswith("water") for s in c.blocks(gate).values()), "foreign gate")
+    c.command("fill " + corners(gate) + " bedrock")
+    c.call("wait", 135)
+    require(list(c.blocks(gate).values()) == ["bedrock"] * 5, "incomplete dam")
+    closed = report["closed"] = c.status()
+    # Isolate the pressure-driven release and read the client and server
+    # inventories while both external boundaries are closed.
+    c.command("flow remove -12 229 0")
+    c.call("wait", 10)
+    frozen = report["sealed"] = c.status()
+    require(frozen["springs"] == 0, "could not isolate the reservoir")
+    wet = volume(c.blocks(FALL))
+    high = sum(v for (x, _, _), v in wet.items() if x < -8)
+    low = sum(v for (x, _, _), v in wet.items() if x > -8)
+    require(high > 0 and high + low == frozen["units"], "no backwater")
+    report["before_release"] = [high, low]
+    c.command("fill " + corners(gate) + " air replace bedrock")
+    c.call("wait", 120)
+    after = report["open"] = c.status()
+    wet = volume(c.blocks(FALL))
+    remaining = sum(v for (x, _, _), v in wet.items() if x < -8)
+    downstream = sum(v for (x, _, _), v in wet.items() if x > -8)
+    report["after_release"] = [remaining, downstream]
+    require(
+        remaining < high and downstream > low, "gate failed to discharge downstream"
+    )
+    require(sum(wet.values()) == after["units"], "server and client disagree")
+    require(
+        after["units"] + after["sealed"] == frozen["units"] + frozen["sealed"]
+        and after["supplied"] == frozen["supplied"],
+        "unbalanced release",
+    )
+    for phase in (closed, frozen, after):
+        change = phase["units"] + phase["sealed"] - start["units"] - start["sealed"]
+        require(
+            change
+            == phase["supplied"]
+            - start["supplied"]
+            - phase["returned"]
+            + start["returned"],
+            "unaccounted displacement",
+        )
+    c.command("flow rate -12 229 0 2")
+    c.call("wait", 50)
+    final = report["restored"] = c.status()
+    require(final["supplied"] > after["supplied"], "spring did not return")
+    require(original == c.blocks(BUILD), "protected fountain changed")
+    report["ok"] = True
+
+
+def run(c, report, resume=False):
     require(
         c.call("state")["gamemode"] in ("creative", "spectator"),
         "use a new creative save",
@@ -47,6 +107,8 @@ def run(c, report):
     require(
         c.call("state")["player"]["block_pos"] == [-1, 236, 6], "camera not positioned"
     )
+    if resume:
+        return return_to_stream(c, report)
     c.command("flow auto false")
     for cmd in (
         "weather clear",
@@ -118,15 +180,20 @@ def main():
     p.add_argument("--socket", required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--disposable", action="store_true", required=True)
+    p.add_argument(
+        "--resume", action="store_true", help="use the stopped and reopened conversion"
+    )
     args = p.parse_args()
     report = {}
     with args.out.open("x", encoding="utf-8") as out:
         try:
-            run(Client(args.ctl, args.socket), report)
+            run(Client(args.ctl, args.socket), report, args.resume)
         finally:
             print(json.dumps(report, indent=2), file=out)
     print(
-        "Reviewed vanilla waterfall, protected build, stale edit, source removal and volume passed"
+        "Restored stream, dam and release passed"
+        if args.resume
+        else "Reviewed waterfall, protected build, stale edit, source removal and volume passed"
     )
 
 
