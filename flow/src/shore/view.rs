@@ -1690,6 +1690,90 @@ mod tests {
             assert!(underwater(&p, outside, fx, None).is_none());
         }
     }
+    // A deterministic, solver-fed CPU benchmark. Compare the entire emitted
+    // stream before comparing duration. No engine drawing or frame cap here.
+    #[test]
+    #[ignore = "run in an optimized build on an idle machine with --nocapture"]
+    fn profile_water_mesh() {
+        use crate::surf::{Column, Pool, UNIT};
+        use std::hash::{DefaultHasher, Hash, Hasher};
+        use std::hint::black_box;
+
+        let bed = (0..N).map(|i| {
+            let x = i % W;
+            let z = i / W;
+            let bottom = if (x < 3 || x >= W - 3) && z < H / 2 {
+                (i % 4) as i32
+            } else {
+                -3 - (z / 11) as i32
+            };
+            Column {
+                bed: bottom,
+                mass: (-bottom).max(0) * UNIT,
+                ..Default::default()
+            }
+        });
+        let mut pool = Pool::new(bed.collect());
+        pool.feed = Some([16, 112, 1]);
+        let mut state = super::super::Shore::new([-16, 63, -12], pool);
+        let (mut frame, mut mat) = water_scene();
+        let mut mesh = Mesh::default();
+        mat.eye = [8.5, 65., 18.5];
+        for step in 1..=480 {
+            state.pool.tick_with(|[x, y, z]| {
+                (225..=410).contains(&step)
+                    && (11..=21).contains(&x)
+                    && (61..=62).contains(&y)
+                    && (2..=10).contains(&z)
+            });
+            assert_eq!(state.pool.error(), 0);
+            if ![222, 225, 405, 408, 477, 480].contains(&step) {
+                continue;
+            }
+            let next = picture(&super::super::codec::snapshot(&state)).unwrap();
+            frame.prev = Some(std::mem::replace(&mut frame.now, next));
+            if ![225, 408, 480].contains(&step) {
+                continue;
+            }
+            let mut hash = DefaultHasher::new();
+            let mut count = 0usize;
+            for pass in 0..3 {
+                mat.style = 1 + pass;
+                mat.optics = pass != 1;
+                for n in 0..=16 {
+                    mesh.assemble(&frame, mat, n as f32 / 16.);
+                    for batch in [&mesh.floor, &mesh.quads] {
+                        batch.len().hash(&mut hash);
+                        count += batch.len();
+                        for q in batch {
+                            q.color.hash(&mut hash);
+                            for v in q.uv.iter().flatten() {
+                                v.to_bits().hash(&mut hash);
+                            }
+                            for v in q.corners.iter().flatten() {
+                                v.to_bits().hash(&mut hash);
+                            }
+                        }
+                    }
+                    mesh.sheet.hash(&mut hash);
+                }
+            }
+            mat.style = 1;
+            mat.optics = true;
+            let start = std::time::Instant::now();
+            for i in 0..512 {
+                let alpha = ((i * 19) % 64) as f32 / 63.;
+                mesh.assemble(black_box(&frame), mat, alpha);
+                black_box(&mesh);
+            }
+            println!(
+                "Cove step={step} quads={count} digest={:016x} mean_ns={}",
+                hash.finish(),
+                start.elapsed().as_nanos() / 512
+            );
+        }
+    }
+
     pub(super) fn water_scene() -> (Frame, Material) {
         let make = |y: f32| Picture {
             distant: false,
