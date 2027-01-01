@@ -35,7 +35,7 @@ horizon-launcher native-build FlowPackage --instance PublicFlow --version nightl
 
 4. For a server, use the launcher native server export. After review, run `horizon-launcher native-build PATH_TO_EXTRACTED_MOD --server-output EMPTY_DIRECTORY --version nightly-2027-01-01-0632bb9 --trust-native-code`. Point `engine.path` in the server’s `server.toml` at the exported `horizon-engine.exe`. Follow normal server setup including the EULA. Use the same gameplay version on the server and clients. See the [two-player checks](flow-proof/cove/alpha50/README.md#the-guest-operates-the-gates) and [earlier village test](flow-proof/dedicated.md).
 
-If Horizon reports that the resources aren't registered (`exit 78`), use **Prepare** in the same launcher installation, then launch the instance with **Play**. A copied `.local` directory can have identical game files and still lack the launcher's registration.
+If Horizon reports that the resources aren't registered (`exit 78`), run `horizon-launcher prepare --version nightly-2027-01-01-0632bb9` in the same launcher installation, then use **Play**. A copied `.local` directory can have identical game files and still lack the launcher's registration. Importing the package from GitHub also requires its own native-code approval before the launcher will build it.
 
 ### Check the full release against Git
 

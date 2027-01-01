@@ -37,13 +37,13 @@ fn hash(mut v: u32) -> f32 {
 fn carry(
     cells: &[Sample],
     from: usize,
-    b: &mut Bubble,
+    point: &mut [f32; 3],
     dx: f32,
     dz: f32,
     surface: bool,
 ) -> Option<usize> {
     let count = (dx.abs().max(dz.abs()) * 2.5).ceil().max(1.) as usize;
-    let [x, y, z] = b.p;
+    let [x, y, z] = *point;
     let mut i = from;
     let open = |slot: usize| {
         let c = cells[slot];
@@ -64,10 +64,94 @@ fn carry(
                 }
             }
         }
-        b.p = next;
+        *point = next;
         i = j;
     }
     Some(i)
+}
+
+// Ambient underwater particles come from the host after its density and
+// distance checks. In a visible Flow pool, carry them as suspended grains.
+// They neither seed bubbles nor contribute water, foam or dissolved mass.
+#[derive(Clone, Copy)]
+pub(super) struct Grain {
+    pub before: [f32; 3],
+    pub p: [f32; 3],
+    pub seed: f32,
+    pub age: f32,
+}
+
+#[derive(Default)]
+pub(super) struct Sediment {
+    pub grains: Vec<Grain>,
+    origin: Option<[i32; 3]>,
+    step: u64,
+    capacity: usize,
+}
+
+impl Sediment {
+    pub fn receive(&mut self, frame: &Picture, local: [f32; 3]) -> bool {
+        if self.capacity == 0 || self.origin != Some(frame.origin) || frame.distant {
+            return false;
+        }
+        let [x, y, z] = local;
+        let Some(i) = cell_at(x, z) else { return false };
+        let c = frame.cells[i];
+        if c.depth <= 0. || c.frost >= 0.6 || !(c.height - c.depth..=c.height).contains(&y) {
+            return false;
+        }
+        if self.grains.len() < self.capacity {
+            let seed =
+                hash(x.to_bits() ^ y.to_bits().rotate_left(13) ^ z.to_bits().rotate_left(23));
+            self.grains.push(Grain {
+                before: local,
+                p: local,
+                seed,
+                age: 0.,
+            });
+        }
+        // At the detail limit, do not fall back to a full-size square.
+        true
+    }
+
+    pub fn observe(&mut self, frame: &Picture, capacity: usize) {
+        let ticks = frame.step.saturating_sub(self.step);
+        self.capacity = capacity;
+        if self.origin != Some(frame.origin) || frame.step < self.step || ticks > 9 || capacity == 0
+        {
+            self.grains.clear();
+            self.origin = Some(frame.origin);
+        }
+        self.step = frame.step;
+        self.grains.truncate(capacity);
+        if ticks == 0 || self.grains.is_empty() {
+            return;
+        }
+        let dt = ticks as f32 * crate::surf::DT;
+        self.grains.retain_mut(|grain| {
+            grain.before = grain.p;
+            grain.age += dt;
+            if grain.age >= 2.5 {
+                return false;
+            }
+            let Some(i) = cell_at(grain.p[0], grain.p[2]) else {
+                return false;
+            };
+            let c = frame.cells[i];
+            if c.depth <= 0.0 || c.frost >= 0.6 {
+                return false;
+            }
+            let [dx, dz] = c.velocity.map(|v| v * dt);
+            let Some(j) = carry(&frame.cells, i, &mut grain.p, dx, dz, false) else {
+                return false;
+            };
+            // Slight settling in still water. A breaking crest resuspends
+            // fines, with individual drift kept below the gas rise speed.
+            grain.p[1] += dt * (0.085 * c.foam - 0.012 - 0.031 * grain.seed);
+            let next = frame.cells[j];
+            (next.height - next.depth..=next.height).contains(&grain.p[1])
+        });
+    }
 }
 
 impl Cloud {
@@ -104,8 +188,14 @@ impl Cloud {
                 if b.burst >= 1.25 || c.depth < 0.05 || c.frost >= 0.6 {
                     return false;
                 }
-                let Some(k) = carry(cells, i, b, c.velocity[0] * dt, c.velocity[1] * dt, true)
-                else {
+                let Some(k) = carry(
+                    cells,
+                    i,
+                    &mut b.p,
+                    c.velocity[0] * dt,
+                    c.velocity[1] * dt,
+                    true,
+                ) else {
                     return false;
                 };
                 b.p[1] = cells[k].height + 0.028;
@@ -117,7 +207,7 @@ impl Cloud {
             let phase = b.seed * 45.1 + b.age * (5.1 + b.radius * 26.);
             let vx = 0.18 * phase.cos() + 0.81 * c.velocity[0];
             let vz = 0.14 * (phase * 0.79).sin() + 0.81 * c.velocity[1];
-            let Some(j) = carry(cells, i, b, vx * dt, vz * dt, false) else {
+            let Some(j) = carry(cells, i, &mut b.p, vx * dt, vz * dt, false) else {
                 return false;
             };
             let target = cells[j];
@@ -273,6 +363,41 @@ mod tests {
         }
     }
     #[test]
+    fn suspended_grains_need_a_visible_wet_column_and_follow_one_step_only() {
+        let mut s = Sediment::default();
+        let mut p = tank();
+        let start = [4.9, -0.4, 4.5];
+        assert!(!s.receive(&p, start));
+        s.observe(&p, 1);
+        assert!(!s.receive(&p, [4.9, 0.2, 4.5]));
+        assert!(!s.receive(&p, [4.9, -3.1, 4.5]));
+        assert!(!s.receive(&p, [-1., -0.1, 4.5]));
+        assert!(s.receive(&p, start));
+        assert!(s.receive(&p, start));
+        assert_eq!(s.grains.len(), 1);
+        let source = 4 * W + 4;
+        p.cells[source].velocity = [3., 0.];
+        p.step += 2;
+        s.observe(&p, 1);
+        let grain = s.grains[0];
+        assert!((grain.p[0] - 5.2).abs() < 1e-5 && grain.p[1] < start[1]);
+        assert_eq!(grain.before, start);
+        s.observe(&p, 1);
+        assert_eq!(grain.p, s.grains[0].p);
+        p.cells[source + 2].depth = 0.;
+        p.cells[source + 1].velocity = [10., 0.];
+        p.step += 3;
+        s.observe(&p, 1);
+        assert!(s.grains[0].p[0] < 6.);
+        p.origin[0] += 1;
+        s.observe(&p, 1);
+        assert!(s.grains.is_empty());
+        assert!(s.receive(&p, start));
+        s.observe(&p, 0);
+        assert!(!s.receive(&p, start) && s.grains.is_empty());
+    }
+
+    #[test]
     fn only_impact_in_water_seeds_bubbles_which_keep_rising_after_cutoff() {
         let mut f = Cloud::default();
         let mut p = tank();
@@ -332,7 +457,7 @@ mod tests {
         let mut d = b;
         p.cells[i + 1].depth = 0.;
         p.cells[i + W].depth = 0.;
-        assert_eq!(carry(&p.cells, i, &mut d, 1., 1., true), Some(i));
+        assert_eq!(carry(&p.cells, i, &mut d.p, 1., 1., true), Some(i));
     }
 
     #[test]

@@ -52,6 +52,7 @@ struct FlowMod {
     simulation: std::sync::Arc<Mutex<Simulation>>,
     showcase: Mutex<showcase::Showcase>,
     meter: Mutex<meter::Meter>,
+    underwater: std::sync::OnceLock<ParticleKey>,
 }
 
 fn reserve_path() -> ConfigPath {
@@ -674,7 +675,7 @@ impl Hooks for FlowMod {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         surface::register(r);
         terrain::register(r);
-        shore::register(r);
+        shore::register(r, &self.underwater);
         integrations::register(r, self.simulation.clone());
     }
     fn register_runtime_sprites(
@@ -858,6 +859,19 @@ impl Hooks for FlowMod {
         ] {
             e.commands.push(Command::op(usage, 2));
         }
+    }
+    fn client_particle_added(
+        &self,
+        _: &dyn LoopContext,
+        event: &mut ClientParticleAddedEvent<'_>,
+    ) -> Flow {
+        if self.underwater.get() == Some(&event.options.ty)
+            && event.velocity == [0.; 3]
+            && shore::view::suspended_at(event.position)
+        {
+            return Flow::Cancel;
+        }
+        Flow::Continue
     }
     fn run_mod_command(&self, h: &mut dyn ServerHost, e: &mut RunModCommandEvent<'_>) -> Flow {
         let [root, action] = e.command.literals.as_slice() else {

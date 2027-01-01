@@ -208,6 +208,7 @@ pub fn clear() {
         c.terrain = None;
         c.submitted = 0;
         c.mesh.bubbles = Default::default();
+        c.mesh.sediment = Default::default();
         c.mesh.sea.clear();
         c.mesh.banks = Default::default();
         c.mesh.drift = Default::default();
@@ -300,7 +301,7 @@ pub fn status() -> String {
         })
         .unwrap_or_default();
     format!(
-        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} offshore={} {motion}{coverage} beads={} icicles={} hull_cells={}",
+        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} offshore={} {motion}{coverage} beads={} icicles={} hull_cells={} grains={}",
         f.now.step,
         c.submitted,
         c.mesh.veil.fog,
@@ -309,7 +310,8 @@ pub fn status() -> String {
         c.mesh.sea.count,
         c.mesh.hanging[0],
         c.mesh.hanging[1],
-        c.mesh.hull_cells
+        c.mesh.hull_cells,
+        c.mesh.grains_drawn
     )
 }
 
@@ -711,6 +713,26 @@ pub(crate) fn waterline(
     })
 }
 
+/// Accept only the stock, stationary underwater motes inside the lower
+/// managed sheet. Keep other water, custom pipelines and stale views alone.
+pub fn suspended_at(position: [f64; 3]) -> bool {
+    if !crate::surface::water_effects().is_some_and(|e| e.underwater && e.sediment) {
+        return false;
+    }
+    let Ok(mut c) = CLIENT.try_lock() else {
+        return false;
+    };
+    if c.submitted == 0 || c.replacement.is_some() {
+        return false;
+    }
+    let Client { frame, mesh, .. } = &mut *c;
+    let Some(f) = frame.as_ref().filter(|f| f.fresh()) else {
+        return false;
+    };
+    let local = std::array::from_fn(|k| (position[k] - f64::from(f.now.origin[k])) as f32);
+    mesh.sediment.receive(&f.now, local)
+}
+
 pub fn fog(e: &mut RenderFogEvent<'_>) -> bool {
     if e.fog_type != FogType::Water {
         return false;
@@ -795,6 +817,8 @@ struct Mesh {
     observation: Option<([i32; 3], u64)>,
     alpha: f32,
     bubbles: super::bubbles::Cloud,
+    sediment: super::bubbles::Sediment,
+    grains_drawn: usize,
     contacts: super::keel::Contacts,
     hull_cells: usize,
     sea: offshore::Patch,
@@ -850,6 +874,37 @@ struct Material {
     lit_mist: u8,
     flags: usize,
 }
+// Face the true eye position, including when looking straight down.
+fn billboard(
+    [x, y, z]: [f32; 3],
+    [dx, dy, dz]: [f32; 3],
+    flat: f32,
+    distance: f32,
+    radius: f32,
+    aspect: f32,
+) -> [[f32; 3]; 4] {
+    let scale = radius * aspect / distance;
+    let (right, up) = if flat < 0.0001 {
+        ([radius, 0., 0.], [0., 0., -dy * scale])
+    } else {
+        (
+            [dz / flat * radius, 0., -dx / flat * radius],
+            [
+                -dx * dy / flat * scale,
+                flat * scale,
+                -dz * dy / flat * scale,
+            ],
+        )
+    };
+    let corner = |a: f32, v: f32| std::array::from_fn(|i| [x, y, z][i] + right[i] * a + up[i] * v);
+    [
+        corner(-1., 1.),
+        corner(-1., -1.),
+        corner(1., -1.),
+        corner(1., 1.),
+    ]
+}
+
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
     a + (b - a) * t
 }
@@ -1328,6 +1383,7 @@ impl Mesh {
         let wet_edges = mat.optics && crate::surface::effect("wetness");
         self.quads.clear();
         self.hull_cells = 0;
+        self.grains_drawn = 0;
         self.filaments.clear();
         self.connected.clear();
         let focus = !frame.now.distant
@@ -1483,6 +1539,7 @@ impl Mesh {
         watch.split(Phase::Fall);
         if mat.optics {
             self.air(mat, alpha);
+            self.suspended(mat, alpha);
         }
         if wet_edges {
             self.banks
@@ -1508,8 +1565,74 @@ impl Mesh {
             }
         };
         self.bubbles.observe(&frame.now, eye, budget);
+        let grains = if mat.builtin
+            && eye[1].abs() < 16.
+            && crate::surface::water_effects().is_some_and(|e| e.underwater && e.sediment)
+        {
+            match mat.quality {
+                4 => 12,
+                1 => 24,
+                2 => 48,
+                5 => 144,
+                _ => 88,
+            }
+        } else {
+            0
+        };
+        self.sediment.observe(&frame.now, grains);
         if mat.effects & 1 != 0 {
             self.bubbles.deposit(&mut self.cell, alpha, mat.foam);
+        }
+    }
+
+    fn suspended(&mut self, mat: Material, alpha: f32) {
+        self.grains_drawn = 0;
+        if self.sediment.grains.is_empty() {
+            return;
+        }
+        let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
+        for grain in &self.sediment.grains {
+            let [x, y, z] = mix3(grain.before, grain.p, alpha);
+            let Some(i) = crate::surf::cell_at(x, z) else {
+                continue;
+            };
+            let c = self.cell[i];
+            if c.depth <= 0. || !(c.height - c.depth..=c.height).contains(&y) {
+                continue;
+            }
+            let [dx, dy, dz] = [eye[0] - x, eye[1] - y, eye[2] - z];
+            let d2 = dx * dx + dy * dy + dz * dz;
+            if !(0.04..196.).contains(&d2) {
+                continue;
+            }
+            let d = d2.sqrt();
+            let radius = ((0.009 + grain.seed * 0.019) * (1. + 0.35 * c.mud)).min(0.005 * d);
+            let opacity = (grain.age * 5.).min(1.)
+                * ((2.5 - grain.age) * 2.).clamp(0., 1.)
+                * (1. - d / 14.)
+                * (0.34 + 0.24 * c.mud);
+            if opacity < 0.018 {
+                continue;
+            }
+            let corners = billboard(
+                [x, y, z],
+                [dx, dy, dz],
+                (dx * dx + dz * dz).sqrt(),
+                d,
+                radius,
+                1.,
+            );
+            if self.hidden(&corners) {
+                continue;
+            }
+            // The upper U interval selects the soft suspended-grain path.
+            self.filaments.push(mat.quad(
+                corners,
+                [[2., 0.], [2., 1.], [3., 1.], [3., 0.]],
+                7,
+                [opacity, c.mud, c.fresh, grain.seed],
+            ));
+            self.grains_drawn += 1;
         }
     }
 
@@ -1541,21 +1664,9 @@ impl Mesh {
                     b.burst / 0.37,
                 )
             } else {
-                let r = b.radius;
-                let f = flat.max(0.0001);
-                let right = [dz / f * r, 0., -dx / f * r];
-                let scale = r * (1.07 + 0.14 * (b.seed * 38. + b.age * 5.).sin()) / distance;
-                let up = [-dx * dy / f * scale, flat * scale, -dz * dy / f * scale];
-                let corner = |a: f32, v: f32| {
-                    std::array::from_fn(|i| [x, y, z][i] + right[i] * a + up[i] * v)
-                };
+                let aspect = 1.07 + 0.14 * (b.seed * 38. + b.age * 5.).sin();
                 (
-                    [
-                        corner(-1., 1.),
-                        corner(-1., -1.),
-                        corner(1., -1.),
-                        corner(1., 1.),
-                    ],
+                    billboard([x, y, z], [dx, dy, dz], flat, distance, b.radius, aspect),
                     0.,
                 )
             };

@@ -90,6 +90,17 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let age=input.color.a;
     let mist=vec3<f32>(0.84,0.95,0.96)*light;
     if kind==7u {
+        // Ambient suspended grains use a soft disc in the second U interval.
+        // True gas bubbles and their rings stay on the first one.
+        if local.x>1.5 {
+            let pos=(p-vec2<f32>(2.0,0.0))*2.0-1.0;
+            let edge=1.0-smoothstep(0.025,1.0,dot(pos,pos));
+            let mineral=mix(vec3<f32>(0.32,0.64,0.60),vec3<f32>(0.60,0.74,0.65),info.y);
+            let grit=mix(mineral,vec3<f32>(0.52,0.38,0.18),info.x);
+            let faded=mix(grit,vec3<f32>(0.07,0.25,0.27),smoothstep(1.0,12.0,span));
+            let fleck=faded*light*(0.56+0.44*info.z);
+            return PipelineSurface(vec4<f32>(fleck,age*edge),input.position);
+        }
         let pos=p*2.0-1.0;
         let r=length(pos);
         if r>1.0 {discard;}

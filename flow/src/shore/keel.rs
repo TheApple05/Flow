@@ -192,12 +192,16 @@ mod tests {
         )
     }
     fn tile(x: usize) -> Quad {
-        let x = x as f32;
+        // Both sides query the same sloping sheet at a shared vertex.
+        let point = |x: usize, z: f32| {
+            let x = x as f32;
+            [x, 3.2 - 0.03 * (x - 4.) - 0.04 * (z - 5.), z]
+        };
         [
-            [x, 3.2, 5.],
-            [x, 3.16, 6.],
-            [x + 1., 3.13, 6.],
-            [x + 1., 3.17, 5.],
+            point(x, 5.),
+            point(x, 6.),
+            point(x + 1, 6.),
+            point(x + 1, 5.),
         ]
     }
     #[test]
@@ -222,11 +226,18 @@ mod tests {
         c.add(other);
         let i = W * 5 + 4;
         assert!(c.level(i, tile(4), 4.75, 5.5).unwrap() < 2.52);
-        for v in 0..17 {
-            let z = 5. + v as f32 / 16.;
-            let a = c.level(i, tile(4), 5., z).unwrap();
-            let b = c.level(i + 1, tile(5), 5., z).unwrap();
-            assert!((a - b).abs() < 1e-5);
+        for lean in [0., 0.1875, -0.1875] {
+            let [mut left, mut right] = [tile(4), tile(5)];
+            left[2][0] += lean;
+            right[1][0] += lean;
+            assert_eq!([left[3], left[2]], [right[0], right[1]]);
+            for v in 0..=16 {
+                let t = v as f32 / 16.;
+                let (x, z) = (5. + lean * t, 5. + t);
+                let a = c.level(i, left, x, z).unwrap();
+                let b = c.level(i + 1, right, x, z).unwrap();
+                assert!((a - b).abs() < 1e-5, "lean {lean} at {t}: {a} vs {b}");
+            }
         }
         let mut count = 0;
         assert!(c.refine(i, tile(4), |vs, uv| {

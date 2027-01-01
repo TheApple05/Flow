@@ -385,6 +385,77 @@ def transect(c, output, result):
     group["resumed"] = discharge(frozen, status(c))
 
 
+def violet_pixels(path):
+    """Flag the cool square motes seen below the same cliff on alpha.50."""
+    from PIL import Image
+
+    with Image.open(path) as image:
+        require(image.size == (1024, 576), "unexpected underwater viewport")
+        rgb = image.convert("RGB")
+        return sum(
+            n
+            for n, (r, g, b) in rgb.getcolors(maxcolors=rgb.width * rgb.height)
+            if r < 115 and abs(r - g) <= 16 and b - max(r, g) >= 30
+        )
+
+
+def window_particles(c, output, result):
+    """Follow the animated water through a particle setting change and back."""
+
+    def particles():
+        return c.call("options-get", "particles")["options"]["particles"]["value"]
+
+    original = particles()
+    rows = result["motes"] = []
+    try:
+        for command in (
+            "time set noon",
+            "weather clear 12000",
+            "flowstyle realistic",
+            "flowstyle quality high",
+            "flowstyle effect optics true",
+            "flowstyle effect droplets false",
+            "flowstyle effect sediment true",
+            "tp @s 2.5 59 17.5",
+        ):
+            c.command(command)
+        c.call("wait", 18)
+        c.call("look-at", 1, 65.5, 14)
+        for label, level in (("all", 0), ("minimal", 2), ("restored", 0)):
+            c.call("options-set", "particles", level)
+            require(particles() == level, "particle setting did not change")
+            c.call("wait", 95)
+            path = output / f"window-{label}.png"
+            row = {"file": path.name, "particles": level, "water": status(c)}
+            c.call("screenshot", path)
+            row["violet_pixels"] = violet_pixels(path)
+            marker = c.call("events", "--limit", 1)["last"]
+            require(
+                settings(c) == ("realistic", "high", True), "missed the selected style"
+            )
+            chat = " ".join(
+                event["text"]
+                for event in c.call("events", "--since", marker)["events"]
+                if event["event"] == "chat" and "disabled effects" in event["text"]
+            )
+            grains = re.search(r"\bgrains=(\d+)", chat)
+            row["grains"] = int(grains[1]) if grains else None
+            rows.append(row)
+            require(row["water"]["error"] == 0, "underwater balance")
+    finally:
+        c.call("options-set", "particles", original)
+        c.command("flowstyle reset")
+    require(particles() == original, "particle preference changed")
+    require(discharge(rows[0]["water"], rows[-1]["water"]) > 0, "spring stalled")
+    # The live simulation and random samples differ. Preserve all three
+    # pictures and readings for review instead of assuming a fixed count.
+    print(
+        "Underwater (violet pixels, grains)",
+        [(r["violet_pixels"], r["grains"]) for r in rows],
+        flush=True,
+    )
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     for key in ("client", "ctl", "resources", "showcase", "output"):
@@ -395,7 +466,10 @@ def main():
     test.add_argument("--split", action="store_true", help="intercept half a fall on a shelf")
     test.add_argument("--study", action="store_true", help="five close comparisons and a strict return check")
     p.add_argument("--transect", action="store_true", help="check both faces of a held swell")
+    p.add_argument("--window-particles", action="store_true", help="follow the live submerged window before and after changing particle density")
     a = p.parse_args()
+    if a.window_particles and not a.offshore:
+        p.error("--window-particles needs --offshore")
     if a.transect and not a.offshore:
         p.error("--transect needs --offshore")
     a.lan = True
@@ -416,6 +490,8 @@ def main():
                     offshore(c, a.output, result)
                     if a.transect:
                         transect(c, a.output, result)
+                    if a.window_particles:
+                        window_particles(c, a.output, result)
                 else:
                     views(c, a.output, result)
                 if a.matched:

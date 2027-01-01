@@ -26,7 +26,8 @@ pub(crate) fn channel() -> PayloadId {
 pub(crate) fn path() -> ConfigPath {
     ConfigPath::new("shore.bin").expect("constant shore data path")
 }
-pub fn register(r: &mut dyn Registrar) {
+pub fn register(r: &mut dyn Registrar, underwater: &std::sync::OnceLock<ParticleKey>) {
+    let _ = underwater.set(r.particle_key("minecraft:underwater"));
     r.payload_handlers()
         .registrar("1")
         .play_to_client(channel(), Some(Arc::new(view::Receive)));
