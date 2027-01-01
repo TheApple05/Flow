@@ -1,0 +1,343 @@
+{
+  "horizon": "66610a21ef0f07dd79a9c333f58d96a10c3b4186",
+  "mod_source": "c1013779e1c7f2492754f3cd82a22ae6c5d80d8b5e328c80df068f4f0852bbe1",
+  "closed": {
+    "units": 800,
+    "supplied": 0,
+    "springs": 0,
+    "steps": 10,
+    "returned": 0,
+    "effects": 15,
+    "pending": 0,
+    "skipped": 0,
+    "snow": 0,
+    "groundwater": 0,
+    "precipitation": 0,
+    "slept": 0,
+    "frozen": 0,
+    "reserve": 0,
+    "coast_in": 0,
+    "coast_out": 0
+  },
+  "equalized": {
+    "units": 800,
+    "supplied": 0,
+    "springs": 0,
+    "steps": 162,
+    "returned": 0,
+    "effects": 15,
+    "pending": 0,
+    "skipped": 0,
+    "snow": 0,
+    "groundwater": 0,
+    "precipitation": 0,
+    "slept": 1,
+    "frozen": 0,
+    "reserve": 0,
+    "coast_in": 0,
+    "coast_out": 0,
+    "left_right": [
+      400,
+      376
+    ],
+    "gate_units": 24
+  },
+  "reclosed": {
+    "units": 800,
+    "supplied": 0,
+    "springs": 0,
+    "steps": 171,
+    "returned": 0,
+    "effects": 15,
+    "pending": 0,
+    "skipped": 0,
+    "snow": 0,
+    "groundwater": 0,
+    "precipitation": 0,
+    "slept": 1,
+    "frozen": 0,
+    "reserve": 0,
+    "coast_in": 0,
+    "coast_out": 0,
+    "left_right": [
+      422,
+      378
+    ]
+  },
+  "inflow": {
+    "units": 836,
+    "supplied": 36,
+    "springs": 1,
+    "steps": 181,
+    "returned": 0,
+    "effects": 15,
+    "pending": 0,
+    "skipped": 0,
+    "snow": 0,
+    "groundwater": 0,
+    "precipitation": 0,
+    "slept": 1,
+    "frozen": 0,
+    "reserve": 0,
+    "coast_in": 0,
+    "coast_out": 0
+  },
+  "spring": {
+    "units": 860,
+    "supplied": 60,
+    "springs": 1,
+    "steps": 187,
+    "returned": 0,
+    "effects": 15,
+    "pending": 0,
+    "skipped": 0,
+    "snow": 0,
+    "groundwater": 0,
+    "precipitation": 0,
+    "slept": 1,
+    "frozen": 0,
+    "reserve": 0,
+    "coast_in": 0,
+    "coast_out": 0,
+    "right": 378
+  },
+  "rejoin": {
+    "spring": {
+      "units": 976,
+      "supplied": 176,
+      "springs": 1,
+      "steps": 228,
+      "returned": 0,
+      "effects": 15,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 1,
+      "frozen": 0,
+      "reserve": 0,
+      "coast_in": 0,
+      "coast_out": 0,
+      "right": 378
+    }
+  },
+  "restart": {
+    "spring": {
+      "units": 1084,
+      "supplied": 96,
+      "springs": 1,
+      "steps": 36,
+      "returned": 0,
+      "effects": 15,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 0,
+      "frozen": 0,
+      "reserve": 0,
+      "coast_in": 0,
+      "coast_out": 0,
+      "right": 378
+    }
+  },
+  "reverse": {
+    "before": {
+      "units": 1092,
+      "supplied": 104,
+      "springs": 0,
+      "steps": 44,
+      "returned": 0,
+      "effects": 15,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 0,
+      "frozen": 0,
+      "reserve": 0,
+      "coast_in": 0,
+      "coast_out": 0
+    },
+    "air": {
+      "clients": [
+        [
+          681,
+          387
+        ],
+        [
+          681,
+          387
+        ]
+      ],
+      "server": {
+        "units": 1092,
+        "supplied": 104,
+        "springs": 0,
+        "steps": 64,
+        "returned": 0,
+        "effects": 15,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0,
+        "frozen": 0,
+        "reserve": 0,
+        "coast_in": 0,
+        "coast_out": 0
+      }
+    },
+    "bedrock": {
+      "clients": [
+        [
+          680,
+          412
+        ],
+        [
+          680,
+          412
+        ]
+      ],
+      "server": {
+        "units": 1092,
+        "supplied": 104,
+        "springs": 0,
+        "steps": 84,
+        "returned": 0,
+        "effects": 15,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 6,
+        "frozen": 0,
+        "reserve": 0,
+        "coast_in": 0,
+        "coast_out": 0
+      }
+    }
+  },
+  "dam": {
+    "closed": {
+      "guest": {
+        "total": 4488,
+        "reservoir": 4488,
+        "village": 0,
+        "builds_intact": true
+      },
+      "host": {
+        "total": 4488,
+        "reservoir": 4488,
+        "village": 0,
+        "builds_intact": true
+      },
+      "server": {
+        "units": 4488,
+        "supplied": 0,
+        "springs": 0,
+        "steps": 23,
+        "returned": 0,
+        "effects": 207,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0,
+        "frozen": 0,
+        "reserve": 0,
+        "coast_in": 0,
+        "coast_out": 0
+      }
+    },
+    "open": {
+      "guest": {
+        "total": 4488,
+        "reservoir": 3800,
+        "village": 648,
+        "builds_intact": true
+      },
+      "host": {
+        "total": 4488,
+        "reservoir": 3789,
+        "village": 662,
+        "builds_intact": true
+      },
+      "server": {
+        "units": 4488,
+        "supplied": 0,
+        "springs": 0,
+        "steps": 67,
+        "returned": 0,
+        "effects": 207,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0,
+        "frozen": 0,
+        "reserve": 0,
+        "coast_in": 0,
+        "coast_out": 0
+      }
+    },
+    "reclosed": {
+      "guest": {
+        "total": 4488,
+        "reservoir": 3768,
+        "village": 720,
+        "builds_intact": true
+      },
+      "host": {
+        "total": 4488,
+        "reservoir": 3768,
+        "village": 720,
+        "builds_intact": true
+      },
+      "server": {
+        "units": 4488,
+        "supplied": 0,
+        "springs": 0,
+        "steps": 87,
+        "returned": 0,
+        "effects": 207,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0,
+        "frozen": 0,
+        "reserve": 0,
+        "coast_in": 0,
+        "coast_out": 0
+      }
+    },
+    "inflow": {
+      "units": 4540,
+      "supplied": 52,
+      "springs": 1,
+      "steps": 101,
+      "returned": 0,
+      "effects": 207,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 0,
+      "frozen": 0,
+      "reserve": 0,
+      "coast_in": 0,
+      "coast_out": 0
+    }
+  },
+  "ok": true
+}

@@ -2,6 +2,26 @@
 
 [Roadmap](../../FLOW-ROADMAP.md) · [World generator](../../tools/flow_cove.py) · [Water check](../../tools/flow_cove_run.py) · [Measurements](isolated-splash.json)
 
+## Two operators and a restart
+
+The [fresh Alpha 3 comparison](alpha3-dedicated.json) uses the matching native client and dedicated server on stock Windows Horizon 66610a2. The [loopback test](../../tools/flow_loopback.py) checks that both load exactly one identical mod, starts an isolated server and connects two headless clients. It saves the counters and observed block volumes. This comparison predates the new shore simulation.
+
+| Test | Observation |
+| --- | --- |
+| Submerged gate | The left tank started with 800 eighths. After opening, 400 remained on the left, 24 occupied the three gate cells, and 376 reached the right. Closing displaced the 24 and preserved all 800. |
+| Protected feed | Both players reconnected and the server restarted. Both clients observed the spring. The second operator stopped the feed and reopened the gate. Both clients counted 1,092 eighths before and after closing. |
+| Village | All three readers counted 4,488 eighths throughout. During the moving front the sequential client reads saw 648 and 662 eighths in the village. After closing both saw 720 there and 3,768 upstream. The structures matched the initial survey. |
+
+The moving-front reads came from different ticks. The test establishes agreement on the total and on the final split. A synchronized latency test remains separate.
+
+For an isolated repeat, prepare a test-only configuration directory with the accepted EULA, offline operator and whitelist records for `flowhost` and `flowguest`. Keep those files private. Use a fresh output directory. The runner forces loopback, two players, no remote console and a whitelist.
+
+```sh
+python tools/flow_loopback.py --server SERVER_EXE --client CLIENT_EXE --ctl HORIZON_CTL --config TEST_CONFIG --resources CLIENT_RESOURCES --output FRESH_DIR
+```
+
+Use `--showcase CascadeCove.zip` with the Cove client and server to run the [separate world checks](../../tools/flow_cove_server.py) instead. Alpha 3 has no showcase controls.
+
 ## Water on blocks
 
 The server counts 4,096 units per water block in an active shore. Use `/flow phases` to inspect beads, soil, groundwater, snow, slush, ice, vapor and pendant droplets. Use `/flow shoreeffect groundwater true`, `/flow shoreeffect snowmelt true` or `/flow shoreeffect freeze true` to enable the optional stores. Rain and evaporation can be changed independently, even with a different managed region selected. The material and local roof are sampled when loading the shore or changing a column.
