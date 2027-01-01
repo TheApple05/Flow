@@ -119,6 +119,9 @@ def instance(
         render = (
             integrated
             or render_guest
+            # Both observers inspect the rendered hull and its boarding
+            # state. Headless clients only receive the simulation packet.
+            or getattr(args, "boats", False)
             or (args.permissions and label == "reload" and kind == PLAYERS[1])
         )
         view_args = (
