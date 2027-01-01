@@ -1,0 +1,12 @@
+0.49999997 3effffff round=1 f64add=0 f32add=1 exact=0
+1.4999999 3fbfffff round=1 f64add=1 f32add=1 exact=1
+2.4999998 401fffff round=2 f64add=2 f32add=2 exact=2
+15.499999 4177ffff round=15 f64add=15 f32add=15 exact=15
+31.499998 41fbffff round=31 f64add=31 f32add=31 exact=31
+254.49998 437e7fff round=254 f64add=254 f32add=254 exact=254
+7 mismatch 0.49999997
+max=7 different 1
+31 mismatch 0.49999997
+max=31 different 1
+255 mismatch 0.49999997
+max=255 different 1
