@@ -638,13 +638,21 @@ impl Hooks for FlowMod {
         surface::pipelines(e);
         shore::view::pipelines(e);
     }
+    fn client_chunk_load(&self, h: &mut dyn ClientHost, e: &mut ClientChunkLoadEvent<'_>) {
+        terrain::column(h, e.dimension, e.chunk);
+    }
+    fn client_chunk_unload(&self, _: &mut dyn ClientHost, e: &mut ClientChunkUnloadEvent<'_>) {
+        terrain::forget(e.chunk);
+    }
     fn client_block_changed(&self, _: &dyn ClientHost, e: &mut ClientBlockChangedEvent<'_>) {
+        terrain::changed(e.pos, e.new);
         surface::invalidate(e.pos.x, e.pos.z);
     }
     fn setting_changed(&self, h: &mut dyn ClientHost, e: &mut SettingChangedEvent<'_>) {
         surface::controls::changed(h, e);
     }
     fn client_setup(&self, h: &mut dyn ClientHost, _: &mut ClientSetupEvent) {
+        terrain::ready();
         surface::resolve(h);
         shore::view::resolve(h);
     }
@@ -789,6 +797,14 @@ impl Hooks for FlowMod {
         let _ = h.commands().feedback(Text::literal(line));
         Flow::Cancel
     }
+    // Integrated worlds use server chunk hooks. On a dedicated server
+    // client setup never runs, so no terrain palette is requested.
+    fn chunk_load(&self, h: &mut dyn ServerHost, e: &mut ChunkLoadEvent<'_>) {
+        terrain::column(h, e.dimension, e.chunk);
+    }
+    fn chunk_unload(&self, _: &mut dyn ServerHost, e: &mut ChunkUnloadEvent<'_>) {
+        terrain::forget(e.chunk);
+    }
     fn server_started(&self, h: &mut dyn ServerHost, _: &mut ServerStartedEvent) {
         let mut sim = match h.world_data_files().read(&settings()) {
             Ok(data) => Simulation::decode(&data),
@@ -869,6 +885,7 @@ impl Hooks for FlowMod {
     // The server hook observes bucket, gate and command edits. Writes made
     // during our own commit already have follow-ups and hold the mutex.
     fn block_changed_by(&self, h: &dyn LevelHost, e: &mut BlockChangedByEvent<'_>) {
+        terrain::changed(e.pos, e.new);
         if e.dimension == LevelDimension::Overworld
             && let Ok(mut s) = self.simulation.try_lock()
         {

@@ -10,6 +10,127 @@ static AREA: Mutex<Option<Area>> = Mutex::new(None);
 static KEYS: OnceLock<Keys> = OnceLock::new();
 static WINDOWS: OnceLock<std::collections::HashSet<BlockKey>> = OnceLock::new();
 
+// A section mesh has no Host. Sample chunk palettes while the column is
+// adopted, and only reject a section if all six lookups ruled it out.
+// Never hold the lock across a call to Horizon. The mask can overestimate
+// wet sections until unload, but a placement must be visible immediately.
+const OVERWORLD: &str = "minecraft:overworld";
+static CLIENT_READY: AtomicBool = AtomicBool::new(false);
+static VIEW_OVERWORLD: AtomicBool = AtomicBool::new(false);
+static COLUMNS: std::sync::LazyLock<Mutex<Columns>> = std::sync::LazyLock::new(Mutex::default);
+
+#[derive(Default)]
+struct Columns {
+    masks: std::collections::HashMap<[i32; 2], u32>,
+    dry: u64,
+    possible_water: u64,
+    unknown: u64,
+    reopened: u64,
+}
+
+impl Columns {
+    // Vanilla Overworld heights, -64 through 319. A custom section
+    // outside this band takes the ordinary worker path.
+    fn bit(y: i32) -> Option<u32> {
+        (-4..20).contains(&y).then(|| 1 << (y + 4))
+    }
+
+    fn possible(&mut self, [x, y, z]: [i32; 3]) -> bool {
+        let check = Self::bit(y >> 4).zip(self.masks.get(&[x >> 4, z >> 4]));
+        match check {
+            Some((bit, mask)) if mask & bit == 0 => {
+                self.dry += 1;
+                false
+            }
+            Some(_) => {
+                self.possible_water += 1;
+                true
+            }
+            None => {
+                self.unknown += 1;
+                true
+            }
+        }
+    }
+
+    fn include(&mut self, [x, y, z]: [i32; 3]) {
+        if let Some(bit) = Self::bit(y >> 4)
+            && let Some(bits) = self.masks.get_mut(&[x >> 4, z >> 4])
+            && *bits & bit == 0
+        {
+            self.reopened += 1;
+            *bits |= bit;
+        }
+    }
+}
+
+pub fn report() -> String {
+    match COLUMNS.lock() {
+        Ok(m) => format!(
+            "Flow terrain columns={} dry={} candidates={} unknown={} reopened={}",
+            m.masks.len(),
+            m.dry,
+            m.possible_water,
+            m.unknown,
+            m.reopened,
+        ),
+        Err(_) => "Flow terrain index unavailable".into(),
+    }
+}
+
+pub fn ready() {
+    CLIENT_READY.store(true, Ordering::Release);
+}
+
+pub fn view(overworld: bool) {
+    VIEW_OVERWORLD.store(overworld, Ordering::Release);
+}
+
+pub fn forget(pos: [i32; 2]) {
+    if CLIENT_READY.load(Ordering::Acquire)
+        && let Ok(mut m) = COLUMNS.lock()
+    {
+        m.masks.remove(&pos);
+    }
+}
+
+pub fn column(h: &dyn Host, dimension: &str, pos: [i32; 2]) {
+    if dimension != OVERWORLD || !CLIENT_READY.load(Ordering::Acquire) {
+        return;
+    }
+    // Another chunk packet can replace the column without an unload.
+    forget(pos);
+    let Some(&k) = KEYS.get() else {
+        return;
+    };
+    let Some(chunk) = h.level(dimension).and_then(|level| h.chunk(level, pos)) else {
+        return;
+    };
+    let mut bits = 0;
+    for key in [k.water, k.seagrass, k.tall, k.kelp, k.stem, k.bubbles] {
+        let Some(sections) = chunk.sections_with_block(h, key) else {
+            return;
+        };
+        for y in sections {
+            if let Some(bit) = Columns::bit(y) {
+                bits |= bit;
+            }
+        }
+    }
+    if let Ok(mut m) = COLUMNS.lock() {
+        m.masks.insert(pos, bits);
+    }
+}
+
+pub fn changed(pos: BlockPos, state: BlockState) {
+    if CLIENT_READY.load(Ordering::Acquire)
+        && KEYS.get().is_some_and(|k| k.wet(state.block()))
+        && let Ok(mut m) = COLUMNS.lock()
+    {
+        m.include([pos.x, pos.y, pos.z]);
+    }
+}
+
 // The server already sends the velocity at the surface. Retain a damped
 // sample per wet column. Terrain workers consult it only for an actual
 // plant inside the managed area, never requesting a remesh for a gust.
@@ -90,8 +211,13 @@ impl Keys {
             || b == self.bubbles
     }
 
-    fn boundary(self, level: &dyn BlockAndTintGetter, at: [i32; 3]) -> Boundary {
-        let key = level.block_state(at).block();
+    fn boundary(
+        self,
+        level: &dyn BlockAndTintGetter,
+        window: &mut Window<BlockState>,
+        at: [i32; 3],
+    ) -> Boundary {
+        let key = window.state(level, at).block();
         if self.wet(key) {
             Boundary::Hidden
         } else if self.air.contains(&key) {
@@ -284,8 +410,22 @@ pub fn register(r: &mut dyn Registrar) {
             r.block_key("minecraft:slime_block"),
         ]);
         for dye in [
-            "white", "orange", "magenta", "light_blue", "yellow", "lime", "pink", "gray",
-            "light_gray", "cyan", "purple", "blue", "brown", "green", "red", "black",
+            "white",
+            "orange",
+            "magenta",
+            "light_blue",
+            "yellow",
+            "lime",
+            "pink",
+            "gray",
+            "light_gray",
+            "cyan",
+            "purple",
+            "blue",
+            "brown",
+            "green",
+            "red",
+            "black",
         ] {
             blocks.insert(r.block_key(&format!("minecraft:{dye}_stained_glass")));
             blocks.insert(r.block_key(&format!("minecraft:{dye}_stained_glass_pane")));
@@ -309,6 +449,10 @@ pub fn geometry(e: &mut AddSectionGeometryEvent<'_>) {
 }
 pub fn unload() {
     ACTIVE.store(false, Ordering::Release);
+    view(false);
+    if let Ok(mut m) = COLUMNS.lock() {
+        *m = Columns::default();
+    }
     if let Ok(mut speeds) = CURRENT.lock() {
         *speeds = Current::default();
     }
@@ -337,20 +481,80 @@ pub fn sync(host: &mut dyn ClientHost, enabled: bool, next: Option<Area>) {
 }
 
 const SIDES: [[i32; 2]; 4] = [[-1, 0], [0, 1], [1, 0], [0, -1]];
-fn height(level: &dyn BlockAndTintGetter, keys: Keys, [x, y, z]: [i32; 3]) -> f32 {
-    if keys.wet(level.block_state([x, y + 1, z]).block()) {
-        return 1.;
-    }
-    level.fluid_state([x, y, z]).map_or(0.89, |f| {
-        if f.falling {
-            1.
-        } else {
-            f32::from(f.amount) / 9.
+// A worker has a snapshot and can see a one-cell border. Reuse reads
+// within that callback only, including across consecutive Y layers.
+// A call for a deeper column sample goes straight to the snapshot.
+struct Window<T> {
+    x: i32,
+    y: i32,
+    z: i32,
+    planes: [Vec<Option<T>>; 3],
+    heights: [f32; 18 * 18],
+}
+
+impl<T: Copy> Window<T> {
+    fn new([x, y, z]: [i32; 3]) -> Self {
+        Self {
+            x: x - 1,
+            y,
+            z: z - 1,
+            planes: std::array::from_fn(|_| vec![None; 18 * 18]),
+            heights: [-1.; 18 * 18],
         }
-    })
+    }
+
+    fn advance(&mut self) {
+        self.planes.rotate_left(1);
+        self.planes[2].fill(None);
+        self.heights.fill(-1.);
+        self.y += 1;
+    }
+
+    #[inline]
+    fn index(&self, [x, _, z]: [i32; 3]) -> usize {
+        debug_assert!((0..18).contains(&(x - self.x)) && (0..18).contains(&(z - self.z)));
+        ((z - self.z) * 18 + (x - self.x)) as usize
+    }
+
+    #[inline]
+    fn read(&mut self, pos: [i32; 3], fetch: impl FnOnce() -> T) -> T {
+        let at = self.index(pos);
+        let plane = (pos[1] - self.y + 1) as usize;
+        match self.planes.get_mut(plane) {
+            Some(row) => *row[at].get_or_insert_with(fetch),
+            None => fetch(),
+        }
+    }
+}
+
+impl Window<BlockState> {
+    #[inline]
+    fn state(&mut self, level: &dyn BlockAndTintGetter, p: [i32; 3]) -> BlockState {
+        self.read(p, || level.block_state(p))
+    }
+
+    fn height(&mut self, level: &dyn BlockAndTintGetter, keys: Keys, p: [i32; 3]) -> f32 {
+        let at = self.index(p);
+        if self.heights[at] < 0. {
+            let [x, y, z] = p;
+            self.heights[at] = if keys.wet(self.state(level, [x, y + 1, z]).block()) {
+                1.
+            } else {
+                level.fluid_state(p).map_or(0.89, |f| {
+                    if f.falling {
+                        1.
+                    } else {
+                        f32::from(f.amount) / 9.
+                    }
+                })
+            };
+        }
+        self.heights[at]
+    }
 }
 
 fn corner(
+    window: &mut Window<BlockState>,
     level: &dyn BlockAndTintGetter,
     keys: Keys,
     [x, y, z]: [i32; 3],
@@ -362,9 +566,9 @@ fn corner(
     let mut sum = own * n;
     for [i, j] in [[dx, 0], [0, dz], [dx, dz]] {
         let p = [x + i, y, z + j];
-        let block = level.block_state(p).block();
+        let block = window.state(level, p).block();
         if keys.wet(block) {
-            let h = height(level, keys, p);
+            let h = window.height(level, keys, p);
             if h >= 1. {
                 return 1.;
             }
@@ -420,14 +624,23 @@ impl SectionGeometry for Water {
         let Some(&keys) = KEYS.get() else {
             return;
         };
+        if VIEW_OVERWORLD.load(Ordering::Acquire)
+            && COLUMNS.lock().is_ok_and(|mut m| !m.possible(origin))
+        {
+            return;
+        }
         let area = AREA.lock().ok().and_then(|a| *a);
         let [ox, oy, oz] = origin;
+        let mut window = Window::new(origin);
         for y in 0..16 {
+            if y != 0 {
+                window.advance();
+            }
             for z in 0..16 {
                 for x in 0..16 {
                     let level = cx.level();
                     let p = [ox + x, oy + y, oz + z];
-                    let state = level.block_state(p);
+                    let state = window.state(level, p);
                     if !keys.wet(state.block()) {
                         continue;
                     }
@@ -454,13 +667,18 @@ impl SectionGeometry for Water {
                     let level = cx.level();
                     let [wx, wy, wz] = p;
                     let above = [wx, wy + 1, wz];
-                    let top = !keys.wet(level.block_state(above).block());
-                    let sides = SIDES.map(|[i, k]| keys.boundary(level, [wx + i, wy, wz + k]));
-                    let bottom = keys.boundary(level, [wx, wy - 1, wz]);
+                    let top = !keys.wet(window.state(level, above).block());
+                    let sides =
+                        SIDES.map(|[i, k]| keys.boundary(level, &mut window, [wx + i, wy, wz + k]));
+                    let bottom = keys.boundary(level, &mut window, [wx, wy - 1, wz]);
                     if !top && bottom == Boundary::Hidden && sides == [Boundary::Hidden; 4] {
                         continue;
                     }
-                    let h = if top { height(level, keys, p) } else { 1. };
+                    let h = if top {
+                        window.height(level, keys, p)
+                    } else {
+                        1.
+                    };
                     let base = [[0, 0], [0, 1], [1, 1], [1, 0]]
                         .map(|[u, v]| [(x + u) as f32, y as f32, (z + v) as f32]);
                     let mut cap = base;
@@ -468,11 +686,11 @@ impl SectionGeometry for Water {
                         v[1] += if !top || h == 1. {
                             1.
                         } else {
-                            corner(level, keys, p, h, dx, dz)
+                            corner(&mut window, level, keys, p, h, dx, dz)
                         };
                     }
                     let mut depth = 1;
-                    while depth < 8 && keys.wet(level.block_state([wx, wy - depth, wz]).block()) {
+                    while depth < 8 && keys.wet(window.state(level, [wx, wy - depth, wz]).block()) {
                         depth += 1;
                     }
                     let biome = level.block_tint(p, ColorResolver::Water);
@@ -494,7 +712,8 @@ impl SectionGeometry for Water {
                         }
                     }
                     if bottom != Boundary::Hidden {
-                        let underside = bottom.inset([base[3], base[2], base[1], base[0]], [0, -1, 0]);
+                        let underside =
+                            bottom.inset([base[3], base[2], base[1], base[0]], [0, -1, 0]);
                         if !tile(cx, underside, tint_side, light) {
                             return;
                         }
@@ -509,6 +728,68 @@ impl SectionGeometry for Water {
 mod tests {
     use super::*;
     #[test]
+    fn section_reads_keep_exact_neighbors_through_negative_edges_and_layer_turnover() {
+        let origin = [-32, -64, 16];
+        let mut window = Window::new(origin);
+        let mut reads = 0;
+        for y in -64..-48 {
+            for z in 16..32 {
+                for x in -32..-16 {
+                    for p in [
+                        [x, y, z],
+                        [x, y + 1, z],
+                        [x, y - 1, z],
+                        [x - 1, y, z],
+                        [x + 1, y, z],
+                        [x, y, z - 1],
+                        [x, y, z + 1],
+                        [x - 1, y, z - 1],
+                        [x + 1, y, z + 1],
+                    ] {
+                        let sample = window.read(p, || {
+                            reads += 1;
+                            p
+                        });
+                        assert_eq!(sample, p);
+                    }
+                }
+            }
+            window.advance();
+        }
+        // At most one state read per distinct coordinate in the halo,
+        // including the top and bottom faces. No 3x3x3 corner requests.
+        assert_eq!(reads, 16 * (18 * 18 - 2) + 2 * 16 * 16);
+        assert_eq!(window.read(origin, || [1; 3]), [1; 3]);
+        assert_eq!(window.read(origin, || [2; 3]), [2; 3]);
+    }
+
+    #[test]
+    fn only_a_loaded_palette_can_rule_out_water_and_placements_reopen_it() {
+        let mut m = Columns::default();
+        let column = [-2, 3];
+        let point = [-17, -1, 51];
+        let origin = [-32, -16, 48];
+        assert!(m.possible(origin));
+        m.masks.insert(column, 0);
+        assert!(!m.possible(origin));
+        assert!(m.possible([-16, -16, 48]));
+        assert!(m.possible([-32, -80, 48]));
+        assert!(m.possible([-32, 320, 48]));
+        for y in [-64, -1, 0, 319] {
+            assert!(!m.possible([-32, y, 48]));
+            m.include([point[0], y, point[2]]);
+            assert!(m.possible([-32, y & !15, 48]));
+        }
+        assert!(m.possible(origin));
+        assert!(!m.possible([-32, 16, 48]));
+        m.include(point);
+        assert_eq!(m.reopened, 4);
+        assert_eq!((m.dry, m.possible_water, m.unknown), (6, 5, 4));
+        m.masks.remove(&column);
+        assert!(m.possible([-32, 16, 48]));
+    }
+
+    #[test]
     fn a_window_moves_the_water_face_inward_without_opening_a_horizontal_crack() {
         for [dx, dz] in SIDES {
             let side = [dx, 0, dz];
@@ -522,7 +803,7 @@ mod tests {
             for (before, after) in far.into_iter().zip(Boundary::Window.inset(far, side)) {
                 assert!(after[axis] > 0. && after[axis] < 16.);
                 assert_eq!(before[1], after[1]);
-                assert_eq!(before[2-axis], after[2-axis]);
+                assert_eq!(before[2 - axis], after[2 - axis]);
             }
         }
     }

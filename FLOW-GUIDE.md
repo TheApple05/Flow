@@ -14,6 +14,8 @@ Flow changes water in the Overworld. In an ordinary world you choose where physi
 
 ## Install
 
+**Use the native download for 0.2.0-alpha.1.** The [portable worker interruption](https://github.com/TheApple05/Flow/blob/flow/flow-proof/cove/timings/README.md#portable-worker-stop) is under investigation. If Flow stops, exit and use a separate backup with the native package. Do not overwrite an existing save.
+
 Choose **one** build per instance. [Flow.hmod](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow.hmod) is for Horizon's native launcher. [Flow-Portable.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow-Portable.zip) contains a different `Flow.hmod` for the stock WebAssembly loader. [Flow-Visuals.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow-Visuals.zip) is a separate client-only option for ordinary servers. All three use the same mod ID.
 
 ### Native gameplay
@@ -135,6 +137,8 @@ To share appearance and sound, use **Water settings → Details → Sound → Ex
 
 Open `/flowmenu` and choose **Water settings**. Each client can use `/flowstyle smooth`, `realistic`, `voxel` or `off`. Use `/flowstyle quality` followed by `auto`, `potato`, `low`, `balanced`, `high` or `cinematic`. Check the shader and active options with `/flowstyle status`. Use `/flowstyle reset` to restore defaults. Switching graphics off leaves server water running.
 
+Use `/flowstyle terrain` in the development build to check the Overworld renderer. `columns` counts loaded columns with known palettes. `dry` counts section rebuilds skipped because none of the six water or plant types could be present. `candidates` counts possible matches and `unknown` counts rebuilds with incomplete information. Both get a full scan. `reopened` counts previously dry sections marked for scanning after placing water or a water plant. Counters reset when leaving the level.
+
 - `/flowstyle effect <name> true` or `false` controls `biome`, `depth`, `transparency`, `refraction`, `underwater`, `caustics`, `sediment`, `mud`, `algae`, `storms`, `foam`, `ripples`, `spray`, `bubbles`, `mist` or `wetness`.
 - `/flowstyle volume <name> <percent>` sets `fall`, `surf`, `creek`, `spray`, `bubbles` or `rainfall` from 0 to 100.
 - For a clear view of the moving geometry, open **Water settings → Details → More details → Optics** or run `/flowstyle effect optics false`. A fixed light shows the shape of the water, including breaking fronts, sheets and detached drops. Set it to `true` to restore the saved effects. This is a local diagnostic. The server keeps running.
@@ -150,7 +154,7 @@ For an update, record the instance name, Horizon build, package and world locati
 - In automatic mode an operator can give an ocean inlet permission to supply water with `/flow coast <pos> true`. Use an existing deep, open, natural surface at sea level, outside the selected region. This checks the generated terrain and present water. It does not prove that a bay still connects to the sea. Sealing a gate cuts off the canal. Revoke the inlet with `/flow coast <pos> false` before altering the coast. This permission is saved by coordinate. Check `coast_in` and `coast_out` separately from regional counters.
 - Use `/flow disable` to hand active water back to Horizon. `/flow enable` restarts management. Sources can persist. Turn off the local style separately. A master switch cannot undo a flood, restore a consumed bucket or reverse normal water updates.
 - Check for stored displacement in every active basin. Open a return route and revisit the site before removing the mod. Never delete individual files in `horizon-mod-data` to clear a warning.
-- To remove Flow, disable it, save and exit. Return to an ordinary stock client and matching server without the mod. Horizon can warn about the missing mod. Open a **copy** first. Restore the whole pre-upgrade backup to undo changes or downgrade safely. Newer settings and water records can be unreadable to older versions.
+- To remove Flow, disable it, save and exit. Return to an ordinary stock client and matching server without the mod. Open a **copy** first. Some stock builds load a disabled world directly, without a warning or a new backup. Restore the whole pre-upgrade backup to undo changes or downgrade safely. Newer settings and water records can be unreadable to older versions.
 
 Simple air and water are the reliable test case. Selected partial blocks have flow paths. Keep complex waterlogged builds protected until you have tested them on a disposable copy. The preview cannot identify every supply. See [remaining work](FLOW-ROADMAP.md).
 

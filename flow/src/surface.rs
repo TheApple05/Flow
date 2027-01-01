@@ -166,6 +166,7 @@ pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
         "flowstyle effect <name:word> <enabled:boolean>",
         "flowstyle volume <name:word> <percent:integer>",
         "flowstyle status",
+        "flowstyle terrain",
         "flowstyle export",
         "flowstyle import",
         "flowstyle reset",
@@ -177,6 +178,7 @@ pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
 fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> String {
     let mut options = settings(client, host);
     let message = match cmd.literals.as_slice() {
+        [_, s] if s == "terrain" => return crate::terrain::report(),
         [_, s] if s == "export" || s == "import" => {
             return controls::share(client, host, s == "export");
         }
@@ -1094,6 +1096,7 @@ pub fn tick(host: &mut dyn ClientHost) {
         return;
     };
     if scene.level != Some(level) || now < scene.clock || now.saturating_sub(scene.clock) > 20 {
+        crate::terrain::view(host.level("minecraft:overworld") == Some(level));
         *scene = WaterScene {
             level: Some(level),
             ..WaterScene::default()
