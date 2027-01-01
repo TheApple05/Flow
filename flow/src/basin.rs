@@ -18,7 +18,8 @@ pub struct Basin {
     pub asleep: u64,
     pub returns: u64,
     pub held: BTreeMap<Pos, u32>,
-    pub climate: Option<i16>,
+    pub ground: Vec<crate::runoff::Column>,
+    pub balance: crate::runoff::Balance,
     pub idle: u8,
 }
 pub struct Restore {
@@ -201,7 +202,18 @@ impl Basin {
         ] {
             out.extend(v.to_le_bytes());
         }
-        out.extend(self.climate.unwrap_or(i16::MIN).to_le_bytes());
+        // Keep the old regional temperature slot for FBR1/2 readers.
+        out.extend(i16::MIN.to_le_bytes());
+        if !self.ground.is_empty() || self.balance != Default::default() {
+            out[3] = 3;
+            for n in self.balance.counters() {
+                out.extend(n.to_le_bytes());
+            }
+            out.extend((self.ground.len() as u16).to_le_bytes());
+            for col in &self.ground {
+                out.extend(col.encode());
+            }
+        }
         out.push(u8::from(self.base.is_some()));
         for p in r.cells() {
             let current = now.get(&p).copied().unwrap_or_default();
@@ -230,7 +242,7 @@ impl Basin {
     pub fn decode(bytes: &[u8], r: &Region) -> Option<Restore> {
         let mut data = bytes.strip_prefix(b"FBR")?;
         let version = part::<1>(&mut data)?[0];
-        if !matches!(version, 1 | 2) {
+        if !matches!(version, 1..=3) {
             return None;
         }
         fn part<const N: usize>(data: &mut &[u8]) -> Option<[u8; N]> {
@@ -251,7 +263,24 @@ impl Basin {
             }
         }
         let [steps, asleep, returns, ticks, supplied, returned] = counters;
-        let climate = i16::from_le_bytes(part(&mut data)?);
+        let _legacy_temperature = part::<2>(&mut data)?;
+        let mut balance = crate::runoff::Balance::default();
+        let mut ground = Vec::new();
+        if version >= 3 {
+            let mut totals = [0; 7];
+            for v in &mut totals {
+                *v = u64::from_le_bytes(part(&mut data)?);
+            }
+            balance = crate::runoff::Balance::restore(totals)?;
+            let n = usize::from(u16::from_le_bytes(part(&mut data)?));
+            let cols = ((r.max[0] - r.min[0] + 1) * (r.max[2] - r.min[2] + 1)) as usize;
+            if n != 0 && n != cols {
+                return None;
+            }
+            for _ in 0..n {
+                ground.push(crate::runoff::Column::decode(part(&mut data)?)?);
+            }
+        }
         let active = match part(&mut data)? {
             [1] => true,
             [0] => false,
@@ -261,7 +290,8 @@ impl Basin {
             steps,
             asleep,
             returns,
-            climate: (climate != i16::MIN).then_some(climate),
+            balance,
+            ground,
             ..Self::default()
         };
         let mut current = Water::new();
@@ -286,7 +316,7 @@ impl Basin {
             }
             basin.hold(p, held);
         }
-        if version == 2 {
+        if version >= 2 {
             let count = usize::from(u16::from_le_bytes(part(&mut data)?));
             if data.len() != count * 12 {
                 return None;
@@ -342,6 +372,38 @@ mod tests {
     use super::*;
     fn total(a: &Water) -> u64 {
         a.values().map(|&q| u64::from(q)).sum()
+    }
+    #[test]
+    fn saved_weather_respects_local_cover_and_rejects_invalid_columns() {
+        use crate::runoff::{Balance, Column, Ground, Sky};
+        let r = Region::new([0, 7, 0], [1, 7, 0]).unwrap();
+        let b = Basin {
+            open: Open::from([r.min, r.max]),
+            balance: Balance {
+                precipitation: 6,
+                infiltrated: 4,
+                drought_out: 1,
+                ..Default::default()
+            },
+            ground: vec![
+                Column::default(),
+                Column {
+                    soil: Ground::Clay,
+                    sky: Sky::Snow,
+                    temperature: -535,
+                },
+            ],
+            ..Default::default()
+        };
+        let bytes = b.encode(&r, &Water::new(), 20, 2, 0);
+        let restored = Basin::decode(&bytes, &r).unwrap();
+        assert_eq!(restored.basin, b);
+        for n in 0..bytes.len() {
+            assert!(Basin::decode(&bytes[..n], &r).is_none());
+        }
+        let mut bad = b;
+        bad.ground.pop();
+        assert!(Basin::decode(&bad.encode(&r, &Water::new(), 20, 2, 0), &r).is_none());
     }
     #[test]
     fn a_partial_sill_keeps_its_profile_through_unload_restart_and_drain() {

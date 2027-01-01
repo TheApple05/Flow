@@ -1,6 +1,10 @@
 //! Regional water cycle. Only the server samples weather. Snow water and
 //! groundwater are level data, so thawing never removes a player's snow.
-use crate::{hydraulics::Pos, region::Region};
+use crate::{
+    hydraulics::Pos,
+    region::Region,
+    runoff::{Balance, Column, Ground, Sky},
+};
 use mod_api::{
     AttachmentCodec, AttachmentError, AttachmentType, BiomePrecipitation, Compound, Holder,
     LevelRef, ServerHost, Tag,
@@ -100,8 +104,7 @@ pub struct Exchange {
     /// Surface accounting. Melt and spring discharge are internal transfers.
     pub supplied: u64,
     pub returned: u64,
-    /// Atmospheric input including new snow and infiltration.
-    pub precipitation: u64,
+    pub balance: Balance,
     pub snow: u16,
     pub groundwater: u16,
     next: Option<Ledger>,
@@ -123,123 +126,154 @@ enum Weather {
     Sun(f32),
 }
 
-// Sample one column per second. Only exposed water and bare permeable soil
-// catch precipitation. Neither a dry roof nor an enclosed cave is a source.
-fn sample(
+fn column(r: &Region, index: usize) -> (i32, i32) {
+    let width = (r.max[0] - r.min[0] + 1) as usize;
+    (
+        r.min[0] + (index % width) as i32,
+        r.min[2] + (index / width) as i32,
+    )
+}
+
+// Only scan columns in a fully loaded region. The topmost solid divides
+// open sky from the cave below. Nothing in the remote path queries chunks.
+fn soil(
     h: &dyn ServerHost,
     level: LevelRef,
     r: &Region,
-    index: u64,
+    index: usize,
+    open: &BTreeSet<Pos>,
+) -> Ground {
+    let (x, z) = column(r, index);
+    if level.can_see_sky(h, [x, (r.max[1] + 1).min(319), z]) != Some(true) {
+        return Ground::Covered;
+    }
+    let y = (r.min[1]..=r.max[1])
+        .rev()
+        .find(|&y| !open.contains(&[x, y, z]))
+        .unwrap_or(r.min[1] - 1);
+    if y >= r.max[1] {
+        return Ground::Covered;
+    }
+    let Some(state) = level.block_state(h, [x, y, z]) else {
+        return Ground::Rock;
+    };
+    for (key, kind) in [
+        ("minecraft:dirt", Ground::Earth),
+        ("minecraft:grass_block", Ground::Earth),
+        ("minecraft:clay", Ground::Clay),
+        ("minecraft:mud", Ground::Clay),
+        ("minecraft:sand", Ground::Sand),
+        ("minecraft:red_sand", Ground::Sand),
+        ("minecraft:gravel", Ground::Gravel),
+    ] {
+        if h.block_key(key) == Some(state.block()) {
+            return kind;
+        }
+    }
+    Ground::Rock
+}
+
+/// Bounded work amortized over the regional solver. Always include the
+/// column used by this second's weather sample. On geometry changes or an
+/// older save the cache starts empty, so unsurveyed caves cannot gain water.
+pub fn survey(
+    h: &dyn ServerHost,
+    level: LevelRef,
+    r: &Region,
+    tick: u64,
     open: &BTreeSet<Pos>,
     water: &Water,
-) -> Option<(Pos, Weather)> {
-    let width = (r.max[0] - r.min[0] + 1) as u64;
-    let x = r.min[0] + (index % width) as i32;
-    let z = r.min[2] + (index / width) as i32;
+    cache: &mut Vec<Column>,
+) {
+    let count = usize::from(capacity(r) / 8);
+    cache.resize(count, Column::default());
+    let read = |i| {
+        let soil = soil(h, level, r, i, open);
+        let (_, sky) = recipient(r, i, open, water, soil)?;
+        let t = level.temperature_at(h, sky)?;
+        if !t.is_finite() {
+            return None;
+        }
+        let sky = match level.precipitation_at(h, sky)? {
+            BiomePrecipitation::Snow => Sky::Snow,
+            BiomePrecipitation::Rain => Sky::Rain,
+            _ => Sky::Dry,
+        };
+        Some(Column {
+            soil,
+            sky,
+            temperature: (t.clamp(-12., 12.) * 1000.).round() as i16,
+        })
+    };
+    let current = (tick / 20 % count as u64) as usize;
+    let first = (current * 8 + (tick % 20 / 4) as usize * count.div_ceil(5)) % count;
+    for offset in 0..count.min(8) {
+        let i = (first + offset) % count;
+        cache[i] = read(i).unwrap_or_default();
+    }
+    if tick.is_multiple_of(20) && (current + count - first) % count >= 8 {
+        cache[current] = read(current).unwrap_or_default();
+    }
+}
+
+fn recipient(
+    r: &Region,
+    index: usize,
+    open: &BTreeSet<Pos>,
+    water: &Water,
+    ground: Ground,
+) -> Option<(Pos, Pos)> {
+    if ground == Ground::Covered {
+        return None;
+    }
+    let (x, z) = column(r, index);
     let y = (r.min[1]..=r.max[1])
         .rev()
         .find(|&y| water.contains_key(&[x, y, z]) || !open.contains(&[x, y, z]))
         .unwrap_or(r.min[1] - 1);
     let sky = [x, y + 1, z];
-    if level.can_see_sky(h, sky) != Some(true) {
-        return None;
-    }
-    let top = [x, y, z];
-    let p = if water.contains_key(&top) {
-        top
-    } else {
-        let soil = level.block_state(h, top)?.block();
-        if !open.contains(&sky)
-            || ![
-                "minecraft:dirt",
-                "minecraft:grass_block",
-                "minecraft:sand",
-                "minecraft:gravel",
-            ]
-            .iter()
-            .any(|id| h.block_key(id) == Some(soil))
-        {
-            return None;
-        }
-        sky
-    };
-    let (rain, thunder) = level.weather(h)?;
-    let weather = if rain > 0.2 {
-        let n = if thunder > 0.5 { 2 } else { 1 };
-        match level.precipitation_at(h, sky)? {
-            BiomePrecipitation::Rain => Weather::Rain(n),
-            BiomePrecipitation::Snow => Weather::Snow(n),
-            _ => return None,
-        }
-    } else if (1000..11000).contains(&level.day_time(h)?.rem_euclid(24000)) {
-        Weather::Sun(level.temperature_at(h, sky)?)
-    } else {
-        return None;
-    };
-    Some((p, weather))
-}
-
-/// Low-cost climate estimate for a distant region. Reuse the temperature and
-/// exposure of its loaded center, and the current level's global weather.
-/// No block, biome or height lookup may force a distant chunk into memory.
-pub fn climate(h: &dyn ServerHost, level: LevelRef, r: &Region) -> Option<i16> {
-    let p = [
-        (r.min[0] + r.max[0]).div_euclid(2),
-        (r.max[1] + 1).min(319),
-        (r.min[2] + r.max[2]).div_euclid(2),
-    ];
-    if level.can_see_sky(h, p) != Some(true) {
-        return None;
-    }
-    let t = level.temperature_at(h, p)?;
-    if !t.is_finite() {
-        return None;
-    }
-    Some((t.clamp(-12., 12.) * 1000.).round() as i16)
-}
-fn distant(
-    h: &dyn ServerHost,
-    level: LevelRef,
-    r: &Region,
-    index: u64,
-    open: &BTreeSet<Pos>,
-    water: &Water,
-    temperature: i16,
-) -> Option<(Pos, Weather)> {
-    let width = (r.max[0] - r.min[0] + 1) as u64;
-    let x = r.min[0] + (index % width) as i32;
-    let z = r.min[2] + (index / width) as i32;
-    let y = (r.min[1]..=r.max[1])
-        .rev()
-        .find(|&y| water.contains_key(&[x, y, z]) || !open.contains(&[x, y, z]))
-        .unwrap_or(r.min[1] - 1);
     let p = if water.contains_key(&[x, y, z]) {
         [x, y, z]
     } else {
-        [x, y + 1, z]
+        sky
     };
-    if !open.contains(&p) {
+    open.contains(&p).then_some((p, sky))
+}
+
+fn weather(col: Column, rain: f32, thunder: f32, time: i64) -> Option<Weather> {
+    if col.soil == Ground::Covered {
         return None;
     }
-    let (rain, thunder) = level.weather(h)?;
-    let t = f32::from(temperature) * 0.001;
-    let w = if rain > 0.2 {
+    if rain > 0.2 {
         let n = if thunder > 0.5 { 2 } else { 1 };
-        if t < 0.15 {
-            Weather::Snow(n)
-        } else {
-            Weather::Rain(n)
+        match col.sky {
+            Sky::Rain => Some(Weather::Rain(n)),
+            Sky::Snow => Some(Weather::Snow(n)),
+            Sky::Dry => None,
         }
-    } else if (1000..11000).contains(&level.day_time(h)?.rem_euclid(24000)) {
-        Weather::Sun(t)
+    } else if (1000..11000).contains(&time.rem_euclid(24000)) {
+        Some(Weather::Sun(f32::from(col.temperature) * 0.001))
     } else {
-        return None;
-    };
-    Some((p, w))
+        None
+    }
 }
-pub enum Exposure {
-    Local,
-    Distant(Option<i16>),
+
+/// Both paths use the recorded climate. No block, biome or height lookup
+/// may force a distant chunk into memory.
+fn sample(
+    h: &dyn ServerHost,
+    level: LevelRef,
+    r: &Region,
+    index: usize,
+    open: &BTreeSet<Pos>,
+    water: &Water,
+    exposure: &[Column],
+) -> Option<(Pos, Weather, Ground)> {
+    let col = *exposure.get(index)?;
+    let (p, _) = recipient(r, index, open, water, col.soil)?;
+    let (rain, thunder) = level.weather(h)?;
+    let w = weather(col, rain, thunder, level.day_time(h)?)?;
+    Some((p, w, col.soil))
 }
 pub fn plan(
     h: &mut dyn ServerHost,
@@ -248,7 +282,7 @@ pub fn plan(
     ticks: u64,
     open: &BTreeSet<Pos>,
     water: &mut Water,
-    exposure: Exposure,
+    exposure: &[Column],
 ) -> Result<Exchange, AttachmentError> {
     if !r.enabled
         || !ticks.is_multiple_of(20)
@@ -262,10 +296,7 @@ pub fn plan(
     let old = ledger.get(&key).copied().unwrap_or_default();
     let mut stores = old;
     let index = second % (u64::from(capacity(r)) / 8);
-    let weather = match exposure {
-        Exposure::Local => sample(h, level, r, index, open, water),
-        Exposure::Distant(t) => t.and_then(|temp| distant(h, level, r, index, open, water, temp)),
-    };
+    let weather = sample(h, level, r, index as usize, open, water, exposure);
     let mut exchange = advance(r, second, weather, open, water, &mut stores);
     if old != stores {
         if stores == Stores::default() {
@@ -340,7 +371,7 @@ fn discharge(
 fn advance(
     r: &Region,
     second: u64,
-    weather: Option<(Pos, Weather)>,
+    weather: Option<(Pos, Weather, Ground)>,
     open: &BTreeSet<Pos>,
     water: &mut Water,
     s: &mut Stores,
@@ -352,8 +383,9 @@ fn advance(
     let columns = u64::from(cap) / 8;
     // Stagger evaporation over one visit in thirty per column. A fixed
     // timer alone would repeatedly select the same subset of columns.
-    let evaporate = (second / columns + second % columns).is_multiple_of(30);
-    if let Some((p, weather)) = weather {
+    let visit = second / columns + second % columns;
+    let rules = r.hydrology;
+    if let Some((p, weather, ground)) = weather {
         let wet = water.get(&p).copied().unwrap_or(0);
         let mut target = p;
         if wet == 8 {
@@ -363,42 +395,65 @@ fn advance(
         let mut melt = 0;
         match weather {
             Weather::Snow(n) if snow => {
-                let caught = u16::from(n).min(cap - s.snow);
+                let offered = u16::from(n * rules.intensity);
+                let caught = offered.min(cap - s.snow);
                 s.snow += caught;
-                flux.precipitation = u64::from(caught);
+                flux.balance.precipitation = u64::from(caught);
+                flux.balance.curtailed = u64::from(offered - caught);
             }
-            Weather::Rain(n) if r.effects & RAIN != 0 => rain = n,
-            // Modest daytime solar warming can thaw near-freezing snow.
-            Weather::Sun(t) if snow && t >= 0.05 && s.snow > 0 => melt = 1,
-            Weather::Sun(t) if r.effects & EVAPORATION != 0 && t >= 0.8 && wet > 0 && evaporate => {
-                if wet == 1 {
-                    water.remove(&p);
-                } else {
-                    water.insert(p, wet - 1);
+            Weather::Rain(n) if r.effects & RAIN != 0 => rain = n * rules.intensity,
+            Weather::Sun(t) if snow && t >= 0.05 && s.snow > 0 && rules.melt != 0 => {
+                melt = u16::from(rules.melt).min(s.snow) as u8
+            }
+            Weather::Sun(t) if t >= 0.8 => {
+                if r.effects & EVAPORATION != 0 && wet > 0 && visit.is_multiple_of(30) {
+                    let lost = wet.min(rules.evaporation);
+                    if lost == wet {
+                        water.remove(&p);
+                    } else {
+                        water.insert(p, wet - lost);
+                    }
+                    flux.returned = u64::from(lost);
+                    flux.balance.evaporated = flux.returned;
                 }
-                flux.returned = 1;
+                // Drought reduces the reserve, never a protected spring's base.
+                if groundwater && rules.drought && s.groundwater > 0 && visit.is_multiple_of(10) {
+                    s.groundwater -= 1;
+                    flux.balance.drought_out = 1;
+                }
             }
             _ => {}
         }
-        let delivered = if wet == 0 && groundwater {
-            let n = u16::from(rain + melt).min(cap - s.groundwater);
-            s.groundwater += n;
-            n as u8
-        } else if wet > 0 || melt > 0 {
-            let n = add(water, open, target, rain + melt);
-            flux.supplied += u64::from(n);
-            n
+        let offered = rain + melt;
+        let absorbed = if wet == 0 && groundwater {
+            ground.absorb(rules, visit, offered, s.groundwater, cap)
         } else {
             0
         };
-        if melt != 0 {
-            s.snow -= u16::from(delivered);
+        s.groundwater += u16::from(absorbed);
+        flux.balance.infiltrated = u64::from(absorbed);
+        let reaches_surface = wet > 0 || rules.flooding || (melt > 0 && !groundwater);
+        let surface = if reaches_surface {
+            add(water, open, target, offered - absorbed)
         } else {
-            flux.precipitation += u64::from(delivered);
+            0
+        };
+        if wet == 0 {
+            flux.balance.runoff = u64::from(surface);
+        }
+        flux.supplied += u64::from(surface);
+        let accepted = absorbed + surface;
+        if melt != 0 {
+            // Jammed outlets retain snow. There is no atmospheric input here.
+            s.snow -= u16::from(accepted);
+        } else {
+            flux.balance.precipitation += u64::from(accepted);
+            flux.balance.curtailed += u64::from(offered - accepted);
         }
     }
     if groundwater {
-        flux.supplied += discharge(r, second, open, water, &mut s.groundwater);
+        flux.balance.discharged = discharge(r, second, open, water, &mut s.groundwater);
+        flux.supplied += flux.balance.discharged;
     }
     flux.snow = s.snow;
     flux.groundwater = s.groundwater;
@@ -411,6 +466,126 @@ mod tests {
 
     const P: Pos = [2, 70, -1];
     const Q: Pos = [3, 70, -1];
+    #[test]
+    fn shelter_and_biome_survive_the_same_storm() {
+        let r = Region::new(P, [2, 74, -1]).unwrap();
+        let mut open = BTreeSet::from_iter(r.cells());
+        let water = Water::from([(P, 7)]);
+        open.remove(&[2, 72, -1]);
+        assert_eq!(recipient(&r, 0, &open, &water, Ground::Covered), None);
+        // Rain may pool on the roof but never enters the water below it.
+        assert_eq!(
+            recipient(&r, 0, &open, &water, Ground::Rock).unwrap().0,
+            [2, 73, -1]
+        );
+        let mut col = Column {
+            soil: Ground::Earth,
+            sky: Sky::Dry,
+            temperature: 900,
+        };
+        assert!(weather(col, 1., 1., 6000).is_none());
+        assert!(matches!(weather(col,0.,0.,6000),Some(Weather::Sun(t)) if t>0.89));
+        col.sky = Sky::Snow;
+        assert!(matches!(weather(col, 1., 1., 6000), Some(Weather::Snow(2))));
+        col.sky = Sky::Rain;
+        assert!(matches!(weather(col, 1., 0., 6000), Some(Weather::Rain(1))));
+    }
+    #[test]
+    fn runoff_and_drought_are_independent_and_account_for_every_drop() {
+        let mut r = Region::new(P, Q).unwrap();
+        r.effects = GROUNDWATER | RAIN;
+        let open = BTreeSet::from([P, Q]);
+        for flooding in [false, true] {
+            for drought in [false, true] {
+                r.hydrology.flooding = flooding;
+                r.hydrology.drought = drought;
+                r.hydrology.intensity = 2;
+                let mut s = Stores {
+                    snow: 0,
+                    groundwater: 15,
+                };
+                let mut water = Water::new();
+                let f = advance(
+                    &r,
+                    1,
+                    Some((P, Weather::Rain(2), Ground::Earth)),
+                    &open,
+                    &mut water,
+                    &mut s,
+                );
+                assert_eq!(f.balance.infiltrated, 1);
+                assert_eq!(f.balance.precipitation + f.balance.curtailed, 4);
+                assert_eq!(f.balance.runoff, if flooding { 3 } else { 0 });
+                let hot = advance(
+                    &r,
+                    19,
+                    Some((Q, Weather::Sun(1.), Ground::Sand)),
+                    &open,
+                    &mut water,
+                    &mut s,
+                );
+                assert_eq!(hot.balance.drought_out, u64::from(drought));
+                let actual =
+                    water.values().map(|&n| u64::from(n)).sum::<u64>() + u64::from(s.groundwater);
+                assert_eq!(
+                    actual + hot.balance.drought_out,
+                    15 + f.balance.precipitation
+                );
+            }
+        }
+    }
+    #[test]
+    fn rain_melt_heat_and_inlets_reconcile_over_three_game_days() {
+        let mut r = Region::new(P, Q).unwrap();
+        r.effects = RAIN | EVAPORATION | GROUNDWATER | SNOWMELT;
+        r.hydrology.flooding = true;
+        r.hydrology.drought = true;
+        r.hydrology.intensity = 2;
+        r.sources.insert(P, recharge(2).unwrap());
+        r.sources.insert(Q, SEEP);
+        let mut water = Water::new();
+        let mut s = Stores::default();
+        let mut inflow = 0u64;
+        let mut outflow = 0u64;
+        let mut ledger = Balance::default();
+        let open = BTreeSet::from([P, Q]);
+        for second in 1..=3600 {
+            let p = if second % 2 == 0 { P } else { Q };
+            let w = match second % 113 {
+                0..=9 => Weather::Snow(2),
+                10..=35 => Weather::Rain(2),
+                _ => Weather::Sun(1.),
+            };
+            let f = advance(
+                &r,
+                second,
+                Some((p, w, Ground::Earth)),
+                &open,
+                &mut water,
+                &mut s,
+            );
+            ledger.record(f.balance);
+            for _ in 0..5 {
+                let (base, _) = crate::basin::exchange(&r, &open, &mut water);
+                inflow += base;
+            }
+            if second % 3 == 0 {
+                outflow += u64::from(water.remove(&p).unwrap_or(0));
+            }
+            let actual = water.values().map(|&n| u64::from(n)).sum::<u64>()
+                + u64::from(s.groundwater)
+                + u64::from(s.snow);
+            assert_eq!(
+                actual + outflow + ledger.evaporated + ledger.drought_out,
+                inflow + ledger.precipitation,
+                "second {second}"
+            );
+        }
+        assert!(
+            ledger.discharged > 0 && ledger.runoff > 0 && ledger.curtailed > 0,
+            "{ledger:?}"
+        );
+    }
     #[test]
     fn dry_floor_is_external_and_extra_discharge_conserves_storage() {
         let mut r = Region::new(P, Q).unwrap();
@@ -488,12 +663,15 @@ mod tests {
             let f = advance(
                 &r,
                 second,
-                Some((P, Weather::Sun(1.0))),
+                Some((P, Weather::Sun(1.0), Ground::Earth)),
                 &open,
                 &mut water,
                 &mut stores,
             );
-            assert_eq!((f.precipitation, f.supplied, stores.groundwater), (0, 1, 0));
+            assert_eq!(
+                (f.balance.precipitation, f.supplied, stores.groundwater),
+                (0, 1, 0)
+            );
         }
         assert_eq!((water[&P], water[&Q], stores.snow), (1, 1, 0));
     }
@@ -505,12 +683,27 @@ mod tests {
         let open = BTreeSet::from([P]);
         let mut water = Water::from([(P, 7)]);
         let mut s = Stores::default();
-        let mut day = |weather| advance(&r, 1, Some((P, weather)), &open, &mut water, &mut s);
+        let mut day = |weather| {
+            advance(
+                &r,
+                1,
+                Some((P, weather, Ground::Earth)),
+                &open,
+                &mut water,
+                &mut s,
+            )
+        };
         let storm = day(Weather::Snow(2));
-        assert_eq!((storm.precipitation, storm.supplied, storm.snow), (2, 0, 2));
+        assert_eq!(
+            (storm.balance.precipitation, storm.supplied, storm.snow),
+            (2, 0, 2)
+        );
         assert_eq!(day(Weather::Sun(-0.5)).snow, 2);
         let thaw = day(Weather::Sun(0.2));
-        assert_eq!((thaw.precipitation, thaw.supplied, thaw.snow), (0, 1, 1));
+        assert_eq!(
+            (thaw.balance.precipitation, thaw.supplied, thaw.snow),
+            (0, 1, 1)
+        );
         assert_eq!(day(Weather::Sun(0.2)).snow, 1);
         assert_eq!(water[&P], 8);
     }
@@ -526,13 +719,13 @@ mod tests {
         let rain = advance(
             &r,
             1,
-            Some((P, Weather::Rain(2))),
+            Some((P, Weather::Rain(2), Ground::Earth)),
             &open,
             &mut water,
             &mut s,
         );
         assert_eq!(
-            (rain.precipitation, rain.supplied, rain.groundwater),
+            (rain.balance.precipitation, rain.supplied, rain.groundwater),
             (2, 0, 2)
         );
         let blocked = advance(&r, 5, None, &open, &mut water, &mut s);
@@ -551,24 +744,27 @@ mod tests {
         let mut water = Water::from([(P, 7)]);
         let open = BTreeSet::from([P]);
         let mut s = Stores::default();
-        let rain = Some((P, Weather::Rain(2)));
+        let rain = Some((P, Weather::Rain(2), Ground::Earth));
         assert_eq!(advance(&r, 1, rain, &open, &mut water, &mut s).supplied, 0);
         r.effects = RAIN | EVAPORATION;
         let storm = advance(
             &r,
             2,
-            Some((P, Weather::Rain(2))),
+            Some((P, Weather::Rain(2), Ground::Earth)),
             &open,
             &mut water,
             &mut s,
         );
-        assert_eq!((storm.precipitation, storm.supplied, water[&P]), (1, 1, 8));
+        assert_eq!(
+            (storm.balance.precipitation, storm.supplied, water[&P]),
+            (1, 1, 8)
+        );
         let lost: u64 = (3..=270)
             .map(|t| {
                 advance(
                     &r,
                     t,
-                    Some((P, Weather::Sun(1.0))),
+                    Some((P, Weather::Sun(1.0), Ground::Earth)),
                     &open,
                     &mut water,
                     &mut s,

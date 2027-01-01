@@ -21,6 +21,7 @@ mod menu;
 mod policy;
 mod region;
 mod reserve;
+mod runoff;
 mod shore;
 mod showcase;
 mod soundscape;
@@ -75,10 +76,31 @@ fn configure(
     match action {
         "enable" => r.enabled = true,
         "disable" => r.enabled = false,
+        "climate" => {
+            let (
+                Some(CommandArgumentValue::String(key)),
+                Some(CommandArgumentValue::Integer(value)),
+            ) = (cmd.argument("name"), cmd.argument("value"))
+            else {
+                return Err("Specify a climate setting and integer value");
+            };
+            r.hydrology.tune(key, *value)?;
+        }
         "effect" => {
             let Some(CommandArgumentValue::String(name)) = cmd.argument("name") else {
                 return Err("Missing effect name");
             };
+            if matches!(name.as_str(), "flooding" | "drought") {
+                let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
+                    return Err("Use true or false");
+                };
+                if name == "flooding" {
+                    r.hydrology.flooding = *enabled;
+                } else {
+                    r.hydrology.drought = *enabled;
+                }
+                return Ok(region.unwrap());
+            }
             let bit = match name.as_str() {
                 "currents" => forces::CURRENTS,
                 "boats" => forces::BOATS,
@@ -97,7 +119,7 @@ fn configure(
                 "pressure" => forces::PRESSURE,
                 _ => {
                     return Err(
-                        "Choose currents, boats, float, sink, undertow, rain, snowmelt, groundwater, evaporation, surge, rocking, capsize, drowning, freeze or pressure",
+                        "Choose currents, boats, float, sink, undertow, rain, snowmelt, groundwater, evaporation, flooding, drought, surge, rocking, capsize, drowning, freeze or pressure",
                     );
                 }
             };
@@ -379,6 +401,36 @@ impl FlowMod {
         if action == "status" {
             return Ok(s.report());
         }
+        if action == "weather" {
+            let r = s.region.as_ref().ok_or("Select a region first")?;
+            let rules = r.hydrology;
+            let b = s.basin.balance;
+            let exposed = s
+                .basin
+                .ground
+                .iter()
+                .filter(|x| x.soil != runoff::Ground::Covered)
+                .count();
+            return Ok(format!(
+                "Flow weather flooding={} drought={} intensity={} melt={} absorption={} replenishment={} evaporation={} exposed={} samples={} precipitation={} curtailed={} infiltrated={} runoff={} discharged={} drought_out={} evaporated={}",
+                rules.flooding,
+                rules.drought,
+                rules.intensity,
+                rules.melt,
+                rules.absorption,
+                rules.replenishment,
+                rules.evaporation,
+                exposed,
+                s.basin.ground.len(),
+                b.precipitation,
+                b.curtailed,
+                b.infiltrated,
+                b.runoff,
+                b.discharged,
+                b.drought_out,
+                b.evaporated
+            ));
+        }
         if action == "coast" {
             let p = point(cmd, "pos").ok_or("Missing ocean location")?;
             let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
@@ -494,7 +546,7 @@ impl FlowMod {
                 "The showcase gates have active water. Settle both sites and disable before selecting another region",
             );
         }
-        if action == "effect" {
+        if matches!(action, "effect" | "climate") {
             policy.mode = policy::Mode::Custom;
         }
         let data = policy.encode(automatic, paused, next.as_ref());
@@ -662,6 +714,8 @@ impl Hooks for FlowMod {
             "flow feed <index:integer>",
             "flow rate <pos:block_pos> <rate:integer>",
             "flow recharge <pos:block_pos> <rate:integer>",
+            "flow weather",
+            "flow climate <name:word> <value:integer>",
             "flow status",
             "flow owner <pos:block_pos>",
             "flow sample <pos:block_pos>",

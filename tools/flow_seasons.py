@@ -5,6 +5,7 @@ import re
 from pathlib import Path
 
 from flow_basin import Client, require, volume
+from flow_review import feedback
 
 
 def start(c):
@@ -171,6 +172,54 @@ def recharge(c):
             "closed": closed, "observed": observed}
 
 
+def rainfall(c):
+    # The left column is exposed soil. A bedrock roof seals the second column.
+    # The weather sampler visits one of the two each second.
+    def totals():
+        counts = feedback(c, "weather", "Flow weather")
+        return {k: int(v) for k, v in re.findall(r"(\w+)=(\d+)", counts)}
+
+    for cmd in ("weather clear", "time set noon", "fillbiome 2 154 0 9 164 4 plains",
+                "fill 3 154 0 6 160 2 bedrock", "fill 4 155 1 5 155 1 dirt",
+                "fill 4 156 1 5 159 1 air", "setblock 4 160 1 air",
+                "flow region 4 155 1 5 159 1", "flow effect rain true",
+                "flow climate intensity 2", "flow climate replenishment 1",
+                "flow effect groundwater true", "weather rain"):
+        c.command(cmd)
+    c.call("wait", 184)
+    c.command("flow effect rain false")
+    c.call("wait", 24)
+    absorbed = totals()
+    require(absorbed["exposed"] == 1 and absorbed["infiltrated"] > 0
+            and absorbed["curtailed"] > 0 and not absorbed["runoff"],
+            f"soil or roof catchment {absorbed}")
+    require(c.status()["units"] == 0, "disabled flooding generated runoff")
+    for cmd in ("flow effect flooding true", "flow climate absorption 0", "flow effect rain true"):
+        c.command(cmd)
+    c.call("wait", 112)
+    c.command("flow effect rain false")
+    c.command("weather clear")
+    c.call("wait", 24)
+    storm = totals()
+    wet = c.status()
+    require(storm["runoff"] > 0 and storm["infiltrated"] == absorbed["infiltrated"],
+            f"unexpected infiltration with absorption disabled {storm}")
+    observed = sum(volume(c.blocks((4, 155, 1, 5, 159, 1))).values())
+    require(observed == wet["units"] and observed + wet["groundwater"] == storm["precipitation"],
+            f"storm imbalance {observed} {wet} {storm}")
+    c.command("flow effect flooding false")
+    c.command("fillbiome 2 154 0 9 164 4 desert")
+    c.command("flow effect drought true")
+    c.call("wait", 430)
+    hot = totals()
+    after = c.status()
+    require(hot["drought_out"] > 0 and after["groundwater"] + hot["drought_out"]
+            == wet["groundwater"] and after["units"] == observed,
+            f"hot weather imbalance {after} {hot}")
+    return {"soil": absorbed, "storm": storm, "surface": observed,
+            "groundwater": wet["groundwater"], "hot": hot, "remaining": after["groundwater"]}
+
+
 def main():
     p = argparse.ArgumentParser(description=__doc__)
     p.add_argument("--ctl", required=True)
@@ -178,13 +227,13 @@ def main():
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--disposable", action="store_true", required=True,
                    help="edits blocks, biome, mode, inventory and weather near the origin at y=136..182")
-    p.add_argument("--only", choices=["reserve", "freeze", "seep", "recharge", "bucket"])
+    p.add_argument("--only", choices=["reserve", "freeze", "seep", "recharge", "rainfall", "bucket"])
     args = p.parse_args()
     c = Client(args.ctl, args.socket)
     start(c)
     results = {}
     with args.out.open("x", encoding="utf-8") as f:
-        for test in (reserve, freeze, seep, recharge, bucket):
+        for test in (reserve, freeze, seep, recharge, rainfall, bucket):
             if not args.only or args.only == test.__name__:
                 try:
                     results[test.__name__] = test(c)

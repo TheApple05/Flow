@@ -69,3 +69,28 @@ The isolated solver tests drained 16 stored eighths alongside 40 units of dry su
 ```text
 python tools/flow_seasons.py --ctl PATH_TO_HORIZON_CTL --socket CONTROL_SOCKET --disposable --only recharge --out recharge.json
 ```
+
+## Rainfall, infiltration and heat
+
+Stand in an ordinary test basin. Use `/flow weather` to read its rules and counters. The following choices belong to the selected region. They survive saving and reopening the world. Replacing a selection with `/flow region` restores the defaults. Both flooding and drought start off. Use a fresh backup before enabling either.
+
+| Operator command | What changes |
+| --- | --- |
+| `/flow effect rain true` and `/flow effect groundwater true` | Exposed soil can capture precipitation. Groundwater supplies seeps and supplements protected springs. |
+| `/flow effect flooding true` | Accepted excess on dry ground enters the water simulation and can run downhill. Disabling flooding prevents this extra runoff. Rain can still land directly on existing water. |
+| `/flow effect drought true` | A hot, sunny sample can take an eighth from the aquifer every ten visits to an exposed column. The base supply at each protected inlet remains available. |
+| `/flow climate intensity 1` | The default multiplier offers one eighth during rain or snow and two during thunder. |
+| `/flow climate absorption 2` | At the default, gravel can take four eighths, sand three, dirt or grass two and clay or mud one every other visit. Rock takes none. Absorption slows at three quarters of capacity. |
+| `/flow climate replenishment 4` | Set a separate ceiling on what reaches the aquifer per sample. |
+| `/flow climate melt 1` | With `/flow effect snowmelt true`, spend up to this many stored eighths on a warm visit. Snow stays in storage if it cannot fit. |
+| `/flow climate evaporation 1` | With `/flow effect evaporation true`, remove up to this many eighths from exposed water every thirty visits in hot sun. |
+
+Climate numbers accept 0–4. A value of zero suppresses that process. Each second the solver samples one column. The loaded server records soil, exposure, temperature and biome precipitation in small batches. The distant solver reads that map and global weather without loading chunks. After an edit, a column awaiting a survey receives no weather input. A change to a distant roof or biome takes effect when the area is surveyed again.
+
+The basin snapshot saves this map and the water totals. `precipitation` counts accepted new rain and snow, `curtailed` counts rejected input. Infiltration, discharge and runoff describe paths through the system. Adding these counters to precipitation would count water twice. Track evaporation, drought loss and ocean return separately. These settings and counters apply to managed block-water basins. The fine surface at the Cove has its own controls.
+
+Thirty isolated tests covered these paths, including an accounting check at every second of three simulated game days. The scripted integrated test builds two adjacent columns with one under a roof. It measures new water directly on the client, then switches the biome to a hot desert and checks what the aquifer lost. Live results on this version are pending.
+
+```text
+python tools/flow_seasons.py --ctl PATH_TO_HORIZON_CTL --socket CONTROL_SOCKET --disposable --only rainfall --out rainfall.json
+```

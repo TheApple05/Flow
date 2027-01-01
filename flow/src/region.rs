@@ -9,6 +9,7 @@ pub struct Region {
     pub max: Pos,
     pub enabled: bool,
     pub effects: u16,
+    pub hydrology: crate::runoff::Rules,
     // A spring adds up to eight units. An ocean boundary may also take water back.
     pub sources: BTreeMap<Pos, u8>,
 }
@@ -35,6 +36,7 @@ impl Region {
             max,
             enabled: true,
             effects: 15,
+            hydrology: Default::default(),
             sources: BTreeMap::new(),
         })
     }
@@ -53,7 +55,17 @@ impl Region {
             .sources
             .values()
             .any(|&n| crate::cycle::dry_rate(n).is_some());
-        let mut data = vec![if seasonal { 6 } else { 2 }, u8::from(self.enabled)];
+        let tuned = self.hydrology != Default::default();
+        let mut data = vec![
+            if tuned {
+                7
+            } else if seasonal {
+                6
+            } else {
+                2
+            },
+            u8::from(self.enabled),
+        ];
         fn put(data: &mut Vec<u8>, p: Pos) {
             for x in p {
                 data.extend(x.to_le_bytes());
@@ -62,6 +74,9 @@ impl Region {
         put(&mut data, self.min);
         put(&mut data, self.max);
         data.extend(self.effects.to_le_bytes());
+        if tuned {
+            data.extend(self.hydrology.encode());
+        }
         for (&p, &rate) in &self.sources {
             put(&mut data, p);
             data.push(rate);
@@ -73,6 +88,7 @@ impl Region {
             1 => (26, crate::cycle::SEEP),
             2 => (28, crate::cycle::SEEP),
             6 => (28, crate::cycle::MAX_RECHARGE),
+            7 => (34, crate::cycle::MAX_RECHARGE),
             _ => return None,
         };
         if !(header..=header + 13 * 128).contains(&data.len())
@@ -86,8 +102,11 @@ impl Region {
         }
         let mut r = Self::new(pos(&data[2..]), pos(&data[14..]))?;
         r.enabled = data[1] != 0;
-        if header == 28 {
+        if header >= 28 {
             r.effects = u16::from_le_bytes([data[26], data[27]]);
+        }
+        if header == 34 {
+            r.hydrology = crate::runoff::Rules::decode(&data[28..34])?;
         }
         for d in data[header..].chunks_exact(13) {
             let p = pos(d);
@@ -101,6 +120,18 @@ impl Region {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn selective_runoff_and_individual_feeds_round_trip_together() {
+        let mut r = Region::new([0; 3], [1; 3]).unwrap();
+        r.sources.insert(r.min, crate::cycle::recharge(7).unwrap());
+        r.hydrology.drought = true;
+        r.hydrology.tune("absorption", 3).unwrap();
+        let mut bytes = r.encode();
+        assert_eq!(bytes[0], 7);
+        assert_eq!(Region::decode(&bytes), Some(r));
+        bytes[28] = 7;
+        assert!(Region::decode(&bytes).is_none());
+    }
     #[test]
     fn old_saves_cannot_silently_gain_a_new_supply() {
         let mut r = Region::new([0; 3], [1; 3]).unwrap();

@@ -68,6 +68,8 @@ Operators with permission level 2 control water. Use a loaded area and include t
 
 Use `/flow rules` to inspect the current policy. For an ordinary basin, run `/flow mode realistic`, read the effects and then `/flow apply realistic` to confirm. Substitute the same mode in both commands. The showcase has its own controls.
 
+On seasonal builds use `/flow weather` for [soil, runoff and heat controls](flow-proof/cove/supplies.md#rainfall-infiltration-and-heat). Try `/flow effect flooding true` and `/flow effect drought true` independently in a disposable basin. To stop either, repeat the command with `false`. Water already released stays in the world.
+
 | Mode | What changes |
 | --- | --- |
 | Visual | Normal water and movement with local graphics |
