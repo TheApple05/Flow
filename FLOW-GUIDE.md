@@ -35,6 +35,8 @@ horizon-launcher native-build FlowPackage --instance PublicFlow --version nightl
 
 4. For a server, use the launcher native server export. After review, run `horizon-launcher native-build PATH_TO_EXTRACTED_MOD --server-output EMPTY_DIRECTORY --version nightly-2027-01-01-0632bb9 --trust-native-code`. Point `engine.path` in the server’s `server.toml` at the exported `horizon-engine.exe`. Follow normal server setup including the EULA. Use the same gameplay version on the server and clients. See the [two-player checks](flow-proof/cove/alpha50/README.md#the-guest-operates-the-gates) and [earlier village test](flow-proof/dedicated.md).
 
+If Horizon reports that the resources aren't registered (`exit 78`), use **Prepare** in the same launcher installation, then launch the instance with **Play**. A copied `.local` directory can have identical game files and still lack the launcher's registration.
+
 ### Check the full release against Git
 
 For an independent check, download the uploaded release assets into one empty folder. Omit GitHub's automatically generated source archives. Use a trusted Flow checkout with the release tag available and Python 3.11 or newer. Run `python tools/flow_verify.py v0.2.0-alpha.50 PATH_TO_DOWNLOADS`. The check compares every packaged source file, guide and showcase with the tag, rebuilds the expected client-only file list and checks all published hashes. It reads the downloads without running the mod. Reviewing code and testing gameplay are separate steps.

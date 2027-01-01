@@ -356,6 +356,15 @@ def displaced(args, report, connected):
     """Restore a full, sealed displacement and remove Flow on a stopped copy."""
     stock = args.recover_to_stock
     require(not (stock.parent / "native-mods.json").exists(), "use stock Horizon")
+    # Use the exported 26.4.1 game content for both runs. A directory copied
+    # into a launcher installation has no runtime registration of its own.
+    exported = args.resources / "horizon-resources.json"
+    stock_copy = stock.parent / ".local/horizon-client/26.4.1/horizon-resources.json"
+    require(
+        exported.read_bytes() == stock_copy.read_bytes(),
+        "the export does not match the prepared stock game",
+    )
+    report["game_manifest_sha256"] = hashlib.sha256(exported.read_bytes()).hexdigest()
     with stock.open("rb") as executable:
         report["stock_client_sha256"] = hashlib.file_digest(
             executable, "sha256"
@@ -374,7 +383,7 @@ def displaced(args, report, connected):
             # The stock Horizon client executable includes the dedicated
             # engine. Give it and the players only the stock resources.
             profile.client = profile.server = stock
-            profile.resources = stock.parent / ".local/horizon-client/26.4.1"
+            profile.server_resources = profile.resources
         return profile
 
     sealed = {12, 19}

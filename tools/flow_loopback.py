@@ -119,7 +119,9 @@ def instance(
         cmd = [
             args.server,
             "--resources",
-            args.server.parent / ".local/horizon-client/26.4.1",
+            getattr(
+                args, "server_resources", args.server.parent / ".local/horizon-client/26.4.1"
+            ),
         ]
     else:
         render = (
