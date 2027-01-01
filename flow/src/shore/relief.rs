@@ -59,6 +59,32 @@ impl Relief {
         self.pending.insert(chunk(p));
     }
 
+    /// Patch the last survey from the authoritative post-edit state. Return
+    /// true when the roof over a shore cell might also need a fresh sample.
+    /// An observed edit never stands in for an unobserved chunk.
+    pub fn edit(&mut self, origin: Pos, p: Pos, state: Option<&str>) -> bool {
+        let [x, y, z] = std::array::from_fn(|k| p[k].saturating_sub(origin[k]));
+        if !(0..W as i32).contains(&x) || !(0..H as i32).contains(&z) || y < MAX_BED {
+            return false;
+        }
+        if y > TOP {
+            return true;
+        }
+        let Some(key) = state else {
+            self.invalidate(p);
+            return true;
+        };
+        let flag = 1u32 << x;
+        let word = &mut self.rows[(y - MAX_BED) as usize * H + z as usize];
+        let before = *word;
+        if passable(key) {
+            *word &= !flag;
+        } else {
+            *word |= flag;
+        }
+        before != *word || self.pending.contains(&chunk(p))
+    }
+
     pub fn solid(&self, [x, y, z]: Pos) -> bool {
         if !(0..W as i32).contains(&x) || !(0..H as i32).contains(&z) {
             return true;
@@ -171,6 +197,41 @@ impl Shore {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn canopy_growth_and_a_player_shelf_keep_the_other_columns_mapped() {
+        let o = [-35, 60, -6];
+        let mut map = Relief::new(o);
+        let wall = [-4, 122, -1];
+        let west = [-5, 122, -1];
+        assert!(map.edit(o, wall, Some("minecraft:oak_leaves")));
+        assert!(map.packed().is_none());
+        map.restore(&vec![0; 4 * ROWS]).unwrap();
+        assert!(map.edit(o, west, Some("minecraft:oak_slab[waterlogged=true]")));
+        assert!(map.edit(o, wall, Some("minecraft:stone")));
+        assert!(!map.edit(o, wall, Some("minecraft:moss_block")));
+        assert!(map.solid([31, 62, 5]) && map.solid([30, 62, 5]));
+        assert!(map.edit(o, wall, Some("minecraft:water[level=8]")));
+        assert!(!map.solid([31, 62, 5]) && map.solid([30, 62, 5]));
+        assert!(map.edit(o, [-35, 60 + MAX_BED, -6], Some("minecraft:glass")));
+        assert!(map.edit(o, [-35, 60 + TOP, -6], Some("minecraft:stone")));
+        assert!(!map.edit(o, [-3, 122, -1], None));
+        assert!(!map.edit(o, [-35, 60 + MAX_BED - 1, -6], None));
+        assert!(map.edit(o, [-35, 60 + TOP + 1, -6], None));
+        let bytes: Vec<_> = map
+            .packed()
+            .unwrap()
+            .iter()
+            .flat_map(|v| v.to_le_bytes())
+            .collect();
+        let mut back = Relief::new(o);
+        back.restore(&bytes).unwrap();
+        assert!(back.solid([0, TOP, 0]) && back.solid([0, MAX_BED, 0]));
+        assert_eq!(map.packed(), back.packed());
+        assert!(map.edit(o, wall, None));
+        assert_eq!(map.pending, BTreeSet::from([[-1, -1]]));
+        assert!(map.packed().is_none());
+    }
 
     #[test]
     fn negative_chunk_at_the_edge_overwrites_only_its_own_bits() {

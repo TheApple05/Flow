@@ -169,7 +169,14 @@ def ridge(c, report, frames=None):
                 if e["event"] == "chat" and "disabled effects" in e["text"]
             ]
             row = status(c, travelling=True)
-            observations.append({"client": lines, "server": row})
+            lod = c.call("state").get("lod", {})
+            observations.append({
+                "client": lines, "server": row,
+                "terrain": {k: lod.get(k) for k in (
+                    "distance", "effective_distance", "terrain_distance", "source",
+                    "active_tiles", "cached_tiles", "resident_quads", "refined_samples",
+                )},
+            })
             m = re.search(
                 r"shore (local|ridge) step=(\d+) quads=(\d+)", " ".join(lines)
             )
@@ -183,6 +190,8 @@ def ridge(c, report, frames=None):
                 if frames:
                     c.call("screenshot", frames / (key + ".png"))
                 return row
+        if frames:
+            c.call("screenshot", frames / (key + "-unresolved.png"))
         raise AssertionError(
             f"no fresh {target} draw at {key}, inspect terrain coverage and LOD"
         )

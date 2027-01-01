@@ -46,7 +46,7 @@ struct Client {
     replacement: Option<RenderPipelineRef>,
     optics: Option<crate::api::Optics>,
     mesh: Mesh,
-    terrain: Option<(super::Pos, u64, bool)>,
+    terrain: Option<Support>,
     submitted: usize,
 }
 static CLIENT: LazyLock<Mutex<Client>> = LazyLock::new(|| Mutex::new(Client::default()));
@@ -226,31 +226,61 @@ pub fn status() -> String {
     }
     let stream = if !f.now.distant {
         "local"
-    } else if c
-        .terrain
-        .is_some_and(|(o, _, ready)| o == f.now.origin && ready)
-    {
+    } else if c.terrain.is_some_and(|site| site.visible(&f.now)) {
         "ridge"
     } else {
         "pending"
     };
     let (drift, held, rings) = c.mesh.drift.counts();
+    let coverage = c
+        .terrain
+        .filter(|_| f.now.distant)
+        .map(|site| format!(" pool_y={:?} crest_y={:?}", site.pool, site.crest))
+        .unwrap_or_default();
     format!(
-        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={}",
+        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={}{coverage}",
         f.now.step, c.submitted, c.mesh.veil.fog, c.mesh.veil.steam, c.mesh.luminous
     )
 }
 
-// Read only retained terrain. Far tiles can describe the unedited generator,
-// so also look for a supporting crest behind the source, not just a tile id.
-fn covered(h: &dyn ClientHost, p: &Picture) -> bool {
-    let [a, b, c] = p.origin;
+#[derive(Clone, Copy)]
+struct Support {
+    origin: super::Pos,
+    step: u64,
+    pool: Option<i32>,
+    crest: Option<i32>,
+}
+
+impl Support {
+    fn visible(self, p: &Picture) -> bool {
+        let b = p.origin[1];
+        self.origin == p.origin
+            && self.pool.is_some_and(|y| y >= b - 20)
+            && p.mouth
+                .is_none_or(|[_, y, _]| self.crest.is_some_and(|h| h >= b + y as i32 - 16))
+    }
+}
+
+// Far tiles can describe the unedited generator. Require a pool and a
+// crest, and check both banks in case the reduced tile sampled the notch
+// cut by the river. Never ask the client to load the missing chunks.
+fn sites(p: &Picture) -> Vec<(i32, i32)> {
+    let [a, _, c] = p.origin;
     let mut sites = vec![(a + 16, c + 20)];
     if let Some([x, _, z]) = p.mouth {
-        for dz in [0, 2, 4, 8] {
-            sites.push((a + x.floor() as i32, c + z.floor() as i32 - dz));
+        let x = a + x.floor() as i32;
+        let z = c + z.floor() as i32;
+        for dz in [0, 2, 4, 8, 12] {
+            for dx in [-3, 0, 3] {
+                sites.push((x + dx, z - dz));
+            }
         }
     }
+    sites
+}
+
+fn covered(h: &dyn ClientHost, p: &Picture) -> Support {
+    let sites = sites(p);
     let read = h
         .client_surface_columns(&sites, Heightmap::OceanFloor)
         .unwrap_or_default();
@@ -269,12 +299,12 @@ fn covered(h: &dyn ClientHost, p: &Picture) -> bool {
                     .map(|s| s.height.max(s.water.unwrap_or(s.height)))
             })
     };
-    top(0).is_some_and(|y| y >= b - 20)
-        && p.mouth.is_none_or(|[_, y, _]| {
-            (1..sites.len())
-                .filter_map(top)
-                .any(|h| h >= b + y as i32 - 16)
-        })
+    Support {
+        origin: p.origin,
+        step: p.step,
+        pool: top(0),
+        crest: (1..sites.len()).filter_map(top).max(),
+    }
 }
 
 pub fn extend(h: &mut dyn ClientHost) {
@@ -298,8 +328,10 @@ pub fn extend(h: &mut dyn ClientHost) {
     frame.frozen = h.tick_rate().is_some_and(|r| r.frozen);
     if frame.now.distant {
         mesh.drift = Default::default();
-        if !terrain.is_some_and(|(o, t, _)| o == frame.now.origin && t == frame.now.step) {
-            *terrain = Some((frame.now.origin, frame.now.step, covered(h, &frame.now)));
+        if !terrain
+            .is_some_and(|site| site.origin == frame.now.origin && site.step == frame.now.step)
+        {
+            *terrain = Some(covered(h, &frame.now));
         }
         return;
     }
@@ -1618,7 +1650,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     if (!f.frozen && elapsed > 4.)
         || (eye[0] - f64::from(x)).abs() > limit
         || (eye[2] - f64::from(z)).abs() > limit
-        || (f.now.distant && !terrain.is_some_and(|(o, _, ok)| o == f.now.origin && ok))
+        || (f.now.distant && !terrain.is_some_and(|site| site.visible(&f.now)))
     {
         let _ = crate::surface::shoreline(None);
         return;
@@ -2254,6 +2286,35 @@ mod tests {
         f.now.ledges.clear();
         f.layout.take();
         assert_eq!(mesh.rivulets(&f, mat, 1.), vec![false; 2]);
+    }
+
+    #[test]
+    fn distant_water_needs_the_actual_bay_and_a_crest_close_to_the_mouth() {
+        let (mut f, _) = water_scene();
+        f.now.origin = [-16, 63, -12];
+        f.now.mouth = Some([16.5, 112., 1.5]);
+        let samples = sites(&f.now);
+        assert_eq!(samples.len(), 16);
+        assert_eq!(samples[0], (0, 8));
+        assert!(samples.contains(&(-3, -23)) && samples.contains(&(3, -11)));
+        let mut site = Support {
+            origin: f.now.origin,
+            step: 1,
+            pool: None,
+            crest: Some(175),
+        };
+        assert!(!site.visible(&f.now));
+        site.pool = Some(63);
+        assert!(site.visible(&f.now));
+        site.crest = Some(158);
+        assert!(!site.visible(&f.now));
+        site.crest = None;
+        assert!(!site.visible(&f.now));
+        f.now.mouth = None;
+        assert_eq!(sites(&f.now), vec![(0, 8)]);
+        assert!(site.visible(&f.now));
+        site.origin[0] += 1;
+        assert!(!site.visible(&f.now));
     }
 
     #[test]

@@ -148,11 +148,14 @@ impl Shore {
             self.dirty.insert(i);
         }
     }
-    pub fn invalidate(&mut self, p: Pos) {
-        if p[1] >= self.origin[1] + MAX_BED {
+    pub fn overhead<'a>(&mut self, p: Pos, state: impl FnOnce() -> Option<&'a str>) {
+        if p[1] >= self.origin[1] + MAX_BED
+            && let Some(i) = self.local([p[0], self.origin[1], p[2]])
+        {
             self.obstacles.remove(&p);
-            if let Some(i) = self.local([p[0], self.origin[1], p[2]]) {
-                self.relief.invalidate(p);
+            // Column sampling also checks exposure to precipitation. Only
+            // resample it if an overhead edit can change that exposure.
+            if self.relief.edit(self.origin, p, state()) {
                 self.dirty.insert(i);
             }
         }

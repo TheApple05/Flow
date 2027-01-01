@@ -918,7 +918,7 @@ impl Hooks for FlowMod {
                 other.basin.ice.remove(&p);
             }
             if let Some(shore) = &mut s.shore {
-                shore.invalidate(p);
+                shore.overhead(p, || h.state_block(e.new));
                 if shore.contains(p) {
                     shore.touch(p);
                     return;
