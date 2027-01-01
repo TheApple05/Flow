@@ -115,11 +115,22 @@ In a managed shore, look for rooted seagrass or kelp. Read `plants` and `surveye
 
 ### Watch a leaf turn in the current
 
-On the [river development branch](https://github.com/TheApple05/Flow/commit/4732347d81b0211ca5cccfac87cdb0a8eb7357c6), try a shallow managed pool with cherry or oak leaves over the water. Set Smooth and High, then use `/flowstyle drift 100`. Look beneath the canopy. Watch for petals and twigs, then disturb the water. A snagged leaf can float free when the current turns. Water striders favor shallow, calm patches in warm or temperate wet habitats. A deep bare pool can stay empty.
+On the [river development branch](https://github.com/TheApple05/Flow/commit/1bff0fd2277d6e036f07984dea473dd991e2fea9), try a shallow managed pool or an ordinary stream with cherry or oak leaves over the water. Set Smooth and High, then use `/flowstyle drift 100`. Look beneath the canopy. Watch for petals and twigs, then disturb the water. A snagged leaf can float free when the current turns. Water striders favor shallow, calm patches in warm or temperate wet habitats. A deep bare pool can stay empty.
 
 The **Drifting leaves and insects** slider in Horizon settings accepts 0–100 and starts at 75. The same value travels in an exported local preset. Set zero to clear these details. Use `/flowstyle status` to check the number of drifting pieces, how many are caught and how many contact rings remain. These count active pieces in the simulation area, including any outside the view. At 100, Balanced allows 12 pieces, High 26 and Cinematic 48. Low and Potato skip this canopy pass. Auto follows its current budget.
 
-This first pass uses the managed shore and its light survey. It cannot see leaves beneath a higher roof. The tracers are local and temporary. They follow the measured water, including its response to wind. They cannot clog a gate, move a boat or add water to a pool. The separate Visuals package has no managed pool. [The canopy trial](tools/flow_drift.py) compares the bare pool, a canopy, a splash and lower settings on an expendable world.
+Flow samples the canopy above the managed shore and ordinary water. A higher solid roof can hide leaves from this survey. The tracers are local and temporary. They follow the measured water, including its response to wind. They cannot clog a gate, move a boat or add water to a pool. The separate Visuals package supports this effect over ordinary water. [The canopy trial](tools/flow_drift.py) compares the bare pool, a canopy, a splash and lower settings on an expendable world. The `--ordinary` option uses stock water and walks the camera across the sampling area.
+
+### Watch the same pool at dawn and midnight
+
+Use the [atmosphere build](https://github.com/TheApple05/Flow/commit/c5c8a9352d168d6fa44562419f5cf8903b9c3004) or later on an expendable managed shore. Use matching gameplay versions on the server and clients. Choose High with optics, mist and algae enabled. Face the water at a shallow angle.
+
+1. Set `/time set 50`. Look for a low, broken layer of mist over quiet open water. Compare with `/time set noon`. Wind, strong currents, ice cover and shelter limit it.
+2. At night, try a coastal pool. Disturb a patch of warm, clear, nutrient-rich salt water with `/flow splash <x> <y> <z>`. A brief blue-green glow should follow the moving water and fade. A uniform stream alone cannot trigger it. Turn off the effect with `/flowstyle effect algae false`.
+3. For a controlled comparison, an operator can set `/flow brush <x> <y> <z> 8 seawater 100`, `/flow brush <x> <y> <z> 8 algae 23` and `/flow brush <x> <y> <z> 8 celsius 20` in a test pond. The seawater percentage changes the mixture from fresh at 0 to ocean water at 100. It does not change the volume or set the temperature. These edits persist and can affect freezing. Replacing the mixture with fresh water is a new edit. Use your backup to restore the original mixture.
+4. Set the temperature brush to 95 °C. Look for rising wisps above the hot water. Use `/flowstyle effect mist false` to remove mist and wisps. This change leaves the server's stored water untouched.
+
+`/flowstyle status` reports submitted fog and steam patches and the number of luminous columns above a small intensity threshold. These counts include effects outside the camera view. The atmospheric layer uses four-block patches, with temperature sampled over eight blocks. It estimates the air temperature from the time, weather, terrain and shelter. Bioluminescence describes a response in the water material. It does not illuminate nearby blocks. The [controlled trial](tools/flow_twilight.py) captures all eleven views. Visuals on a stock server has no access to this physical water data.
 
 ### Walk out onto a dry bank
 
