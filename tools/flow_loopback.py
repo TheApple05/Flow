@@ -92,7 +92,7 @@ def wait_for(process, check, what, seconds=75):
 
 
 @contextmanager
-def instance(args, label, kind, *, world="CascadeCove", seed=743712):
+def instance(args, label, kind, *, world="CascadeCove", seed=743712, render_guest=False):
     server = kind == "server"
     integrated = args.lan and kind == PLAYERS[0]
     directory = args.output / ("session" if server else kind)
@@ -107,7 +107,7 @@ def instance(args, label, kind, *, world="CascadeCove", seed=743712):
             args.server.parent / ".local/horizon-client/26.4.1",
         ]
     else:
-        render = integrated or (
+        render = integrated or render_guest or (
             args.permissions and label == "reload" and kind == PLAYERS[1]
         )
         view_args = (

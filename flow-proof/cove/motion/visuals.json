@@ -1,0 +1,17 @@
+{
+  "horizon": "66610a21ef0f07dd79a9c333f58d96a10c3b4186",
+  "mod_source": "818eb6f91abccd140d01807bc6617ce75623a7cef5b357f8a6dbee355a4442bb",
+  "host": "stock",
+  "guest": "Flow Visuals",
+  "ok": true,
+  "initial": 800,
+  "local_styles": [
+    "smooth",
+    "realistic",
+    "voxel",
+    "off",
+    "smooth"
+  ],
+  "open_water_cells": 128,
+  "downstream_cells": 25
+}

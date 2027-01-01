@@ -94,8 +94,9 @@ def sample(c, folder):
     }
 
     def volume(name, level):
-        msg = c.command(f"flowstyle volume {name} {level}").get("chat", [])
-        require(any(f"{name} {level}%" in x for x in msg), f"{name} volume command")
+        marker = c.call("events", "--limit", 1)["last"]
+        c.command(f"flowstyle volume {name} {level}")
+        c.call("wait-for", "chat", f"{name} {level}%", "--since", marker, "--timeout", 8)
 
     report = {}
     try:
@@ -106,7 +107,7 @@ def sample(c, folder):
         report["west"] = take(c, folder, "west")
         c.command("tp @s 0.5 65.5 10.5 -90 0")
         report["east"] = take(c, folder, "east")
-        wall = "-6 64 3 6 69 6"
+        wall = "-5 65 3 5 70 6"
         box = tuple(map(int, wall.split()))
         require(not c.blocks(box), "wall site is occupied")
         c.command("fill " + wall + " stone")
@@ -114,7 +115,7 @@ def sample(c, folder):
             c.call("wait", 8)
             blocks = c.blocks(box)
             require(
-                len(blocks) == 13 * 6 * 4 and set(blocks.values()) == {"stone"},
+                len(blocks) == 11 * 6 * 4 and set(blocks.values()) == {"stone"},
                 "acoustic barrier incomplete",
             )
             report["wall"] = take(c, folder, "wall")
