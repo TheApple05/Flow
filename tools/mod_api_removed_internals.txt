@@ -3668,6 +3668,8 @@ horizon_client_render::mesher::merges_faces  #32531
 horizon_client_render::mesher::set_distant_merging  #32531
 # An entity's block contacts run at the end of the entity pass, swept for every kind by block_ticks.
 horizon_client::game::Game<'_>::contact_drops  kind=field  #32640
+# Every move is swept from its start, however short.
+horizon_client::game::block_ticks::PASSING_STEP_SQR  kind=const  #32754
 # A vehicle waits for the riders of every open trip at once: vehicles_of_guests_on_trips.
 horizon_client::game::server_travel::Game<'_>::carries_guest_on_trip  #32608
 # Aux keys route through the shared global and screen key dispatch: the per-screen event wrappers go.
@@ -3688,3 +3690,5 @@ horizon_client::game::social::Game<'_>::social_key  #30661
 horizon_client::game::win::Game<'_>::win_key  #30661
 # What a client's boat answers a click now also depends on the held item and the lead: leash::BoatClick::client_answer.
 horizon_client::game::remote::boat_interact_passes  #32641
+# A stop now also runs what waits for a player: tasks_left counts both, entity_tasks_left names them.
+horizon_client::game::region_tasks::Tasks::region_tasks  kind=method  #32798
