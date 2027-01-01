@@ -1,0 +1,135 @@
+{
+  "horizon": "b7fad5b4222906033b3a3621924169e9256b1eee",
+  "mod_source": "a8d5e2059737db53a7c97ec1d6e8fd2a821d78e3ef7d8b1c95bb2d807101dabf",
+  "world_sha256": "823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196",
+  "start": {
+    "step": 382,
+    "stored": 13137547,
+    "start": 13070336,
+    "feed": 203550,
+    "in": 2089479,
+    "out": 2225818,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 11,
+    "splashes": 4203,
+    "joined": 5342,
+    "impacts": 1150,
+    "cells": 828,
+    "crest_mm": 529,
+    "writes": 12712,
+    "bytes": 2804795,
+    "pushes": 26,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 252720,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "impact_x_cm": 1478,
+    "impact_y_cm": -65,
+    "impact_z_cm": 768
+  },
+  "empty": {
+    "riders": 0,
+    "cargo": 10,
+    "water": 288,
+    "pitch": 1,
+    "roll": 0,
+    "slip": 0,
+    "inverted": false,
+    "recovery": false,
+    "draft_mm": 195,
+    "modes": 5
+  },
+  "onshore": [
+    {
+      "frames": 372,
+      "loaded": 1,
+      "failed": 0,
+      "active": 1,
+      "roll": -6,
+      "pitch": 1,
+      "tank": 290,
+      "boarding": true
+    },
+    {
+      "frames": 377,
+      "loaded": 1,
+      "failed": 0,
+      "active": 1,
+      "roll": -6,
+      "pitch": 1,
+      "tank": 290,
+      "boarding": true
+    }
+  ],
+  "cargo": {
+    "riders": 0,
+    "cargo": 50,
+    "water": 285,
+    "pitch": -3,
+    "roll": -1,
+    "slip": 0,
+    "inverted": false,
+    "recovery": false,
+    "draft_mm": 232,
+    "modes": 5
+  },
+  "crew": {
+    "riders": 1,
+    "cargo": 50,
+    "water": 314,
+    "pitch": -1,
+    "roll": -2,
+    "slip": 0,
+    "inverted": false,
+    "recovery": false,
+    "draft_mm": 277,
+    "modes": 5
+  },
+  "wave": {
+    "expected_gap": 6,
+    "observations": [
+      {
+        "step": 538,
+        "stored": 13137547,
+        "edits": 0,
+        "error": 0
+      },
+      {
+        "step": 567,
+        "stored": 13190795,
+        "edits": 53248,
+        "error": 0
+      },
+      {
+        "step": 594,
+        "stored": 13244043,
+        "edits": 106496,
+        "error": 0
+      },
+      {
+        "step": 619,
+        "stored": 13297291,
+        "edits": 159744,
+        "error": 0
+      },
+      {
+        "step": 650,
+        "stored": 13350539,
+        "edits": 212992,
+        "error": 0
+      }
+    ],
+    "result": "failed",
+    "reason": "RuntimeError: elapsed water steps differ from the requested impulse spacing"
+  }
+}

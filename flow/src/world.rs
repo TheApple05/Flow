@@ -31,6 +31,9 @@ pub struct Simulation {
     pub hazards: crate::forces::Hazards,
     pub palette: Option<Palette>,
     pub clock: u64,
+    // Host callbacks can also run while the server is processing packets
+    // for a frozen world. This stamp belongs to the live world, not a region.
+    last_tick: Option<i64>,
     pub reserve: crate::reserve::Reserve,
     pub reserve_dirty: bool,
     pub frost: crate::frost::Frost,
@@ -131,6 +134,16 @@ fn commit(
 }
 
 impl Simulation {
+    pub fn begin_tick(&mut self, time: Option<i64>) -> bool {
+        // /tick step keeps isFrozen true. The world's simulation time
+        // advances once for each allowed step, independent of daylight.
+        if time.is_some() && time == self.last_tick {
+            return false;
+        }
+        self.last_tick = time;
+        true
+    }
+
     pub fn decode(data: &[u8]) -> Option<Self> {
         let (policy, data) = crate::policy::Policy::decode(data)?;
         let (flags, bytes) = match data {
@@ -356,6 +369,7 @@ impl Simulation {
                 palette: self.palette.take(),
                 shore: self.shore.take(),
                 clock: self.clock,
+                last_tick: self.last_tick,
                 reserve: std::mem::take(&mut self.reserve),
                 reserve_dirty: self.reserve_dirty,
                 coast_in: self.coast_in,
@@ -931,6 +945,23 @@ mod tests {
         restored.select_gate(&b);
         assert_eq!(restored.basin.reserved(), 3);
         assert_eq!(restored.region, Some(b));
+    }
+    #[test]
+    fn repeated_network_ticks_do_not_charge_water_or_replay_steps() {
+        let mut world = Simulation::default();
+        assert!(world.begin_tick(Some(813)));
+        for _ in 0..42 {
+            assert!(!world.begin_tick(Some(813)));
+        }
+        let mut counted = 0;
+        for tick in 814..820 {
+            counted += usize::from(world.begin_tick(Some(tick)));
+            counted += usize::from(world.begin_tick(Some(tick)));
+        }
+        assert_eq!(counted, 6);
+        assert!(world.begin_tick(Some(3)));
+        assert!(world.begin_tick(None));
+        assert!(world.begin_tick(None));
     }
     #[test]
     fn opt_in_and_pre_upgrade_world_load() {

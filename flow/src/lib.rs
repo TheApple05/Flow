@@ -1058,6 +1058,10 @@ impl Hooks for FlowMod {
             && e.level.dimension() == DimensionKey::OVERWORLD
         {
             let mut s = self.simulation.lock().unwrap();
+            let time = e.level.game_time(h);
+            if !s.begin_tick(time) {
+                return;
+            }
             self.showcase.lock().unwrap().tick(&mut s, h, e.level);
             s.update(h, e.level);
             if !s.fault
@@ -1065,7 +1069,7 @@ impl Hooks for FlowMod {
                     || s.automatic
                     || s.region.as_ref().is_some_and(|r| r.enabled)
                     || s.shore.as_ref().is_some_and(|r| r.active()))
-                && let Some(tick) = e.level.game_time(h)
+                && let Some(tick) = time
                 && tick.rem_euclid(4) == 0
             {
                 wakes::share(h, e.level, tick as u64);

@@ -59,19 +59,22 @@ def wave(c, gap):
     ticks = []
     try:
         start = status(c)
+        c.call("wait", 12)
+        idle = status(c)
+        require(idle["step"] == start["step"], f"water advanced under /tick freeze: {start['step']} to {idle['step']}")
         for _ in range(4):
             feedback(c, "brush -2 63 11 2 add 4096", "Updated add")
             c.command(f"tick step {gap}")
             c.call("wait", gap + 6)
             ticks.append(status(c))
+        observed = [r["step"] - start["step"] for r in ticks]
         require(
-            [r["step"] - start["step"] for r in ticks]
-            == [gap * n for n in range(1, 5)],
-            "elapsed water steps differ from the requested impulse spacing",
+            observed == [gap * n for n in range(1, 5)],
+            f"requested {gap} water steps per push, saw {observed}",
         )
         added = ticks[-1]["edits"] - start["edits"]
         require(added == 4 * 13 * 4096, "water brush missed part of the pool")
-        return {"gap": gap, "added": added, "after": hull(c)}
+        return {"gap": gap, "idle_steps": idle["step"] - start["step"], "steps": observed, "added": added, "after": hull(c)}
     finally:
         c.command("tick unfreeze")
 
