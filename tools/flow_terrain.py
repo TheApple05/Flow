@@ -11,7 +11,7 @@ import re
 from pathlib import Path
 
 from flow_basin import Client, require, volume
-from flow_take import view_settings
+from flow_take import settings
 
 
 def terrain(c):
@@ -50,7 +50,7 @@ def run(c, report, directory):
 
     def inspect(name):
         row = report[name] = terrain(c)
-        row["style"] = view_settings(c)[0]
+        row["style"] = settings(c)[0]
         row["units"] = sum(volume(c.blocks((4, 199, 4, 12, 199, 12))).values())
         c.call("screenshot", directory / (name + ".png"))
 

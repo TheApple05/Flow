@@ -124,8 +124,9 @@ def instance(
             or getattr(args, "boats", False)
             or (args.permissions and label == "reload" and kind == PLAYERS[1])
         )
+        width, height = getattr(args, "capture_size", (960, 540))
         view_args = (
-            ["--offscreen", "--width", "960", "--height", "540", "--agent-fps", "24"]
+            ["--offscreen", "--width", str(width), "--height", str(height), "--agent-fps", "24"]
             if render
             else ["--headless"]
         )
@@ -145,7 +146,7 @@ def instance(
             "--resources",
             args.resources,
             "--render-distance",
-            "3",
+            str(getattr(args, "render_distance", 3)),
             "--no-pause",
             "--no-experimental-warning",
         ]
