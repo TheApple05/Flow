@@ -269,3 +269,22 @@ Try `tools/flow_cave.py --optics` with the matched stock client and an installed
 The [unmodified 0632bb9 client](install-a57eccc.json) and [flight log](ridge60.json) identify the source and settings. Both [Z 259](edge60.png) and [Z 340](high60.png) show a continuous bright fall on the cliff. In the [previous attempt](high44.png) there was a bare cliff at Z 340. In this run the high view submitted 640 quads at step 411, measured a crest at Y 191, and reported a terrain tile. The renderer did not need the depth fallback in that sample. The improved view does not test every possible tile arrival order.
 
 The server sent 13 distant updates totaling 55,959 bytes in 131 steps. The client returned to the local stream. The world saved at step 654 and resumed with a balanced supply at 773 and 829. The wide view also shows two defects. The planted slopes end abruptly where the authored terrain meets the surrounding world. The nearby sea changes color along a straight edge as coarse water gives way to rendered chunks. Terrain blending and the distant water material need separate checks.
+
+## Banks, atmosphere and the waterline
+
+All these gameplay samples use [alpha.26](install-a57eccc.json). [254 SDK checks passed](../unit-c12e52f.txt) for the separate alpha.27 source. The standalone mesh benchmark was skipped.
+
+| Trial | Observation |
+| --- | --- |
+| [Split bed](banks60.json) | Each style and the stock view kept all 81 sources, or 648 eighths. [Looking down](split-bed60.png) distinguishes the black concrete from the sandstone. At [eye level](mirror60.png), the reflected bank breaks into horizontal strips. The block count and submission tests passed despite this defect. |
+| [Change the floor](bed60.json) | Changing the floor from sandstone to slate changed mean brightness by 100.62 near the camera and 98.53 in the farther sample. After returning to sandstone the near reading was 172.57 compared to 172.44 before the swap. |
+| [Two neighbors](neighbours60.json) and [reload](neighbours60-reopen.json) | The shore kept 401,408 units while a separate automatic channel moved water. Reopening and testing overlap protection passed. |
+| [Light and air](twilight60.json) | The dawn view submitted eight fog patches. The noon view had none. Sixteen patches glowed after a coastal disturbance, four remained at rest and the switch removed all glow. The thermal view submitted seven steam patches. These counts measure submitted geometry. |
+| [Rain first](wet-control60.json) | Seven exposed cauldrons and zero sheltered cauldrons filled. The sponge control then received 89 units of residual rain on top of 995,328. It failed before placement. Allow the weather strength to reach zero and keep the strict starting volume. |
+| [Camera crossing](split60.json) | Eleven checks passed, including rise, evaporation, teleport, settings and volume. The [middle frame](split60.png) showed full immersion with all 16 patches submitted. Repeat with the eye at the specified height and pitch using the view camera. Retain actual movement for the rise. |
+
+### A thin reflected wall
+
+A reflected ray previously sampled at nine increasingly separated distances. It could jump from open water over a single-block bank. Alpha.31 tries [Amanatides and Woo's grid traversal](https://www.eecs.yorku.ca/~amana/research/grid.pdf#page=2) in two dimensions. [The inland shader](../../../flow/assets/flow/shaders/pipeline/inland.wgsl) checks the ray's height interval in each visited column and advances both axes on a corner hit. It stops at the survey boundary, 23 blocks or 28 visited columns. This remains an approximation using the block color, light and canopy samples available to the mod.
+
+Run [the pool test](../../../tools/flow_banks.py) with `--mirror`. Use an unchanged camera and floor, switch the far wall from red to blue and back to red, then compare only the central 16% of the width and from 47.5% to 75% down the frame. A responsive pixel's red-minus-blue difference must exceed the same-color repeat drift by more than two levels in both comparisons. Report the number of completely unresponsive rows. Review the full image as well as the numbers.

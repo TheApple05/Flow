@@ -29,7 +29,8 @@ def run(c, report, directory):
     def inspect(name):
         c.call("screenshot", directory / (name + ".png"))
         report[name] = terrain(c)
-        report[name]["eye_base"] = c.call("state").get("position")
+        player = c.call("state")["player"]
+        report[name]["player"] = {k: player.get(k) for k in ("block_pos", "position", "pitch")}
 
     def dip():
         c.command("tp @s 0.5 177.5 3.5")
@@ -42,18 +43,22 @@ def run(c, report, directory):
     dip()
     rise()
     inspect("default")
-    # Source water is eight ninths of a block high and spectator eye
-    # height is 1.62. Hold the same level view at three shallow depths.
+    # Select the eye height directly. A player teleport gives us feet
+    # and the client can still be converging on the player's pose.
     c.command("flowstyle effect ripples false")
-    c.call("look-at", 0.5, 180.92, -8.5)
-    for name, offset in (("above", .12), ("split", 0.), ("below", -.12)):
-        c.command(f"tp @s 0.5 {179 + 8 / 9 - 1.62 + offset:.6f} 3.5")
-        c.call("wait", 20)
-        inspect(name)
-    c.command("flowstyle effect underwater false")
-    c.call("wait", 12)
-    inspect("no_line")
-    c.command("flowstyle effect underwater true")
+    try:
+        for name, offset in (("above", .12), ("split", 0.), ("below", -.12)):
+            y = 179 + 8 / 9 + offset
+            c.call("camera", "pose", 0.5, y, 3.5, 180, 0, "--fov", 70)
+            c.call("wait", 20)
+            inspect(name)
+            report[name]["eye_y"] = y
+        c.command("flowstyle effect underwater false")
+        c.call("wait", 12)
+        inspect("no_line")
+    finally:
+        c.call("camera", "off")
+        c.command("flowstyle effect underwater true")
     c.command("flowstyle effect ripples true")
     c.command("flowstyle effect droplets true")
     dip()

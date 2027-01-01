@@ -1,0 +1,163 @@
+{
+  "empty": {
+    "columns": 127,
+    "dry": 1574,
+    "candidates": 633,
+    "unknown": 0,
+    "reopened": 8,
+    "atlas": 1,
+    "inland": 0,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "placed": {
+    "columns": 127,
+    "dry": 1591,
+    "candidates": 725,
+    "unknown": 0,
+    "reopened": 11,
+    "atlas": 1,
+    "inland": 9,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "style": "smooth",
+    "units": 208
+  },
+  "filled": {
+    "columns": 127,
+    "dry": 1621,
+    "candidates": 836,
+    "unknown": 0,
+    "reopened": 12,
+    "atlas": 1,
+    "inland": 36,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "style": "smooth",
+    "units": 648
+  },
+  "stock_view": {
+    "columns": 127,
+    "dry": 1631,
+    "candidates": 843,
+    "unknown": 0,
+    "reopened": 13,
+    "atlas": 1,
+    "inland": 0,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "style": "off",
+    "units": 648
+  },
+  "restored": {
+    "columns": 127,
+    "dry": 2661,
+    "candidates": 1032,
+    "unknown": 0,
+    "reopened": 13,
+    "atlas": 1,
+    "inland": 36,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "style": "smooth",
+    "units": 648
+  },
+  "away": {
+    "columns": 121,
+    "dry": 3734,
+    "candidates": 1293,
+    "unknown": 0,
+    "reopened": 19,
+    "atlas": 1,
+    "inland": 0,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "returned": {
+    "columns": 152,
+    "dry": 4757,
+    "candidates": 1479,
+    "unknown": 4,
+    "reopened": 20,
+    "atlas": 1,
+    "inland": 36,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "style": "smooth",
+    "units": 648
+  },
+  "slate": {
+    "columns": 152,
+    "dry": 4767,
+    "candidates": 1489,
+    "unknown": 4,
+    "reopened": 20,
+    "atlas": 1,
+    "inland": 36,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "style": "smooth",
+    "units": 648
+  },
+  "sand": {
+    "columns": 152,
+    "dry": 4784,
+    "candidates": 1492,
+    "unknown": 4,
+    "reopened": 20,
+    "atlas": 1,
+    "inland": 36,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "style": "smooth",
+    "units": 648
+  },
+  "bed": {
+    "returned": {
+      "far": 151.89,
+      "near": 172.44
+    },
+    "slate": {
+      "far": 53.36,
+      "near": 71.82
+    },
+    "sand": {
+      "far": 151.89,
+      "near": 172.57
+    },
+    "near_delta": 100.62,
+    "far_delta": 98.53
+  },
+  "checks": {
+    "single": true,
+    "full": true,
+    "styles": true,
+    "indexed": true,
+    "skip": true,
+    "sprite": true,
+    "front_bed": true,
+    "back_bed": true,
+    "reopen": true,
+    "render": true,
+    "return": true
+  },
+  "ok": true
+}

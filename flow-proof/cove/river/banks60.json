@@ -1,0 +1,156 @@
+{
+  "baseline": false,
+  "ok": true,
+  "approach": {
+    "view": [
+      "smooth",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1669,
+    "candidates": 847,
+    "unknown": 0,
+    "reopened": 12,
+    "atlas": 1,
+    "inland": 81,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "above": {
+    "view": [
+      "smooth",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1854,
+    "candidates": 905,
+    "unknown": 0,
+    "reopened": 14,
+    "atlas": 1,
+    "inland": 741,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "edge": {
+    "view": [
+      "smooth",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1889,
+    "candidates": 938,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 73,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "realistic": {
+    "view": [
+      "realistic",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1908,
+    "candidates": 941,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 73,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "voxel": {
+    "view": [
+      "voxel",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1923,
+    "candidates": 946,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 73,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "potato": {
+    "view": [
+      "smooth",
+      "potato",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1937,
+    "candidates": 955,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 0,
+    "simple": 37,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "original": {
+    "view": [
+      "off",
+      "potato",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 1937,
+    "candidates": 955,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 0,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  },
+  "return": {
+    "view": [
+      "smooth",
+      "high",
+      true
+    ],
+    "units": 648,
+    "columns": 127,
+    "dry": 2965,
+    "candidates": 1121,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 73,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0
+  }
+}

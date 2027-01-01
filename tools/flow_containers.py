@@ -83,6 +83,7 @@ def check_sponge(c, report, resume):
             c.command(command)
         c.call("wait", 42)
         report["full"] = status(c)
+        require(report["full"]["rain"] == 0, "rain still reaching the sponge control")
         require(report["full"]["stored"] == FULL, "closed pool setup")
         wet = volume(c.blocks((-4, 177, -4, 4, 179, 4)))
         require(len(wet) == 243 and min(wet.values()) == 8, "partial starting pool")
@@ -117,6 +118,9 @@ def run(c, report, resume):
                 "rain collection did not survive reload")
     else:
         rain(c, report)
+        # Weather strength decays over many ticks after the command. Let
+        # that transition finish before placing a closed mass control.
+        c.call("wait", 140)
     check_sponge(c, report, resume)
     report["passed"] = True
 

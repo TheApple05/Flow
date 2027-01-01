@@ -33,23 +33,38 @@ fn rim_slope(p:vec3<f32>, detail:f32) -> vec2<f32> {
     return slope*detail;
 }
 fn river_mirror(pos:vec3<f32>, ray:vec3<f32>, daylight:vec3<f32>, sky:vec3<f32>) -> vec3<f32> {
-    var dist=0.61;
-    for(var n=0;n<9;n=n+1) {
-        let spot=pos+dist*ray;
-        let index=bank_cell(spot.xz);
-        if index<0 { break; }
+    // Visit each crossed column, including one-block walls and banks
+    // caught only at a corner. A long step can jump right over a rim.
+    var cell=vec2<i32>(floor(pos.xz));
+    let step=select(vec2<i32>(-1),vec2<i32>(1),ray.xz>=vec2<f32>(0.0));
+    let stride=1.0/max(abs(ray.xz),vec2<f32>(0.000001));
+    let start=fract(pos.xz);
+    var edge=select(start,1.0-start,step>vec2<i32>(0))*stride;
+    let size=i32(banks[0].w);
+    var enter=0.0;
+    for(var n=0;n<28;n++) {
+        if any(cell<vec2<i32>(0)) || any(cell>=vec2<i32>(size)) { break; }
+        let index=2+2*(cell.y*size+cell.x);
         let bed=banks[index];
         let top=banks[index+1];
-        let leaf=spot.y<top.x && spot.y>top.x-4.4;
-        let solid=bed.x>spot.y && top.z<=0.0;
-        if solid || leaf {
-            let tint=bank_color(select(bed.y,top.y,leaf));
+        let leave=min(edge.x,edge.y);
+        let y=pos.y+ray.y*enter;
+        let end=pos.y+ray.y*min(leave,23.0);
+        let leaf=min(y,end)<top.x && max(y,end)>top.x-4.4;
+        let solid=bed.x>min(y,end) && top.z<=0.0;
+        if (solid || leaf) && leave>enter {
+            let crown=leaf && (!solid || y>bed.x);
+            let tint=bank_color(select(bed.y,top.y,crown));
             let lamp=bed.w*bed.w*vec3<f32>(1.0,0.49,0.16);
-            let falloff=1.0-smoothstep(4.0,23.0,dist);
-            let shade=select(0.22+0.51*bed.z,0.32+0.21*ray.y,leaf);
-            return mix(sky,tint*(shade*daylight+lamp)+0.46*lamp,0.98*falloff);
+            let falloff=1.0-smoothstep(6.0,23.0,enter);
+            let shade=select(0.24+0.62*bed.z,0.32+0.21*ray.y,crown);
+            return mix(sky,tint*(shade*daylight+lamp)+0.46*lamp,falloff);
         }
-        dist=dist*1.39+0.14;
+        if leave>=23.0 { break; }
+        let crossed=edge<=edge.yx;
+        cell+=select(vec2<i32>(0),step,crossed);
+        edge+=select(vec2<f32>(0.0),stride,crossed);
+        enter=leave;
     }
     return sky;
 }
