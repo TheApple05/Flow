@@ -76,4 +76,23 @@ On 1 January 2027, the fifth active gate run with the public 0.2.0-alpha.1 WebAs
 
 Horizon reported `Worker, depth 1, active epoch budget 100`. Its diagnostic names a 100 ms thread CPU budget or a wall-clock backstop. The trace enters the [water section renderer](https://github.com/TheApple05/Flow/blob/fbe2a9f2eabe15f980e92adfbdee8b9a528ac098/flow/src/terrain.rs) through wasm function 3105 and reads a block state through 8041. A worker visits all 4,096 positions in each section even on dry land. The trace identifies where the interruption occurred, but it does not distinguish between the two limits. Prefer the **native** release for now. Preserve this failure alongside any repeat.
 
-Further checks include repeat portable measurements, larger resolutions, cold starts, other presets and devices, a dedicated server, network traffic, interaction latency, travel and sustained storms. Keep missed frames and visibly missing work in the comparison. Artificially capping FPS cannot establish parity.
+### Completed portable runs
+
+[All 15 completed clients](portable/summary.jsonl) · [552,842 frames in 30 windows](portable/samples.jsonl.gz) · [Intervals, working sets and phase breakdown](portable/paired.txt)
+
+We repeated just the interrupted fifth active trial and the remaining fifth stock trial, in that order. Both finished. The first four rounds and fifth disabled trial are unchanged. **One of six active launches failed.** These measurements describe the five successful launches. The replacement pair ran later, so the fifth comparison with disabled mode spans two sessions. It cannot establish reliability or equivalence.
+
+The same unmodified `66610a2` executable ran all three modes. We loaded the WebAssembly package with SHA-256 `46386f0db8e91c590f348df00cf36de987e1063696b96e203d07dc99a2640460` for the two mod conditions. Use the gate procedure above with `--wasm PATH_TO_PORTABLE_HMOD --seconds 6 --raw`. The five active runs retained 800 units. Stock and disabled water reached 911 after opening. Bidirectional comparisons during the opening therefore include different water behavior.
+
+| Scene and package | Mean FPS | Paired difference vs stock with 95% interval | p99 frame, ms | p95 server tick, ms |
+| --- | ---: | ---: | ---: | ---: |
+| Closed, stock | 3,550 | Reference | 0.573 | 0.64 |
+| Closed, disabled | 3,091 | −12.93% [−15.29, −10.57] | 0.659 | 2.22 |
+| Closed, active | 2,770 | −22.04% [−26.97, −17.12] | 0.797 | 2.56 |
+| Opening, stock | 3,436 | Reference | 0.772 | 0.72 |
+| Opening, disabled | 3,032 | −11.28% [−20.85, −1.72] | 0.697 | 2.12 |
+| Opening, active | 2,548 | −25.57% [−32.17, −18.96] | 1.389 | 5.14 |
+
+**The portable build missed the target.** With the gate closed, CPU frame preparation took 0.053 ms in stock, 0.087 ms disabled and 0.108 ms active. The active client's average peak working set was 699 MiB versus 580 MiB in stock. The disabled case also regressed with the same executable. Profile extension callbacks and block queries as well as the solver. A native compiler difference alone cannot explain this result.
+
+Further checks include a complete run on the revised terrain worker, larger resolutions, cold starts, other presets and devices, a dedicated server, network traffic, interaction latency, travel and sustained storms. Keep missed frames and visibly missing work in the comparison. Artificially capping FPS cannot establish parity.
