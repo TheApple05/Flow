@@ -1,6 +1,7 @@
 //! Local height and radiance field for the water shader. Read only retained
 //! columns, eight rows per tick. The low tiers skip this pass entirely.
-use super::codec::Picture;
+use super::codec::{Picture, Sample};
+use crate::surf::{N, W};
 use mod_api::*;
 use std::collections::HashMap;
 
@@ -11,13 +12,52 @@ const BODIES: usize = 8;
 const HEADER: usize = 4 + BODIES * 2;
 const MATERIALS: usize = HEADER + SIDE * SIDE;
 const ROW_BYTES: usize = 16 * SIDE;
-const BYTES: u32 = ((MATERIALS + crate::surf::N + super::codec::SWATCHES) * 16) as u32;
+const SLOPES: usize = MATERIALS + N + super::codec::SWATCHES;
+const BYTES: u32 = ((SLOPES + N) * 16) as u32;
 type Vec4 = [f32; 4];
 fn encode(out: &mut Vec<u8>, v: Vec4) {
     for value in v {
         out.extend(value.to_le_bytes());
     }
 }
+// Return the gradient of the measured water level, ignoring neighbours
+// above a ledge or across an intervening wall. Never differentiate the
+// column depth itself. Flat water over a stair must still reflect a flat sky.
+fn gradient(cells: &[Sample], i: usize) -> [f32; 2] {
+    let c = &cells[i];
+    if c.depth <= 0. {
+        return [0.; 2];
+    }
+    let slope = |stride, left, right| {
+        let neighbour = |k: usize| {
+            let a = &cells[k];
+            (a.depth > 0. && c.touches(a)).then_some(a.height)
+        };
+        let lo = if left { neighbour(i - stride) } else { None };
+        let hi = if right { neighbour(i + stride) } else { None };
+        match (lo, hi) {
+            (Some(a), Some(b)) => (b - a) * 0.5,
+            (Some(a), None) => c.height - a,
+            (None, Some(b)) => b - c.height,
+            _ => 0.,
+        }
+    };
+    [
+        slope(1, !i.is_multiple_of(W), i % W + 1 < W),
+        slope(W, i >= W, i + W < N),
+    ]
+}
+
+fn slopes(out: &mut Vec<u8>, now: &[Sample], previous: Option<&[Sample]>) {
+    for i in 0..N {
+        let v = gradient(now, i);
+        let u = previous
+            .filter(|p| p[i].depth > 0. && now[i].depth > 0.)
+            .map_or(v, |p| gradient(p, i));
+        encode(out, [u[0], u[1], v[0], v[1]]);
+    }
+}
+
 pub fn pipelines(e: &mut RegisterRenderPipelinesEvent<'_>) {
     let id = Identifier::parse(ID).unwrap();
     e.pipelines.push(
@@ -236,6 +276,8 @@ impl Field {
         &mut self,
         e: &mut RenderLevelStageEvent<'_>,
         frame: &Picture,
+        previous: Option<&Picture>,
+        alpha: f32,
         optics: Option<&crate::api::Optics>,
         quality: u8,
     ) -> Option<RenderPipelineRef> {
@@ -248,7 +290,13 @@ impl Field {
         let mut header = Vec::with_capacity(HEADER * 16);
         encode(
             &mut header,
-            [x, y, z, if matches!(quality, 3 | 5) { 1. } else { 0. }],
+            // 0..1 for balanced and 2..3 for high reflection sample counts.
+            [
+                x,
+                y,
+                z,
+                alpha + if matches!(quality, 3 | 5) { 2. } else { 0. },
+            ],
         );
         let [r, g, b] = self.biome;
         encode(&mut header, [r, g, b, self.actors.len() as f32]);
@@ -306,6 +354,11 @@ impl Field {
                     ],
                 );
             }
+            slopes(
+                &mut self.dye,
+                &frame.cells,
+                previous.map(|p| p.cells.as_slice()),
+            );
             e.draw
                 .write_pipeline_buffer(pipeline, 0, (MATERIALS * 16) as u32, &self.dye)
                 .ok()?;
@@ -334,11 +387,43 @@ mod tests {
         assert!(!field.sunlit(p, 0.75));
     }
     #[test]
+    fn slope_follows_the_surface_over_a_stepped_bed_and_stops_at_a_bank() {
+        let mut cells = vec![Sample::default(); N];
+        for (i, c) in cells.iter_mut().enumerate() {
+            c.depth = if i % 2 == 0 { 1. } else { 3. };
+        }
+        assert_eq!(gradient(&cells, W + 1), [0., 0.]);
+        for (i, c) in cells.iter_mut().enumerate() {
+            c.height = (i % W) as f32 * 0.125 - (i / W) as f32 * 0.0625;
+        }
+        for i in [0, W - 1, W + 1, N - W, N - 1] {
+            assert_eq!(gradient(&cells, i), [0.125, -0.0625]);
+        }
+        let prev = cells.clone();
+        cells[W + 2].height += 15.;
+        cells[1].depth = 0.;
+        assert_eq!(gradient(&cells, W + 1), [0.125, -0.0625]);
+        assert_eq!(gradient(&cells, W + 2), [0., 0.]);
+        assert_eq!(gradient(&cells, 1), [0., 0.]);
+        cells[W].depth = 0.;
+        let mut buffer = Vec::new();
+        slopes(&mut buffer, &cells, Some(&prev));
+        assert_eq!(buffer.len(), N * 16);
+        let start = 16 * (W + 1);
+        let v = |k: usize| {
+            let at = start + 4 * k;
+            f32::from_le_bytes(buffer[at..at + 4].try_into().unwrap())
+        };
+        assert_eq!([v(0), v(1), v(2), v(3)], [0.125, -0.0625, 0., -0.0625]);
+    }
+
+    #[test]
     fn rows_and_tracer_planes_have_separate_aligned_writes() {
         assert_eq!(HEADER, 20);
         assert_eq!(MATERIALS, 4116);
         assert_eq!(MATERIALS + crate::surf::N, 5396);
-        assert_eq!(BYTES, 87616);
+        assert_eq!(SLOPES, 5476);
+        assert_eq!(BYTES, 108096);
         assert_eq!(SIDE / ROWS, u8::BITS as usize);
         assert_eq!(ROW_BYTES * SIDE + HEADER * 16, MATERIALS * 16);
         let mut row = Vec::new();

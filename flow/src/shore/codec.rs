@@ -644,6 +644,14 @@ pub(super) struct Sample {
     pub mud: f32,
     pub velocity: [f32; 2],
 }
+impl Sample {
+    #[inline]
+    pub(super) fn touches(&self, other: &Self) -> bool {
+        // Depth is quantized in sixteenths. Heights retain 1/512.
+        self.height + 0.063 >= other.height - other.depth
+            && other.height + 0.063 >= self.height - self.depth
+    }
+}
 #[derive(Clone, Copy)]
 pub(super) struct Bead {
     pub pos: [f32; 3],

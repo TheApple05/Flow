@@ -672,10 +672,10 @@ impl Mesh {
             let ids = [i, i - W, i - W - 1, i - 1];
             let [a, b, c, d] = ids.map(|j| &self.cell[j]);
             if [a, b, c, d].iter().all(|v| v.depth >= 1.)
-                && Self::touch(a, b)
-                && Self::touch(b, c)
-                && Self::touch(c, d)
-                && Self::touch(d, a)
+                && a.touches(b)
+                && b.touches(c)
+                && c.touches(d)
+                && d.touches(a)
             {
                 let mut y = (a.height + b.height + c.height + d.height) / 4.;
                 let slope = if voxel {
@@ -707,12 +707,6 @@ impl Mesh {
         self.join_components(x, z, voxel);
     }
 
-    #[inline]
-    fn touch(a: &Sample, b: &Sample) -> bool {
-        // Depth is quantized in sixteenths. Heights retain 1/512.
-        a.height + 0.063 >= b.height - b.depth && b.height + 0.063 >= a.height - a.depth
-    }
-
     fn join_components(&mut self, x: usize, z: usize, voxel: bool) {
         let mut ids = [0usize; 4];
         let mut wet = 0u8;
@@ -735,7 +729,7 @@ impl Mesh {
             if wet & (1 << k) == 0 || wet & (1 << m) == 0 {
                 continue;
             }
-            if Self::touch(&self.cell[ids[k]], &self.cell[ids[m]]) {
+            if self.cell[ids[k]].touches(&self.cell[ids[m]]) {
                 links[k] |= 1 << m;
                 links[m] |= 1 << k;
             }
@@ -1675,7 +1669,14 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
             && !f.now.distant
             && replacement.is_none()
             && boundary > 0
-            && let Some(lit) = light.prepare(e, &f.now, optics.as_ref(), quality)
+            && let Some(lit) = light.prepare(
+                e,
+                &f.now,
+                f.prev.as_ref(),
+                mesh.alpha,
+                optics.as_ref(),
+                quality,
+            )
         {
             if !mesh.floor.is_empty() && mesh.floor.len() <= capacity - n {
                 let _ = e.draw.pipeline_quads(lit, &mesh.floor);

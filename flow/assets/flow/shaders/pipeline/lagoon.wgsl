@@ -23,6 +23,47 @@ fn terrain(p:vec2<f32>)->vec4<f32> {
     if any(grid<vec2<i32>(0)) || any(grid>=vec2<i32>(64)) {return vec4<f32>(-512.0,0.0,0.0,0.0);}
     return cove[20+grid.x+grid.y*64];
 }
+// The CPU sends gradients of the connected liquid, independent of bed
+// depth. Use the mesh interpolation fraction to avoid snapping at 20 Hz.
+// The second quality bank begins at 2.0 and shares this same clock.
+fn slope_at(p:vec2<i32>)->vec4<f32>{
+    let q=clamp(p,vec2<i32>(0),vec2<i32>(31,39));
+    return cove[5476+q.y*32+q.x];
+}
+fn sheet_normal(p:vec2<f32>)->vec3<f32> {
+    let grid=vec2<i32>(floor(p));
+    let f=fract(p);
+    let state=mix(mix(slope_at(grid),slope_at(grid+vec2<i32>(1,0)),f.x),
+                  mix(slope_at(grid+vec2<i32>(0,1)),slope_at(grid+vec2<i32>(1,1)),f.x),f.y);
+    let time=cove[0].w-select(0.0,2.0,cove[0].w>1.5);
+    let v=mix(state.xy,state.zw,time);
+    return normalize(vec3<f32>(-v.x,1.0,-v.y));
+}
+// Filter the returned light, never the depth used for collision or
+// occlusion. A ray can miss the retained area or hit a cliff above water.
+fn wet_return(cell:vec2<f32>,level:f32)->vec4<f32> {
+    let bank=terrain(cell);
+    let valid=smoothstep(-32.0,-29.0,bank.x)*(1.0-smoothstep(-0.5,0.4,bank.x-level));
+    let glow=vec3<f32>(1.0,0.49,0.12)*bank.w*bank.w;
+    return vec4<f32>((rgb(bank.y)*(0.38+0.48*bank.z)+glow)*valid,valid);
+}
+fn submerged(p:vec2<f32>,level:f32,base:vec3<f32>)->vec3<f32> {
+    let cell=floor(p-0.5)+0.5;
+    let f=fract(p-0.5);
+    let a=mix(wet_return(cell,level),wet_return(cell+vec2<f32>(1,0),level),f.x);
+    let b=mix(wet_return(cell+vec2<f32>(0,1),level),wet_return(cell+vec2<f32>(1,1),level),f.x);
+    let r=mix(a,b,f.y);
+    return r.rgb+(1.0-r.a)*base;
+}
+fn bed_clearance(p:vec3<f32>)->f32 {
+    return clamp(p.y-terrain(p.xz).x,0.12,10.0);
+}
+fn water_depth(p:vec3<f32>)->f32 {
+    let cell=vec3<f32>(floor(p.x-0.5)+0.5,p.y,floor(p.z-0.5)+0.5);
+    let f=fract(p.xz-0.5);
+    return mix(mix(bed_clearance(cell),bed_clearance(cell+vec3<f32>(1,0,0)),f.x),
+               mix(bed_clearance(cell+vec3<f32>(0,0,1)),bed_clearance(cell+vec3<f32>(1,0,1)),f.x),f.y);
+}
 fn dye(p:vec2<i32>)->vec4<f32>{
     let q=clamp(p,vec2<i32>(0),vec2<i32>(31,39));
     return cove[4116+q.y*32+q.x];
@@ -54,7 +95,7 @@ fn environment(o:vec3<f32>,dir:vec3<f32>,light:vec3<f32>,sky:vec3<f32>,t:f32)->v
     var reach=47.0;
     var reflected=sky;
     var d=0.35;
-    let steps=select(12,19,cove[0].w>0.5);
+    let steps=select(12,19,cove[0].w>1.5);
     for (var i=0;i<19;i=i+1) {
         if i>=steps {break;}
         let point=o+d*dir;
@@ -69,7 +110,7 @@ fn environment(o:vec3<f32>,dir:vec3<f32>,light:vec3<f32>,sky:vec3<f32>,t:f32)->v
             reach=d;
             break;
         }
-        d=d*select(1.30,1.18,cove[0].w>0.5)+0.30;
+        d=d*select(1.30,1.18,cove[0].w>1.5)+0.30;
     }
     let fall=cove[3];
     if fall.w>0.0 && dir.z< -0.001 {
@@ -223,7 +264,14 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let ripples=micro(s,t);
     let activity=smoothstep(0.001,0.085,speed+storm+foam);
     let perturb=select(0.0,(0.023+0.012*speed+0.050*storm)*detail*activity,(effects&32u)!=0u);
-    let normal=normalize(geom+vec3<f32>(ripples.x,0.0,ripples.y)*perturb);
+    var face=geom;
+    if kind==0u && !square && s.x>=0.0 && s.y>=0.0 && s.x<=32.0 && s.y<=40.0 {
+        let soft=sheet_normal(s-0.5);
+        // Preserve vertical walls, curls and perched curtains.
+        let free=smoothstep(0.45,0.91,geom.y)*(1.0-smoothstep(2.0,4.0,point.y));
+        face=mix(geom,soft,free);
+    }
+    let normal=normalize(face+vec3<f32>(ripples.x,0.0,ripples.y)*perturb);
     let ray=reflect(-eye,normal);
     let cosine=clamp(abs(dot(eye,normal)),0.0,1.0);
     let glitter=max(0.0,dot(ray,sun));
@@ -306,18 +354,24 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         // Snell's window. Outside the critical angle the underside reflects
         // the submerged bank. Inside it the real world behind the free
         // surface stays visible. Both paths inherit the water's attenuation.
-        let total=1.0-smoothstep(0.634,0.692,cosine);
-        let floor_depth=clamp(point.y-bed.x,0.1,9.0);
+        let cos2=cosine*cosine;
+        let out2=1.0-(1.0-cos2)*1.77556;
+        let critical=smoothstep(-0.06,0.085,out2);
+        let out_cos=sqrt(max(0.001,out2));
+        let rs=(cosine-0.7505*out_cos)/(cosine+0.7505*out_cos);
+        let rp=(out_cos-0.7505*cosine)/(out_cos+0.7505*cosine);
+        let total=mix(1.0,0.5*(rs*rs+rp*rp),critical);
+        let floor_depth=water_depth(point);
         let distance_to_bed=min(16.0,floor_depth/max(0.15,-ray.y));
         let strike=point+ray*distance_to_bed;
-        let bank=terrain(strike.xz);
-        let bounce=select(blue,rgb(bank.y)*(0.45+0.51*bank.z),bank.x> -32.0 && bank.x<point.y+1.0);
-        let reflected=mix(silty,bounce,exp(-absorption*distance_to_bed*0.72));
+        let bounce=submerged(strike.xz,point.y,coast);
+        let fog=mix(coast,silty,0.33);
+        let reflected=mix(fog,bounce,exp(-absorption*distance_to_bed*0.72));
         let wet_light=clamp(light_through*sun.y*(1.0-storm),0.0,1.0);
         let window=mix(vec3<f32>(0.06,0.39,0.46),vec3<f32>(0.46,0.91,0.96),wet_light);
         let through=exp(-min(span,22.0)*(absorption*0.37));
         let ceiling=mix(window,reflected,total);
-        col=mix(silty*0.76,ceiling,through)*light+glint*0.21;
+        col=mix(fog*0.66,ceiling,through)*light+glint*0.21;
         opacity=mix(0.19,0.98,total)+0.12*(1.0-total)*(1.0-through.y);
     }
     // Crossfade two advected samples at their wrap. The server transports
