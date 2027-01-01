@@ -30,6 +30,9 @@ def read(data, *, shelf=None):
         require(mapped in (0, 1) and (mapped or remote), "bad map state")
         if mapped:
             take(f"{(180 - 10 + 1) * 40 * 4}s")
+    crests = data[offset:offset + 4] == b"FCS\x08"
+    if crests:
+        take("4s")
     magic, *origin = take("4s3i")
     require(magic[:3] == b"FCS" and 1 <= magic[3] <= 6, "unrecognized shore save")
     enabled, effects, step, ocean, waves, _rain, _evap, fall = take("BHQB3fB")
@@ -51,6 +54,10 @@ def read(data, *, shelf=None):
     ) = take("7q3Q")
     columns = [take("iii5fi") for _ in range(32 * 40)]
     parcels = [take("6fiiHB") for _ in count(1024)]
+    strips = [r for r in parcels if 8 <= r[-1] <= 11]
+    require(bool(strips) == crests and len(strips) <= 128, "bad crest header")
+    require(all(1 <= r[-2] <= 15 for r in strips), "bad crest lifetime")
+    require(all(r[-1] == 255 or r[-1] < 5 or 8 <= r[-1] <= 11 for r in parcels), "bad lane")
     held = [take("Hii") for _ in count(1280)]
     (_cursor,) = take("H")
     dirty = [take("H")[0] for _ in count(1280)]
@@ -195,6 +202,8 @@ def read(data, *, shelf=None):
         "boats": len(fleet),
         "aboard": aboard,
         "air": len(parcels),
+        "breaking": len(strips),
+        "breaking_units": sum(r[6] for r in strips),
         "dirty": len(dirty),
         "origin": origin,
         "mouth": mouth,

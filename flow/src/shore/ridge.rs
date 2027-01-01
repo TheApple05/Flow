@@ -176,6 +176,7 @@ pub(super) fn decode(data: &[u8]) -> Option<Picture> {
             linked,
             speed: [0.; 3],
             spill: None,
+            crest: None,
         });
     }
     Some(Picture {

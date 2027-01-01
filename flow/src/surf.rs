@@ -257,7 +257,7 @@ impl Pool {
     }
     // Advect a single donor's composition in the same transaction as water.
     // Never take a neighbor's whole column on the strength of a dry face.
-    fn exchange(&mut self, i: usize, j: usize, dir: usize) {
+    fn exchange(&mut self, i: usize, j: usize, dir: usize, slots: &mut usize) {
         let q = self.cell[i].q[dir];
         let (src, dst) = if q >= 0. { (i, j) } else { (j, i) };
         let from = self.cell[src];
@@ -267,8 +267,9 @@ impl Pool {
             .min(available.max(0) / 3)
             .min(((MAX_BED - to.bed) * UNIT - to.mass).max(0));
         if n > 0 {
-            let f = self.cell[src].take(n);
-            self.cell[dst].receive(n, f, from.foam, from.mix);
+            let surface = n - self.overturn(src, dst, n, slots);
+            let f = self.cell[src].take(surface);
+            self.cell[dst].receive(surface, f, from.foam, from.mix);
         }
         let max_q = (available.max(0) as f32) / (3. * UNIT as f32 * DT);
         self.cell[i].q[dir] = q.clamp(-max_q, max_q);
@@ -285,14 +286,16 @@ impl Pool {
             }
         }
         // Alternating sweep order avoids systematic left/right bias.
+        let mut slots = crate::breaker::MAX_STRIPS
+            .saturating_sub(self.air.iter().filter(|d| d.breaking()).count());
         let reverse = self.step % 2 == 0;
         for k in 0..N {
             let i = if reverse { N - 1 - k } else { k };
             if i % W != W - 1 {
-                self.exchange(i, i + 1, 0);
+                self.exchange(i, i + 1, 0, &mut slots);
             }
             if i < N - W {
-                self.exchange(i, i + W, 1);
+                self.exchange(i, i + W, 1, &mut slots);
             }
         }
         if !self.ocean {
@@ -533,7 +536,10 @@ impl Pool {
             let mut d = self.air[count];
             // Smaller drops turn into the wind more quickly. Preserve the
             // calm-air trajectory when the patch has no crosswind.
-            if wind != [0.; 2] {
+            if d.breaking() && d.age >= crate::breaker::LAST_AGE {
+                d.lane = FREE;
+            }
+            if wind != [0.; 2] && !d.breaking() {
                 let response = DT * (0.04 + 0.82 / (d.mass as f32).sqrt());
                 for (axis, w) in [(0, wind[0]), (2, wind[1])] {
                     d.v[axis] += (w - d.v[axis]) * response;
@@ -554,6 +560,9 @@ impl Pool {
                     if !(0.0..limit as f32).contains(&d.pos[dir]) {
                         d.pos[dir] = d.pos[dir].clamp(0.001, limit as f32 - 0.001);
                         d.v[dir] *= -0.42;
+                        if d.breaking() {
+                            d.lane = FREE;
+                        }
                     }
                 }
                 let i = cell_at(d.pos[0], d.pos[2]).expect("bounded parcel");
@@ -576,7 +585,7 @@ impl Pool {
                         // pins rebounding drops to the same horizontal spot.
                         let hit = d.pos;
                         d.pos = before;
-                        if d.lane != FREE {
+                        if (d.lane as usize) < LANES {
                             self.impact = before;
                             self.flow.impacts += 1;
                         }
@@ -608,6 +617,21 @@ impl Pool {
                 }
                 if d.pos[1] > self.cell[i].altitude() {
                     continue;
+                }
+                // A crest meeting a newly raised bank must not teleport
+                // to its top or remain connected through a solid face.
+                if d.breaking()
+                    && self.cell[i].bed as f32 > d.pos[1]
+                    && let Some(at) = cell_at(before[0], before[2])
+                    && at != i
+                {
+                    d.pos = before;
+                    d.v[0] *= -0.52;
+                    d.v[2] *= -0.52;
+                    d.v[1] = d.v[1].max(0.) * 0.35;
+                    d.lane = FREE;
+                    self.cell[i].wet = 1.;
+                    break;
                 }
                 if d.mass > 4 && self.cell[i].mass < UNIT / 16 && d.age < 212 {
                     // Rebound from rock toward the next free edge. Preserve
@@ -642,9 +666,12 @@ impl Pool {
             // generate a minimum impulse every time it falls back in.
             let energy = (-d.v[1] * d.mass as f32 / UNIT as f32 * 0.24).clamp(0., 1.8);
             self.cell[i].receive(d.mass, d.fresh, 1., d.mix);
+            if d.breaking() {
+                self.cell[i].foam = (self.cell[i].foam + energy.min(0.38)).min(1.);
+            }
             self.flow.landed += 1;
             self.disturb(i, energy, [d.v[0] * 0.3, d.v[2] * 0.3]);
-            if d.lane != FREE {
+            if (d.lane as usize) < LANES {
                 self.impact = d.pos;
                 self.flow.impacts += 1;
             }
@@ -781,6 +808,61 @@ mod tests {
         p.ocean = false;
         p
     }
+    #[test]
+    fn a_breaker_spends_the_face_flux_and_lands_outside_its_column() {
+        let src = 10 * W + 10;
+        for dst in [src - 1, src + W, src + 1, src - W] {
+            let mut p = tank(1);
+            p.pump(None, Some(src), (UNIT / 2) as u32);
+            p.cell[src].mix.mud = 0.37;
+            let axis = usize::from(dst.abs_diff(src) == W);
+            let (i, j) = (src.min(dst), src.max(dst));
+            p.cell[i].q[axis] = if i == src { 5. } else { -5. };
+            let mut surface_only = p.clone();
+            surface_only.exchange(i, j, axis, &mut 0);
+            assert!(surface_only.air.is_empty());
+            let mut slots = 1;
+            p.exchange(i, j, axis, &mut slots);
+            assert_eq!((slots, p.air.len(), p.error()), (0, 1, 0));
+            let d = p.air[0];
+            assert!(d.breaking() && d.v[1] > 0.);
+            assert_eq!(d.mix.mud, 0.37);
+            assert_eq!(p.cell[src].mass, surface_only.cell[src].mass);
+            assert_eq!(p.cell[dst].mass + d.mass, surface_only.cell[dst].mass);
+            assert_eq!(p.cell[src].fresh + p.cell[dst].fresh + d.fresh, UNIT / 2);
+            let mut high = d.pos[1];
+            let mut crossed = false;
+            for _ in 0..24 {
+                p.fly(|_| false);
+                assert_eq!(p.error(), 0);
+                let Some(d) = p.air.first() else { break };
+                let front = crate::breaker::Front::from_release(d).unwrap();
+                assert_eq!((front.cell, front.next()), (src, Some(dst)));
+                crossed |= cell_at(d.pos[0], d.pos[2]) != Some(src) && d.v[1] < 0.;
+                high = high.max(d.pos[1]);
+            }
+            assert!(high > d.pos[1] + 0.18 && crossed);
+            assert!(p.air.is_empty());
+            assert_eq!((p.flow.launched, p.flow.landed, p.flow.impacts), (1, 1, 0));
+            assert_eq!(p.cell.iter().map(|c| c.fresh).sum::<i32>(), UNIT / 2);
+        }
+    }
+
+    #[test]
+    fn a_new_wall_breaks_the_sheet_without_lifting_water_to_the_roof() {
+        let mut p = tank(1);
+        let i = W * 7 + 4;
+        p.pump(None, Some(i), (UNIT / 2) as u32);
+        p.cell[i].q[0] = 5.;
+        p.exchange(i, i + 1, 0, &mut 1);
+        p.set_bed(i + 1, 6);
+        p.fly(|_| false);
+        let d = p.air[0];
+        assert_eq!(d.lane, FREE);
+        assert!(d.pos[0] < 5. && d.v[0] < 0. && d.pos[1] < 1.);
+        assert_eq!(p.error(), 0);
+    }
+
     #[test]
     fn compaction_keeps_momentum_heat_salinity_and_curtain_boundaries() {
         let mut p = tank(2);
@@ -922,7 +1004,7 @@ mod tests {
             let mouths = p
                 .air
                 .iter()
-                .filter(|d| d.lane != FREE && d.age == 1)
+                .filter(|d| (d.lane as usize) < LANES && d.age == 1)
                 .count();
             assert_eq!(mouths, lanes);
             assert_eq!(p.flow.supplied, i64::from(rate) * 30);
@@ -1002,7 +1084,12 @@ mod tests {
         }
         assert!(scene.impact[1] >= 63.);
         assert!(scene.air.iter().any(|d| d.lane == FREE && d.pos[1] >= 63.));
-        assert!(!scene.air.iter().any(|d| d.lane != FREE && d.pos[1] < 63.));
+        assert!(
+            !scene
+                .air
+                .iter()
+                .any(|d| (d.lane as usize) < LANES && d.pos[1] < 63.)
+        );
         assert_eq!(scene.error(), 0);
         scene.feed = None;
         let stored = scene.stored();

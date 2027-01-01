@@ -1,6 +1,7 @@
 //! The durable state and the render message intentionally have separate formats.
 //! The latter never accepts a command, a filename or a replacement server state.
 use super::{Pos, Shore, valid};
+use crate::breaker::{Front, NORMAL};
 use crate::composition::Blend;
 use crate::surf::{
     Column, Drop, FREE, H, LANES, Ledger, MAX_AIR, MAX_BED, MIN_BED, N, Pool, UNIT, W,
@@ -15,6 +16,8 @@ const SAVE_MAP: &[u8] = b"FCS\x07";
 const WIRE_LEDGES: &[u8] = b"FCV\x06";
 const WIRE_SPILLS: &[u8] = b"FCV\x07";
 const WIRE_TRACKS: &[u8] = b"FCV\x08";
+const SAVE_CREST: &[u8] = b"FCS\x08";
+const WIRE_CREST: &[u8] = b"FCV\x09";
 const PULL: [i16; 8] = [40, 55, 70, 85, 100, 115, 130, 150];
 const TILE: usize = 4;
 pub(super) const SWATCHES: usize = (W / TILE) * (H / TILE);
@@ -67,8 +70,12 @@ impl Read<'_> {
         let f = self.i32()?;
         ((0..=max).contains(&m) && (0..=m).contains(&f)).then_some((m, f))
     }
-    fn lane(&mut self) -> Option<u8> {
-        self.u8().filter(|&k| k == FREE || (k as usize) < LANES)
+    fn lane(&mut self, crests: bool) -> Option<u8> {
+        self.u8().filter(|&k| {
+            k == FREE
+                || (k as usize) < LANES
+                || (crests && (crate::breaker::FIRST..crate::breaker::FIRST + 4).contains(&k))
+        })
     }
 }
 macro_rules! put {
@@ -92,6 +99,9 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
                 put!(out, word);
             }
         }
+    }
+    if p.air.iter().any(Drop::breaking) {
+        out.extend_from_slice(SAVE_CREST);
     }
     out.extend_from_slice(if boats {
         SAVE_BOATS
@@ -241,7 +251,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
         } else {
             return None;
         };
-        if ![SAVE, SAVE_LEDGES, SAVE_BOATS]
+        if ![SAVE, SAVE_LEDGES, SAVE_BOATS, SAVE_CREST]
             .iter()
             .any(|m| r.0.starts_with(m))
         {
@@ -251,6 +261,15 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     } else {
         (bytes, 0, None)
     };
+    let crests = bytes.starts_with(SAVE_CREST);
+    let bytes = bytes.strip_prefix(SAVE_CREST).unwrap_or(bytes);
+    if crests
+        && ![SAVE, SAVE_LEDGES, SAVE_BOATS]
+            .iter()
+            .any(|m| bytes.starts_with(m))
+    {
+        return None;
+    }
     let legacy = bytes.starts_with(b"FCS\x01");
     let boats = bytes.starts_with(SAVE_BOATS);
     let shelves = boats || bytes.starts_with(SAVE_LEDGES);
@@ -372,8 +391,22 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
             mass,
             fresh,
             age: r.u16().filter(|&a| a <= 255)?,
-            lane: r.lane()?,
+            lane: r.lane(crests)?,
         });
+    }
+    if crests {
+        let mut count = 0;
+        for d in air.iter().filter(|d| d.breaking()) {
+            let f = Front::from_release(d)?;
+            f.next()?;
+            if d.age == 0 || crest_bits(d).is_none() || d.v[0].hypot(d.v[2]) > 5.01 {
+                return None;
+            }
+            count += 1;
+        }
+        if !(1..=crate::breaker::MAX_STRIPS).contains(&count) {
+            return None;
+        }
     }
     let mut held = Vec::new();
     let mut used = BTreeSet::new();
@@ -593,6 +626,7 @@ pub(super) struct Bead {
     pub linked: bool,
     pub speed: [f32; 3],
     pub spill: Option<Spill>,
+    pub crest: Option<Front>,
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) struct Spill {
@@ -725,9 +759,66 @@ impl Spill {
             age: (t / crate::surf::DT).round() as u16,
             speed,
             spill: Some(spill),
+            crest: None,
         })
     }
 }
+// The five curtain lanes always have nonzero width. A zero width
+// with one of four directions leaves one byte for flight age, thickness
+// and the number of grid faces crossed since leaving the donor.
+fn crest_bits(d: &Drop) -> Option<u16> {
+    let f = Front::from_release(d)?;
+    let [dx, dz] = NORMAL[f.face];
+    let [x, _, z] = Spill::offset(d.pos);
+    let along = (x - (f.cell % W) as i32) * dx + (z - (f.cell / W) as i32) * dz;
+    if !(0..=3).contains(&along) || d.age == 0 {
+        return None;
+    }
+    let thickness = match d.mass {
+        ..=18 => 0,
+        19..=52 => 1,
+        53..=120 => 2,
+        _ => 3,
+    };
+    Some((f.face as u16) << 8 | (along as u16) << 6 | thickness << 4 | d.age)
+}
+
+fn read_crest(pos: [f32; 3], bits: u16) -> Option<Bead> {
+    let age = bits & 15;
+    let face = (bits >> 8) as usize;
+    let [dx, dz] = *NORMAL.get(face)?;
+    let [x, _, z] = Spill::offset(pos);
+    let steps = ((bits >> 6) & 3) as i32;
+    let (x, z) = (x - dx * steps, z - dz * steps);
+    if age == 0 || !(0..W as i32).contains(&x) || !(0..H as i32).contains(&z) {
+        return None;
+    }
+    let f = Front {
+        cell: x as usize + z as usize * W,
+        face,
+    };
+    f.next()?;
+    let u = pos[0] - (x as f32 + 0.5);
+    let w = pos[2] - (z as f32 + 0.5);
+    let distance = u * dx as f32 + w * dz as f32 - crate::breaker::EDGE;
+    let time = age as f32 * crate::surf::DT;
+    if (u * dz as f32 - w * dx as f32).abs() > 0.008
+        || !(-0.005..=time * 5. + 0.005).contains(&distance)
+    {
+        return None;
+    }
+    Some(Bead {
+        pos,
+        age,
+        lane: FREE,
+        jet: ((bits >> 4) & 3) as u8,
+        linked: true,
+        speed: [dx as f32 * distance / time, 0., dz as f32 * distance / time],
+        spill: None,
+        crest: Some(f),
+    })
+}
+
 pub(super) struct Picture {
     pub distant: bool,
     pub origin: Pos,
@@ -747,7 +838,7 @@ pub(super) struct Picture {
 // In the same two bytes send its approximate velocity and volume class.
 // Never use this display estimate for transfers or the conservation ledger.
 fn motion(d: &Drop) -> u16 {
-    if d.lane != FREE {
+    if (d.lane as usize) < LANES {
         let diameter = ((d.mass as f32 / 235.).sqrt() * 8.).round().clamp(1., 15.) as u16;
         return diameter << 11 | u16::from(d.lane) << 8 | d.age.min(255);
     }
@@ -898,8 +989,11 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
         for x in d.pos {
             put!(out, (x * 128.).round() as i16);
         }
-        let bits = if let Some(spill) = Spill::motion(p, d) {
-            if !out.starts_with(WIRE_TRACKS) {
+        let bits = if let Some(crest) = crest_bits(d) {
+            out[..4].copy_from_slice(WIRE_CREST);
+            crest
+        } else if let Some(spill) = Spill::motion(p, d) {
+            if !out.starts_with(WIRE_TRACKS) && !out.starts_with(WIRE_CREST) {
                 out[..4].copy_from_slice(WIRE_SPILLS);
             }
             spill
@@ -993,13 +1087,16 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         return ridge::decode(data);
     }
     let old = bytes.starts_with(b"FCV\x02");
-    let tracks = bytes.starts_with(WIRE_TRACKS);
+    let crests = bytes.starts_with(WIRE_CREST);
+    let tracks = crests || bytes.starts_with(WIRE_TRACKS);
     let spills = tracks || bytes.starts_with(WIRE_SPILLS);
     let shelves = spills || bytes.starts_with(WIRE_LEDGES);
     let jets = shelves || bytes.starts_with(WIRE);
     let colored = jets || bytes.starts_with(b"FCV\x04");
     let prefix: &[u8] = if old {
         b"FCV\x02"
+    } else if crests {
+        WIRE_CREST
     } else if tracks {
         WIRE_TRACKS
     } else if spills {
@@ -1085,9 +1182,19 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     }
     let mut air = Vec::with_capacity(n);
     let mut ledges = BTreeMap::new();
+    let mut fronts = BTreeSet::new();
     for _ in 0..n {
         let pos = read_vector(&mut r)?;
         let v = r.u16()?;
+        if crests && v < 0x0400 {
+            let bead = read_crest(pos, v)?;
+            if fronts.len() >= crate::breaker::MAX_STRIPS || !fronts.insert((bead.crest?, bead.age))
+            {
+                return None;
+            }
+            air.push(bead);
+            continue;
+        }
         if shelves && v & 0x8700 == 0x0500 {
             let at = pos.map(|p| p.floor() as i32);
             if !crate::ledge::valid(at)
@@ -1142,6 +1249,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
             jet,
             speed,
             spill: None,
+            crest: None,
         });
     }
     let mut color = [[0.; 4]; SWATCHES];
@@ -1337,6 +1445,52 @@ mod tests {
         let mut bad = data;
         *bad.last_mut().unwrap() = 1;
         assert!(restore(&bad).is_none(), "cannot recover and stay inverted");
+    }
+
+    #[test]
+    fn a_plunging_sheet_saves_and_shares_the_same_eight_byte_budget() {
+        let mut p = Pool::new(vec![
+            Column {
+                mass: UNIT,
+                bed: -1,
+                ..Default::default()
+            };
+            N
+        ]);
+        p.ocean = false;
+        let src = W * 14 + 7;
+        p.pump(None, Some(src), (UNIT / 2) as u32);
+        p.cell[src].q[0] = 5.;
+        let mut s = Shore::new([0, 64, 0], p);
+        let before = snapshot(&s).len();
+        s.pool.tick();
+        let bytes = save(&s);
+        let restored = restore(&bytes).unwrap();
+        assert_eq!(save(&restored), bytes);
+        assert!(bytes.starts_with(SAVE_CREST));
+        assert!(restore(&bytes[4..]).is_none());
+        let wire = snapshot(&s);
+        assert_eq!(wire.len(), before + 8 * s.pool.air.len());
+        assert!(wire.starts_with(WIRE_CREST));
+        let pic = picture(&wire).unwrap();
+        let d = pic.air.iter().find(|b| b.crest.is_some()).unwrap();
+        assert_eq!(d.age, 1);
+        assert_eq!(d.crest, Some(Front { cell: src, face: 2 }));
+        let mut bad = wire.clone();
+        let start = wire.len() - COLOR_BYTES - 8 * s.pool.air.len();
+        // Zero age cannot carry an airborne trajectory.
+        bad[start + 6] &= 0xf0;
+        assert!(picture(&bad).is_none());
+        let mut again = restored.pool;
+        for _ in 0..30 {
+            s.pool.tick();
+            again.tick();
+            assert_eq!((s.pool.error(), again.error()), (0, 0));
+            assert_eq!(s.pool.air.len(), again.air.len());
+            assert_eq!(s.pool.flow.landed, again.flow.landed);
+        }
+        s.pool = again;
+        assert_eq!(s.pool.error(), 0);
     }
 
     fn running() -> Shore {

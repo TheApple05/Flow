@@ -8,6 +8,8 @@ use std::sync::{LazyLock, Mutex};
 
 #[path = "banks.rs"]
 mod banks;
+#[path = "crests.rs"]
+mod crests;
 
 const ID: &str = "flow:shore";
 const TRACK: usize = 256;
@@ -528,6 +530,7 @@ struct Mesh {
     quads: Vec<PipelineQuad>,
     floor: Vec<PipelineQuad>,
     tracks: Vec<Option<Bead>>,
+    connected: Vec<bool>,
 }
 #[derive(Clone, Copy)]
 struct Material {
@@ -855,6 +858,7 @@ impl Mesh {
         let wet_edges = mat.optics && crate::surface::effect("wetness");
         self.quads.clear();
         self.floor.clear();
+        self.connected.clear();
         let focus = mat.optics
             && mat.effects & 16 != 0
             && !matches!(mat.quality, 1 | 4)
@@ -944,8 +948,6 @@ impl Mesh {
             if focus {
                 self.floor_light(mat, i, now.cells[i]);
             }
-            let velocity = c.velocity[0].hypot(c.velocity[1]);
-            let pigment = [c.foam, c.fresh, c.mud, velocity / 4.];
             // The shader receives one colour per quad. Pack the four shared
             // corner values in its high bits and four readings of composition
             // and current in its low bits. This removes cell boundaries
@@ -953,103 +955,8 @@ impl Mesh {
             let uv = [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]].map(|p| p.map(|v| v as f32));
             let packed = water_color(self.rims[i].map(|v| v.air), c.fresh, c.mud, c.velocity);
             self.quads.push(mat.quad(vs, uv, 0, packed));
-            // A free leading edge has thickness and a visibly lit underside.
-            // Project it beyond the top face only at an overturning front.
-            let dir = if c.velocity[0].abs() > c.velocity[1].abs() {
-                if c.velocity[0] > 0. { 2 } else { 0 }
-            } else if c.velocity[1] > 0. {
-                1
-            } else {
-                3
-            };
-            let next = [
-                x.checked_sub(1).map(|_| i - 1),
-                (z + 1 < H).then_some(i + W),
-                (x + 1 < W).then_some(i + 1),
-                i.checked_sub(W),
-            ][dir];
-            if let Some(k) = next {
-                let diff = c.height - self.cell[k].height;
-                let steepness = diff * velocity;
-                if steepness > 0.32 && velocity > 0.98 && c.depth < 4.2 && self.cell[k].depth > 0.04
-                {
-                    let l = vs[dir];
-                    let r = vs[(dir + 1) % 4];
-                    let forward = [[-1., 0.], [0., 1.], [1., 0.], [0., -1.]][dir];
-                    // A solitary breaking tip tapers on both ends. Adjacent
-                    // cells in the same front share the exact same tip length.
-                    let strength = |i: usize, j: usize| {
-                        let s = self.cell[i];
-                        let fall = (s.height - self.cell[j].height).max(0.);
-                        let speed = s.velocity[0] * forward[0] + s.velocity[1] * forward[1];
-                        if s.depth <= 0.
-                            || s.depth >= 4.2
-                            || speed < 0.84
-                            || self.cell[j].depth <= 0.04
-                        {
-                            return 0.;
-                        }
-                        ((fall * speed - 0.24) * 1.32)
-                            .clamp(0., 1.18)
-                            .min(fall * 2.6)
-                    };
-                    let lip = strength(i, k);
-                    if lip < 0.075 {
-                        continue;
-                    }
-                    let offset = [-(W as isize), -1, W as isize, 1][dir];
-                    let adjacent = |offset: isize| {
-                        let (Some(a), Some(b)) =
-                            (i.checked_add_signed(offset), k.checked_add_signed(offset))
-                        else {
-                            return 0.;
-                        };
-                        if a >= N || b >= N || (offset.abs() == 1 && i / W != a / W) {
-                            return 0.;
-                        }
-                        lip.min(strength(a, b))
-                    };
-                    let left = adjacent(offset);
-                    let right = adjacent(-offset);
-                    let ridge = |s: f32, u: f32, v: f32| {
-                        let mut p = mix3(l, r, s);
-                        let scale = lerp(left, right, s)
-                            + (lip - 0.5 * (left + right)) * (4. * s * (1. - s));
-                        // Ripples run along a front. A world coordinate, shared by
-                        // both sides, keeps the lip continuous at a cell boundary.
-                        let t = (now.step % 8192) as f32 * 0.05;
-                        let drift = (p[0] * 3.68 + p[2] * 2.02 + t * 3.46).sin() * 0.096
-                            + (p[0] * 1.69 - p[2] * 4.75 - t * 1.78).cos() * 0.073;
-                        let scale = scale * (1. + drift);
-                        p[0] += forward[0] * scale * u;
-                        p[2] += forward[1] * scale * u;
-                        p[1] += scale * v;
-                        p
-                    };
-                    let mut last = [l, mix3(l, r, 0.5), r];
-                    for (u, v) in [
-                        (0.26, 0.23),
-                        (0.57, 0.31),
-                        (0.79, 0.18),
-                        (0.88, -0.1),
-                        (0.73, -0.35),
-                    ] {
-                        let wave = [0., 0.5, 1.].map(|s| ridge(s, u, v));
-                        let curl = (0.06 + u * 0.42) * lip.sqrt();
-                        for q in 0..2 {
-                            let points = [last[q], last[q + 1], wave[q + 1], wave[q]];
-                            self.quads.push(mat.quad(
-                                points,
-                                points.map(|p| [p[0], p[2]]),
-                                4,
-                                [c.foam.max(curl), pigment[1], pigment[2], pigment[3]],
-                            ));
-                        }
-                        last = wave;
-                    }
-                }
-            }
         }
+        self.crests(frame, mat, alpha);
         self.sheet = self.quads.len();
         self.ledges(frame, mat, alpha, wet_edges);
         self.fall(frame, mat, alpha);
@@ -1349,6 +1256,7 @@ impl Mesh {
                     jet: first.jet,
                     speed: [0.; 3],
                     spill: None,
+                    crest: None,
                 });
             }
         }
@@ -1515,7 +1423,7 @@ impl Mesh {
             .map_or(0., |p| (now.step - p.step) as f32 * 0.05);
         let joined = self.rivulets(frame, mat, alpha);
         for (i, d) in now.air.iter().enumerate() {
-            if joined.get(i) == Some(&true) {
+            if joined.get(i) == Some(&true) || self.connected.get(i) == Some(&true) {
                 continue;
             }
             let trickle = d.lane != FREE && now.discharge == 0;
@@ -1825,6 +1733,42 @@ mod tests {
         (f, mat)
     }
     #[test]
+    fn the_lip_uses_live_positions_without_optics_and_tears_across_a_missing_step() {
+        let (mut f, mut mat) = water_scene();
+        mat.optics = false;
+        f.prev = None;
+        let mut mesh = Mesh::default();
+        for row in 10..12 {
+            for (age, y) in [(1, 0.1), (2, 0.17), (4, 0.25)] {
+                f.now.air.push(Bead {
+                    age,
+                    pos: [11. + age as f32 * 0.14, y, row as f32 + 0.5],
+                    crest: Some(crate::breaker::Front {
+                        cell: row * W + 10,
+                        face: 2,
+                    }),
+                    lane: FREE,
+                    spill: None,
+                    speed: [2.8, 0., 0.],
+                    jet: 2,
+                    linked: true,
+                });
+            }
+        }
+        mesh.assemble(&f, mat, 1.);
+        assert_eq!(mesh.sheet, N + 4);
+        assert_eq!(mesh.connected, [true, true, false, true, true, false]);
+        let wave = &mesh.quads[N..mesh.sheet];
+        assert_eq!(wave[0].corners[3], wave[2].corners[2]);
+        assert_eq!(wave[1].corners[3], wave[3].corners[2]);
+        assert!((wave[1].corners[2][1] - mat.origin[1] - 0.17).abs() < 0.0001);
+        f.now.air.clear();
+        mesh.assemble(&f, mat, 1.);
+        assert_eq!(mesh.sheet, N);
+        assert!(mesh.connected.is_empty());
+    }
+
+    #[test]
     fn heel_and_toe_stay_on_their_block_at_every_heading() {
         let (_, mat) = water_scene();
         let mut m = Mesh::default();
@@ -1923,6 +1867,7 @@ mod tests {
                 speed: [0.; 3],
                 lane: lane as u8,
                 spill: None,
+                crest: None,
             });
         }
         mesh.fall(&f, material, 1.);
@@ -1959,6 +1904,7 @@ mod tests {
                 pos: [6.06 + 0.03 * i as f32, 22.035 - 0.06 * i as f32, 9.5],
                 speed: [0.6, -0.17 - 0.49 * i as f32, 0.],
                 spill: Some(key),
+                crest: None,
             })
             .collect();
         let mut mesh = Mesh::default();
@@ -2004,6 +1950,7 @@ mod tests {
                 speed: [0.; 3],
                 jet: 8,
                 spill: None,
+                crest: None,
             })
             .collect();
         m.assemble(&f, mat, 1.);

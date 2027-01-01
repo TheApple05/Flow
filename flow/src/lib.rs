@@ -4,6 +4,7 @@ mod aperture;
 pub mod api;
 mod automatic;
 mod basin;
+mod breaker;
 mod brush;
 mod bucket;
 mod catchment;

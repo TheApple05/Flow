@@ -280,7 +280,7 @@ impl Shore {
             "active"
         };
         format!(
-            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={} shelves={} perched={} remote_steps={} mapped={} ridge_bytes={} ridge_updates={} coating={} strides={} strokes={} drips={} prints={}",
+            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={} shelves={} perched={} remote_steps={} mapped={} ridge_bytes={} ridge_updates={} coating={} strides={} strokes={} drips={} prints={} breaking={} breaking_units={}",
             p.step,
             p.stored(),
             f.start,
@@ -318,7 +318,9 @@ impl Shore {
             p.trails.steps,
             p.trails.strokes,
             p.trails.drops,
-            p.trails.prints
+            p.trails.prints,
+            p.air.iter().filter(|d| d.breaking()).count(),
+            p.air.iter().filter(|d| d.breaking()).map(|d| d.mass).sum::<i32>()
         )
     }
     pub(crate) fn write(&self, h: &dyn ServerHost) -> bool {
