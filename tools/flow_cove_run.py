@@ -148,10 +148,23 @@ def ridge(c, report, frames=None):
         frames.mkdir()
         c.call("key", "f1", "tap")
 
-    def check(key, target):
+    def check(key, target, position, look):
+        # A long teleport can complete after an early look-at. In that case
+        # the client kept the uphill angle from the pool and photographed sky.
+        c.call("wait-for", "loaded", "--timeout", 60)
         observations = report[key] = []
         for _ in range(12):
+            before = c.call("state")["player"]
+            if before["block_pos"] != position:
+                c.call("wait", 5)
+                continue
+            facing = c.call("look-at", *look)
             c.call("wait", 25)
+            camera = c.call("state")["player"]
+            turn = (camera["yaw"] - facing["yaw"] + 180) % 360 - 180
+            if (camera["block_pos"] != position or abs(turn) > 0.1
+                    or abs(camera["pitch"] - facing["pitch"]) > 0.1):
+                continue
             marker = c.call("events", "--limit", 1)["last"]
             c.command("flowstyle status")
             c.call(
@@ -172,6 +185,7 @@ def ridge(c, report, frames=None):
             lod = c.call("status").get("lod", {})
             observations.append({
                 "client": lines, "server": row,
+                "camera": {k: camera[k] for k in ("eye", "yaw", "pitch")},
                 "terrain": {k: lod.get(k) for k in (
                     "distance", "effective_distance", "terrain_distance", "source",
                     "active_tiles", "cached_tiles", "resident_quads", "refined_samples",
@@ -197,8 +211,7 @@ def ridge(c, report, frames=None):
         )
 
     try:
-        c.call("look-at", 0, 102, -11)
-        check("pool", "local")
+        check("pool", "local", [4, 68, 14], [0, 102, -11])
         for name, z, stream in [
             ("approach", 236, "local"),
             ("edge", 259, "ridge"),
@@ -206,8 +219,7 @@ def ridge(c, report, frames=None):
         ]:
             c.command(f"tp @s 3.5 185 {z}")
             c.call("wait", 8)
-            c.call("look-at", 0, 114, -11)
-            row = check(name, stream)
+            row = check(name, stream, [3, 185, z], [0, 114, -11])
             discharge(start, row)
         c.call("wait", 120)
         report["budget"] = last = status(c, travelling=True)
@@ -221,8 +233,7 @@ def ridge(c, report, frames=None):
         )
         c.command(home)
         c.call("wait", 35)
-        c.call("look-at", 0, 102, -11)
-        back = check("return", "local")
+        back = check("return", "local", [4, 68, 14], [0, 102, -11])
         discharge(last, back)
     finally:
         c.command(home)
