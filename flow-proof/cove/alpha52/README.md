@@ -25,3 +25,9 @@ The [package comparison](packages.json) checks each archive’s file list and co
 | Flow Visuals | 139,343 | `372d0b6c60b42f7b5569f755ed7962b098be08b00f0571c36e68585370455d7d` |
 
 The two native archives are unsigned and have the same mod ID. Install only one in an instance. This candidate is still being tested. Use the [alpha.50 release](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.50) for the published download.
+
+## Standalone installation
+
+The launcher built [one client and a dedicated server](install.json) from a fresh extraction of `Flow.hmod` in separate directories. The prebuilt Horizon game was reused. The launcher reported 70 seconds for the client and 88 seconds for the server. Both records listed only Flow `0.2.0-alpha.52` with installed source SHA-256 `5102179751ac4f3fd06b4eff0118f84fd5af4a9411b4c95b92cc1e8aaafbbbbf`. Neither was a trial build and neither left out a mod. The source hash identifies the launcher input. Use the archive checksum above to check the file itself.
+
+The gameplay tests use copies of the [published Cove](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/CascadeCove.zip), SHA-256 `823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196`. This keeps the terrain and the starting water the same as alpha.50.
