@@ -36,6 +36,8 @@ pub struct Shore {
     // Only cells traced by falling water, rebuilt from loaded blocks on restore.
     obstacles: BTreeMap<Pos, bool>,
     relief: relief::Relief,
+    /// Next column on first visit to a pre-vegetation save. N means complete.
+    growth: Option<usize>,
     offset: usize,
     waiting: Option<Pos>,
     fault: bool,
@@ -70,6 +72,7 @@ impl Shore {
             dirty: BTreeSet::new(),
             obstacles: BTreeMap::new(),
             relief: relief::Relief::new(origin),
+            growth: None,
             waiting: None,
             fault: false,
             writes: 0,
@@ -191,11 +194,15 @@ impl Shore {
                     result.bed = j + 1;
                 }
                 None if palette.plants.contains(&b.block()) => {
+                    if result.bed + i32::from(result.film.canopy) == j {
+                        result.film.canopy += 1;
+                    }
                     result.mass += UNIT;
                     has_floor = true;
                 }
                 _ => {
                     result.mass = 0;
+                    result.film.canopy = 0;
                     result.bed = j + 1;
                     floor = Some(b);
                     has_floor = true;
@@ -252,6 +259,7 @@ impl Shore {
             return Err("Shore needs a body of water at this elevation");
         }
         let mut s = Self::new(origin, Pool::new(cells));
+        s.growth = Some(N);
         // A new patch is closed until an operator designates the seaward edge.
         s.pool.ocean = false;
         Ok(s)
@@ -280,7 +288,7 @@ impl Shore {
             "active"
         };
         format!(
-            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={} shelves={} perched={} remote_steps={} mapped={} ridge_bytes={} ridge_updates={} coating={} strides={} strokes={} drips={} prints={} breaking={} breaking_units={}",
+            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={} shelves={} perched={} remote_steps={} mapped={} ridge_bytes={} ridge_updates={} coating={} strides={} strokes={} drips={} prints={} breaking={} breaking_units={} plants={} surveyed={} fish_wakes={} turns={}",
             p.step,
             p.stored(),
             f.start,
@@ -320,7 +328,18 @@ impl Shore {
             p.trails.drops,
             p.trails.prints,
             p.air.iter().filter(|d| d.breaking()).count(),
-            p.air.iter().filter(|d| d.breaking()).map(|d| d.mass).sum::<i32>()
+            p.air
+                .iter()
+                .filter(|d| d.breaking())
+                .map(|d| d.mass)
+                .sum::<i32>(),
+            p.cell
+                .iter()
+                .map(|c| usize::from(c.film.canopy))
+                .sum::<usize>(),
+            self.growth.unwrap_or(0),
+            p.school.wakes,
+            p.school.turns
         )
     }
     pub(crate) fn write(&self, h: &dyn ServerHost) -> bool {
@@ -599,6 +618,25 @@ impl Shore {
         Ok(result)
     }
 
+    // Reading a stock block projection as new liquid would destroy saved
+    // fractional levels. Only observe the roots and stop at the first gap.
+    fn observe_plants(&mut self, mut plant: impl FnMut(Pos) -> Option<bool>) {
+        let [x, y, z] = self.origin;
+        let start = self.growth.unwrap_or(0);
+        for i in start..(start + W).min(N) {
+            let c = &mut self.pool.cell[i];
+            let mut stems = 0;
+            for row in c.bed..MAX_BED {
+                match plant([x + (i % W) as i32, y + row, z + (i / W) as i32]) {
+                    Some(true) => stems += 1,
+                    Some(false) => break,
+                    None => return,
+                }
+            }
+            c.film.canopy = stems;
+            self.growth = Some(i + 1);
+        }
+    }
     fn rescan(
         &mut self,
         h: &dyn ServerHost,
@@ -747,8 +785,10 @@ impl Shore {
                 c.mass >= UNIT / 32 && depth >= -0.1 && hi[1] >= bottom + f64::from(c.bed);
             let area = ((hi[0] - lo[0]) * (hi[2] - lo[2])).clamp(0.05, 6.);
             let height = (hi[1] - lo[1]).clamp(0.05, 8.) as f32;
+            let fish = crate::school::fish(&id);
             let mut load = 0.;
-            if !boat
+            if !fish
+                && !boat
                 && !drop
                 && shelf.is_none()
                 && id != "minecraft:armor_stand"
@@ -810,6 +850,20 @@ impl Shore {
                 }
                 continue;
             }
+            if fish && shelf.is_none() {
+                if self.effects & crate::waders::NO_TRAILS == 0 {
+                    self.pool
+                        .tail(e.id(), i, feet[1], depth as f32, vel, area as f32);
+                }
+                if currents {
+                    let [dx, dz] =
+                        self.pool
+                            .school
+                            .turn(&self.pool.cell, self.pool.step, e.id(), i);
+                    push[0] += f64::from(dx);
+                    push[2] += f64::from(dz);
+                }
+            }
             let velocity = c.velocity();
             let occupants = if boat {
                 e.passengers(h).map_or(0, |v| v.len().min(4))
@@ -855,7 +909,7 @@ impl Shore {
                     .impact_spray(i, (-v[1]) as f32, area as f32 * (1. + load * 0.5));
             }
             let speed = (v[0].hypot(v[2]) + 0.7 * v[1].abs()).min(1.);
-            if shelf.is_none() && speed > 0.035 && self.pool.step.is_multiple_of(2) {
+            if !fish && shelf.is_none() && speed > 0.035 && self.pool.step.is_multiple_of(2) {
                 self.pool.disturb(
                     i,
                     (speed * area * 1.65) as f32,
@@ -958,6 +1012,13 @@ impl Shore {
         if let Err(pos) = self.rescan(h, level, palette) {
             self.waiting = Some(pos);
             return;
+        }
+        if self.growth != Some(N) {
+            self.observe_plants(|pos| {
+                level
+                    .block_state(h, pos)
+                    .map(|b| palette.plants.contains(&b.block()))
+            });
         }
         if self.waiting.take().is_some() {
             self.obstacles.clear();

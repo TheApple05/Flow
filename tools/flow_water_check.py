@@ -25,7 +25,13 @@ def read(data, *, shelf=None):
         return range(n)
 
     remote, mapped = 0, 0
-    if data.startswith(b"FCS\x07"):
+    surveyed = 0
+    plants = ()
+    if data.startswith(b"FCS\x09"):
+        _, surveyed = take("4sH")
+        require(surveyed <= 1280, "bad plant survey position")
+        plants = take("1280B")
+    if data[offset:offset + 4] == b"FCS\x07":
         _, remote, mapped = take("4sQB")
         require(mapped in (0, 1) and (mapped or remote), "bad map state")
         if mapped:
@@ -53,6 +59,12 @@ def read(data, *, shelf=None):
         impacts,
     ) = take("7q3Q")
     columns = [take("iii5fi") for _ in range(32 * 40)]
+    if plants:
+        require(magic[3] >= 4, "bad vegetation version")
+        require(
+            all(-8 <= row[0] <= 10 - n for row, n in zip(columns, plants, strict=True)),
+            "plant height above shore limit",
+        )
     parcels = [take("6fiiHB") for _ in count(1024)]
     strips = [r for r in parcels if 8 <= r[-1] <= 11]
     require(bool(strips) == crests and len(strips) <= 128, "bad crest header")
@@ -193,6 +205,8 @@ def read(data, *, shelf=None):
         "edits": edits,
         "ground": ground,
         "contact": stores,
+        "plants": sum(plants),
+        "surveyed": surveyed,
         "chemistry": chemistry,
         "physics": controls,
         "airborne": air,

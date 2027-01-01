@@ -100,6 +100,7 @@ pub struct Ledger {
 pub struct Pool {
     pub fleet: crate::craft::Fleet,
     pub trails: crate::waders::Trails,
+    pub school: crate::school::School,
     pub tuning: crate::forcing::Tuning,
     pub cell: Vec<Column>,
     pub air: Vec<Drop>,
@@ -129,6 +130,7 @@ impl Pool {
         Self {
             fleet: Default::default(),
             trails: Default::default(),
+            school: Default::default(),
             tuning: Default::default(),
             flow: Ledger {
                 start: cell
@@ -235,6 +237,21 @@ impl Pool {
         });
     }
 
+    // Flexible shoots expose less frontal area as they bend. At the same
+    // speed, a short meadow offers less resistance in deep water. Count only
+    // the wet portion above the shared sill, including the downstream roots.
+    fn meadow(a: Column, b: Column, sill: f32, depth: f32, speed: f32) -> f32 {
+        if a.film.canopy | b.film.canopy == 0 || depth <= 0. || speed == 0. {
+            return 0.;
+        }
+        let exposed = |c: Column| {
+            let wet = (c.mass as f32 / UNIT as f32).min(f32::from(c.film.canopy));
+            (c.bed as f32 + wet - sill).max(0.)
+        };
+        let cover = 0.5 * (exposed(a) + exposed(b)) / depth;
+        DT * 0.6 * cover * speed / (1. + (speed / 0.85).powi(2)).cbrt()
+    }
+
     // All accelerations see the SAME water surface. Using the rise just
     // produced by another face here creates a growing checkerboard wave.
     fn predict(&mut self, i: usize, j: usize, dir: usize, breeze: f32) {
@@ -245,7 +262,9 @@ impl Pool {
         let db = (b.altitude() - sill).max(0.);
         let wet = da.max(db).min(8.);
         let drag = 0.004 + 0.021 / (1. + wet * 4.) + 0.008 * a.q[dir].abs() / wet.max(0.25);
-        let resistance = 1. + self.tuning.viscosity as f32 * 0.01 * drag;
+        let resistance = 1.
+            + self.tuning.viscosity as f32 * 0.01 * drag
+            + Self::meadow(a, b, sill, da.max(db), a.q[dir].abs() / wet.max(0.25));
         let wind = if a.film.roof == 0 && b.film.roof == 0 {
             breeze * breeze.abs() * 0.0018 * wet.min(1.)
         } else {
@@ -345,6 +364,9 @@ impl Pool {
         let c = &mut self.cell[index];
         if c.mass == 0 {
             return;
+        }
+        if amp >= 0.12 {
+            self.school.alert(self.step, index, amp);
         }
         let factor = (c.mass as f32 / UNIT as f32).min(2.);
         c.foam = (c.foam + amp * 0.42).min(1.);
@@ -807,6 +829,45 @@ mod tests {
         ]);
         p.ocean = false;
         p
+    }
+    #[test]
+    fn rooted_grass_slows_both_directions_and_yields_to_the_current() {
+        let face = |roots: [u8; 2], depth: i32, speed: f32| {
+            let mut p = tank(depth);
+            p.cell[0].film.canopy = roots[0];
+            p.cell[1].film.canopy = roots[1];
+            p.cell[0].q[0] = speed * depth as f32;
+            p.predict(0, 1, 0, 0.);
+            p.cell[0].velocity()[0]
+        };
+        let open = face([0, 0], 1, 1.);
+        let grass = face([1, 1], 1, 1.);
+        let fringe = face([1, 0], 1, 1.);
+        assert!(0. < grass && grass < fringe && fringe < open);
+        assert_eq!(fringe, -face([0, 1], 1, -1.));
+        assert!(grass < face([1, 1], 4, 1.));
+        assert!(face([4, 4], 4, 1.) < face([1, 1], 4, 1.));
+        assert_eq!(face([1, 1], 1, 0.), 0.);
+        let extra = |v| v / face([1, 1], 1, v) - v / face([0, 0], 1, v);
+        assert!(extra(4.) > extra(1.) && extra(4.) < 4. * extra(1.));
+    }
+    #[test]
+    fn stems_below_a_sill_leave_the_face_clear_and_never_store_water() {
+        let mut p = tank(1);
+        p.cell[0].bed = -3;
+        p.cell[0].mass = 3 * UNIT;
+        p.flow.start = p.stored();
+        p.cell[0].q[0] = 1.;
+        let mut bare = p.clone();
+        p.cell[0].film.canopy = 2;
+        p.predict(0, 1, 0, 0.);
+        bare.predict(0, 1, 0, 0.);
+        assert_eq!(p.cell[0].q, bare.cell[0].q);
+        p.cell[0].film.canopy = 3;
+        for _ in 0..100 {
+            p.tick();
+            assert_eq!(p.error(), 0);
+        }
     }
     #[test]
     fn a_breaker_spends_the_face_flux_and_lands_outside_its_column() {

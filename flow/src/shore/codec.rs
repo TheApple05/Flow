@@ -17,6 +17,7 @@ const WIRE_LEDGES: &[u8] = b"FCV\x06";
 const WIRE_SPILLS: &[u8] = b"FCV\x07";
 const WIRE_TRACKS: &[u8] = b"FCV\x08";
 const SAVE_CREST: &[u8] = b"FCS\x08";
+const SAVE_PLANTS: &[u8] = b"FCS\x09";
 const WIRE_CREST: &[u8] = b"FCV\x09";
 const PULL: [i16; 8] = [40, 55, 70, 85, 100, 115, 130, 150];
 const TILE: usize = 4;
@@ -91,6 +92,11 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
     let held = p.trails.for_save(&p.held);
     let mut out = Vec::with_capacity(256 + N * 94 + p.air.len() * 71 + held.len() * 46);
     let boats = p.fleet.saved();
+    if let Some(cursor) = s.growth {
+        out.extend_from_slice(SAVE_PLANTS);
+        put!(out, cursor as u16);
+        out.extend(p.cell.iter().map(|c| c.film.canopy));
+    }
     if s.relief.ready() || s.relief.ticks != 0 {
         out.extend_from_slice(SAVE_MAP);
         put!(out, s.relief.ticks, u8::from(s.relief.ready()));
@@ -237,6 +243,14 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
 }
 
 pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
+    let (bytes, plants) = if let Some(rest) = bytes.strip_prefix(SAVE_PLANTS) {
+        let mut r = Read(rest);
+        let cursor = r.count(N)?;
+        let (counts, tail) = r.0.split_at_checked(N)?;
+        (tail, Some((cursor, counts)))
+    } else {
+        (bytes, None)
+    };
     // Fixed-size optional collision record, followed by one ordinary save.
     // A partially observed map may never be used to continue a waterfall.
     let (bytes, remote, map) = if let Some(rest) = bytes.strip_prefix(SAVE_MAP) {
@@ -274,6 +288,9 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     let boats = bytes.starts_with(SAVE_BOATS);
     let shelves = boats || bytes.starts_with(SAVE_LEDGES);
     let tuned = shelves || bytes.starts_with(SAVE);
+    if plants.is_some() && !tuned {
+        return None;
+    }
     let chemistry = tuned || bytes.starts_with(b"FCS\x03");
     let magic: &[u8] = if legacy {
         b"FCS\x01"
@@ -421,6 +438,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     let pool = Pool {
         fleet: Default::default(),
         trails: Default::default(),
+        school: Default::default(),
         tuning: Default::default(),
         ledges: BTreeMap::new(),
         cell,
@@ -456,6 +474,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
         for c in &mut s.pool.cell {
             c.film = crate::film::Contact {
                 kind: r.u8().filter(|&m| m <= crate::film::HOT)?,
+                canopy: 0,
                 roof: r.u8().filter(|&v| v == 255 || v <= 32)?,
                 cold: r.bit()?,
                 arid: r.bit()?,
@@ -472,6 +491,15 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     } else {
         // Re-measure materials exactly once when upgrading an existing patch.
         s.dirty.extend(0..N);
+    }
+    if let Some((cursor, counts)) = plants {
+        s.growth = Some(cursor);
+        for (c, &height) in s.pool.cell.iter_mut().zip(counts) {
+            if c.bed + i32::from(height) > MAX_BED {
+                return None;
+            }
+            c.film.canopy = height;
+        }
     }
     if chemistry {
         for c in &mut s.pool.cell {
@@ -1511,6 +1539,50 @@ mod tests {
         s.offset = 333;
         s.dirty.insert(1);
         s
+    }
+    #[test]
+    fn old_water_gets_bounded_restartable_plant_measurements_without_volume_edits() {
+        let mut s = running();
+        s.relief.ticks = 1;
+        let original = save(&s);
+        let wire = snapshot(&s);
+        s = restore(&original).unwrap();
+        let stored = s.pool.stored();
+        let mut reads = 0;
+        s.observe_plants(|[x, y, _]| {
+            reads += 1;
+            if x == -14 && y == 61 {
+                return None;
+            }
+            Some(y < 62)
+        });
+        assert_eq!(reads, 8);
+        assert_eq!(s.growth, Some(2));
+        assert_eq!(s.pool.cell[1].film.canopy, 2);
+        assert_eq!(s.pool.cell[2].film.canopy, 0);
+        let partial = save(&s);
+        assert!(partial.starts_with(SAVE_PLANTS));
+        assert_eq!(&partial[6 + N..], &original);
+        s = restore(&partial).unwrap();
+        s.observe_plants(|_| Some(false));
+        assert_eq!(s.growth, Some(2 + W));
+        while s.growth != Some(N) {
+            s.observe_plants(|_| Some(false));
+        }
+        s.observe_plants(|_| panic!("repeated completed survey"));
+        assert_eq!(s.pool.stored(), stored);
+        assert_eq!(s.pool.error(), 0);
+        assert_eq!(snapshot(&s), wire);
+        assert_eq!(s.pool.cell[1].film.canopy, 2);
+        let saved = save(&s);
+        assert_eq!(save(&restore(&saved).unwrap()), saved);
+        assert!(restore(&saved[..N + 5]).is_none());
+        let mut broken = saved.clone();
+        broken[4..6].copy_from_slice(&((N + 1) as u16).to_le_bytes());
+        assert!(restore(&broken).is_none());
+        let mut broken = saved;
+        broken[6 + 175] = 9; // Bed 2, limit 10.
+        assert!(restore(&broken).is_none());
     }
     #[test]
     fn an_absent_shore_keeps_the_observed_shelf_and_one_clock_across_restart() {

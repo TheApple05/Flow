@@ -41,6 +41,8 @@ pub fn kind(name: &str) -> u8 {
 #[derive(Clone, Copy, Default, Debug, PartialEq, Eq)]
 pub struct Contact {
     pub kind: u8,
+    /// Height of rooted aquatic plants in blocks. Their surrounding water is already counted.
+    pub canopy: u8,
     /// Zero is open sky. Positive values are the measured clearance
     /// below a roof. A distant unknown roof receives no local precipitation.
     pub roof: u8,
@@ -73,6 +75,7 @@ impl Contact {
     }
     pub fn replace_surface(&mut self, new: Self) {
         self.kind = new.kind;
+        self.canopy = new.canopy;
         self.cold = new.cold;
         self.arid = new.arid;
         self.roof = new.roof;

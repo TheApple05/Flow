@@ -24,6 +24,7 @@ mod policy;
 mod region;
 mod reserve;
 mod runoff;
+mod school;
 mod shore;
 mod showcase;
 mod soundscape;

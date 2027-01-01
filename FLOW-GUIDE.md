@@ -1,6 +1,6 @@
 # Try Flow on a disposable world
 
-**Development guide for 0.2.0-alpha.3**
+**Development guide for 0.2.0-alpha.4**
 
 **[Cascade Cove · 0.2.0-alpha.1 prerelease](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.1)** · [Build evidence](flow-proof/cove/README.md) · [Tested versions](flow-proof/cove/recovery/compatibility.md) · [Try the optional world](FLOW-SHOWCASE.md) · [Previous release and instructions](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3)
 
@@ -106,6 +106,10 @@ In a separate, loaded test area with no active basin or automatic simulation, us
 Read `/flow surf` for the balance, `/flow phases` for film, soil, groundwater, snow, slush, ice, vapor and hanging drops, and `/flow composition <pos>` for a water sample. Shore measurements use **4,096 units per block**. Regional measurements use **eight**. See [Cascade Cove](FLOW-SHOWCASE.md) for currents, brushes, weather, wave events, waterfall controls and the nine-site route.
 
 For an elevated pool use `/flow shelf <min> <max>` with both opposite corners in increasing coordinate order. In Cascade Cove, `/flow shelf -4 126 -9 4 126 -3` measures the inside of the test tray. It counts only water resting on supports in the inclusive box. The `perched` reading from `/flow surf` covers the entire cliff.
+
+### Swim through a meadow
+
+In a managed shore, look for rooted seagrass or kelp. Read `plants` and `surveyed` with `/flow surf`. On a copy of an older world wait for 1,280 surveyed columns. Splash beside a group of cod with `/flow splash <x> <y> <z>` and watch `fish_wakes` and `turns`. The shore's `currents` switch controls the added turn impulse. The `trails` switch controls tail wakes. Fish still displace water when both are off. See the [pool experiment and save changes](flow-proof/cove/habitat.md). Back up the world before upgrading.
 
 ### Walk out onto a dry bank
 
