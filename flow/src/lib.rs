@@ -182,6 +182,14 @@ impl FlowMod {
     fn save_reserve(&self, h: &mut dyn ServerHost) {
         if let Ok(mut s) = self.simulation.try_lock() {
             s.save_basin(h);
+            if s.meter_dirty && !s.fault {
+                let data = s.policy.encode(s.automatic, s.paused, s.region.as_ref());
+                if h.world_data_files().write(&settings(), &data).is_ok() {
+                    s.meter_dirty = false;
+                } else {
+                    s.fault = true;
+                }
+            }
         }
         if let Ok(mut sim) = self.simulation.try_lock()
             && let Some(shore) = &mut sim.shore
@@ -890,6 +898,9 @@ impl Hooks for FlowMod {
             && let Ok(mut s) = self.simulation.try_lock()
         {
             let p = [e.pos.x, e.pos.y, e.pos.z];
+            if !s.fault && s.policy.note_change(h, p, e) {
+                s.meter_dirty = true;
+            }
             // Our phase writes already hold the simulation lock. Any other
             // edit ends ownership, including replacing ice with decorative ice.
             s.basin.ice.remove(&p);

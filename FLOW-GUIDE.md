@@ -86,6 +86,12 @@ Operators with permission level 2 control water. Use a loaded area and include t
 4. Verify `/flow feed 1` and `/flow status`. Use `/flow rate <pos> <rate>` to set a spring to 1–8 eighths per four ticks, or `/flow remove <pos>` to cut off a supply. A regional `/flow ocean <pos>` can both supply and take back water. `/flow seep <pos>` draws on finite groundwater. The direct `/flow region <min> <max>` command in the gate exercise replaces the selection and clears local feeds. Reserve it for known fixtures.
 5. On builds with [seasonal springs](flow-proof/cove/supplies.md#seasonal-springs), try `/flow recharge <pos> 2`. It protects a dry supply of up to two eighths every four ticks. Enable `/flow effect groundwater true` to supplement it from the aquifer. Rain and snowmelt over exposed soil replenish the aquifer when those effects are on. Use `/flow rate <pos> 2` to switch back to a fixed supply before downgrading, and keep a pre-conversion backup.
 
+### Measure an infinite source
+
+On the 0.2.0-alpha.10 development branch and later, protect a filled two-by-two well and note `/flow kept 1` before and after removing one source with a bucket. The counters start when you protect the site. `other_out` records the withdrawal. When Horizon fills the gap from the neighbors, `flow_in` records the gain and `formed` counts new sources. `refill` is the part of that gain occurring in the transition to a source. A flowing cell that already holds seven eighths adds just one more. `net` includes every gain and loss since protection. Compare it with the change in the well's contents.
+
+The meter counts free-standing water in eighths of a block. It excludes waterlogged solids and cannot distinguish a stream entering the volume from one spreading within it. `/flow rules` retains totals across releases of protected areas. Per-site readings end when the area is released. Keep a backup before upgrading. An older version cannot read metered protection records.
+
 Use `/flow rules` to inspect the current policy. For an ordinary basin, run `/flow mode realistic`, read the effects and then `/flow apply realistic` to confirm. Substitute the same mode in both commands. The showcase has its own controls.
 
 On seasonal builds use `/flow weather` for [soil, runoff and heat controls](flow-proof/cove/supplies.md#rainfall-infiltration-and-heat). Try `/flow effect flooding true` and `/flow effect drought true` independently in a disposable basin. To stop either, repeat the command with `false`. Water already released stays in the world.

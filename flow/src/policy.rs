@@ -14,6 +14,8 @@ use std::collections::BTreeMap;
 
 type ResultOf<T> = Result<T, &'static str>;
 const MAX_KEEP: usize = 32;
+mod meter;
+use meter::Record;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 #[repr(u8)]
@@ -87,6 +89,9 @@ pub struct Policy {
     pub mode: Mode,
     pub extensions: bool,
     keep: Vec<Region>,
+    // The lifetime tally survives release. A new protection starts at zero.
+    meters: BTreeMap<Pos, Record>,
+    lifetime: Record,
 }
 pub fn intersects(a: &Region, b: &Region) -> bool {
     (0..3).all(|i| a.min[i] <= b.max[i] && b.min[i] <= a.max[i])
@@ -113,16 +118,27 @@ impl Policy {
     pub fn encode(&self, automatic: bool, paused: bool, r: Option<&Region>) -> Vec<u8> {
         // Length covers the optional region and every spring. Without it,
         // losing exactly one source entry could still look like a valid save.
+        let measured = self.lifetime != Record::default();
         let mut out = vec![
-            5,
+            if measured { 6 } else { 5 },
             0,
             0,
             self.mode as u8 | (u8::from(self.extensions) << 7),
             self.keep.len() as u8,
         ];
+        if measured {
+            self.lifetime.encode(&mut out)
+        }
         for region in &self.keep {
             for coord in region.min.into_iter().chain(region.max) {
                 out.extend(coord.to_le_bytes());
+            }
+            if measured {
+                self.meters
+                    .get(&region.min)
+                    .copied()
+                    .unwrap_or_default()
+                    .encode(&mut out);
             }
         }
         out.extend([3, u8::from(automatic) | (u8::from(paused) << 1)]);
@@ -135,7 +151,7 @@ impl Policy {
     }
     pub fn decode(bytes: &[u8]) -> Option<(Self, &[u8])> {
         let body = match bytes {
-            [5, lo, hi, rest @ ..]
+            [5 | 6, lo, hi, rest @ ..]
                 if usize::from(u16::from_le_bytes([*lo, *hi])) == bytes.len() =>
             {
                 rest
@@ -160,16 +176,26 @@ impl Policy {
             Mode::Custom,
         ]
         .get((mode & 127) as usize)?;
-        let (ranges, rest) = body.split_at_checked(*count as usize * 24)?;
+        let measured = bytes[0] == 6;
+        let (lifetime, body) = if measured {
+            let (total, rest) = body.split_at_checked(meter::SIZE)?;
+            (Record::decode(total)?, rest)
+        } else {
+            (Record::default(), body)
+        };
+        let length = 24 + if measured { meter::SIZE } else { 0 };
+        let (ranges, rest) = body.split_at_checked(*count as usize * length)?;
         if !matches!(rest, [3, 0..=2, ..]) {
             return None;
         }
         let mut policy = Self {
             mode,
             extensions,
+            lifetime,
             ..Default::default()
         };
-        for b in ranges.chunks_exact(24) {
+        let mut left = lifetime;
+        for b in ranges.chunks_exact(length) {
             let pos = |i: usize| {
                 std::array::from_fn(|n| {
                     i32::from_le_bytes(b[i + n * 4..i + n * 4 + 4].try_into().unwrap())
@@ -178,6 +204,13 @@ impl Policy {
             let r = Region::new(pos(0), pos(12))?;
             if r.min != pos(0) || policy.overlaps(&r) {
                 return None;
+            }
+            if measured {
+                let record = Record::decode(&b[24..])?;
+                left.subtract(record)?;
+                if record != Record::default() {
+                    policy.meters.insert(r.min, record);
+                }
             }
             policy.keep.push(r);
         }
@@ -400,11 +433,12 @@ impl Simulation {
                 ))
             }
             "rules" => Ok(format!(
-                "Flow {:?}. {}. {} protected areas. Extensions={}. /flow kept 1",
+                "Flow {:?}. {}. {} protected areas. Extensions={}. All protections including released sites {}. /flow kept 1",
                 self.policy.mode,
                 self.policy.mode.describe(),
                 self.policy.keep.len(),
-                self.policy.extensions
+                self.policy.extensions,
+                self.policy.lifetime.report()
             )),
             "kept" => {
                 let site = self
@@ -413,8 +447,15 @@ impl Simulation {
                     .get(index(cmd)? - 1)
                     .ok_or("Outside the protection list")?;
                 Ok(format!(
-                    "Vanilla rules {:?} through {:?}. /flow release <pos> to release",
-                    site.min, site.max
+                    "Vanilla rules {:?} through {:?}. {}. /flow release <pos> to release",
+                    site.min,
+                    site.max,
+                    self.policy
+                        .meters
+                        .get(&site.min)
+                        .copied()
+                        .unwrap_or_default()
+                        .report()
                 ))
             }
             "keep" | "release" => {
@@ -438,10 +479,13 @@ impl Simulation {
                     "This site keeps normal Horizon water rules"
                 } else {
                     let p = point(cmd, "pos").ok_or("Missing position")?;
-                    if !next.protected(p) {
-                        return Err("No protection here");
-                    }
-                    next.keep.retain(|r| !r.contains(p));
+                    let index = next
+                        .keep
+                        .iter()
+                        .position(|r| r.contains(p))
+                        .ok_or("No protection here")?;
+                    let removed = next.keep.remove(index);
+                    next.meters.remove(&removed.min);
                     "Site released. Review it before converting"
                 };
                 h.world_data_files()
@@ -550,6 +594,7 @@ mod tests {
             mode: Mode::Simulation,
             extensions: true,
             keep: vec![Region::new([0, 0, 0], [2, 1, 2]).unwrap()],
+            ..Default::default()
         };
         let mut r = Region::new([12, 0, 0], [13, 2, 1]).unwrap();
         r.sources.insert(r.min, 2);
