@@ -330,6 +330,16 @@ The [archive comparison](biomes.json) covers 88,792 sea-level water and seagrass
 
 Every chunk matched byte for byte after removing the biome tags and serializing the remainder. All 7,872 columns along the join match the stock climate survey. The 112-block drop, clear camera route over 832 ticks and warm lagoon survived. The checker originally shadowed the block name reader with a command-line option. The corrected command above ran against the same generated zip.
 
+### What changed at long distance
+
+The [revised ridge route](ridge90.json) used [the same alpha.26 client](ridge71.json) and render distances of 7 and 48 chunks for full and distant terrain respectively. At Z 340.5 the uninterrupted warm band on the west recedes. A darker staircase crosses the middle of the inlet. **The save passed its geography checks but the distant color still needs work.** The number of straight boundaries in the archive does not predict how the distant tiles will look.
+
+| [Original extended map](high71.png) | [Column climates](high90.png) |
+| --- | --- |
+| ![Earlier color bands](high71.png) | ![Blue steps in the middle of the bay](high90.png) |
+
+The [approach](approach90.png) now shows the cliff. A previous capture facing sky had a positive water draw count. The [camera check](../../../tools/flow_cove_run.py) waits for the destination before aiming and checks the angle again before accepting the frame. The [nearer ridge](edge90.png) and [return to the pool](return90.png) show water at both distances. Twelve distant updates carried 51,660 bytes in the final hold. The spring survived the return and reload with zero reported balance error.
+
 ## Banks, atmosphere and the waterline
 
 All these gameplay samples use [alpha.26](install-a57eccc.json). [254 SDK checks passed](../unit-c12e52f.txt) for the separate alpha.27 source. The standalone mesh benchmark was skipped.
