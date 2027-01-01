@@ -1,0 +1,54 @@
+{
+  "reference": "508e5bb5ae84c9173e49e4e0446dbcece68cce465a15ac0fecb1de74dd479d2a",
+  "candidate": "7866733a60cd3b8e61147e6c9fe483882588d26e23e2c0d67d2677be7cdeaac6",
+  "chunks": 960,
+  "non_biome_sha256": "a7dbc633966eb963ed598997bb6302199d7739d250f4c63de5fd15875429798a",
+  "checked_perimeter": 7872,
+  "water_columns": 88792,
+  "before": {
+    "longest": 144,
+    "over_32": 6,
+    "boundaries": 595
+  },
+  "after": {
+    "longest": 11,
+    "over_32": 0,
+    "boundaries": 1981
+  },
+  "sites": {
+    "cove": "minecraft:lukewarm_ocean",
+    "creek": "minecraft:old_growth_spruce_taiga",
+    "lake": "minecraft:old_growth_spruce_taiga",
+    "abyss": "minecraft:deep_ocean",
+    "storm": "minecraft:lukewarm_ocean",
+    "caverns": "minecraft:old_growth_spruce_taiga",
+    "dam": "minecraft:old_growth_spruce_taiga",
+    "lab": "minecraft:old_growth_spruce_taiga",
+    "lagoon": "minecraft:warm_ocean"
+  },
+  "survey": {
+    "chunks": 960,
+    "mountain_sample": [
+      20,
+      261,
+      -180
+    ],
+    "relief": 198,
+    "views": {
+      "cove": "air",
+      "creek": "air",
+      "lake": "air",
+      "abyss": "water",
+      "storm": "air",
+      "caverns": "air",
+      "dam": "air",
+      "lab": "air",
+      "lagoon": "air"
+    },
+    "camera_ticks": 832,
+    "underwater": 73,
+    "drop_blocks": 112,
+    "blocked_frames": 0,
+    "obstructions": []
+  }
+}

@@ -326,6 +326,10 @@ python tools/flow_showcase.py --package climate.zip --relief flow-proof/cove/riv
 python tools/flow_headlands.py --reference headlands.zip --candidate climate.zip --relief flow-proof/cove/river/relief.i16.gz --climate flow-proof/cove/river/climate.u8.gz --output climate-check.json
 ```
 
+The [archive comparison](biomes.json) covers 88,792 sea-level water and seagrass columns. The longest straight line between different biomes fell from 144 blocks to 11. Six runs over 32 blocks became zero. The total number of boundary edges rose from 595 to 1,981. Look for mottling in the new map as well as long seams. These are differences in the save, before any interpolation in the renderer.
+
+Every chunk matched byte for byte after removing the biome tags and serializing the remainder. All 7,872 columns along the join match the stock climate survey. The 112-block drop, clear camera route over 832 ticks and warm lagoon survived. The checker originally shadowed the block name reader with a command-line option. The corrected command above ran against the same generated zip.
+
 ## Banks, atmosphere and the waterline
 
 All these gameplay samples use [alpha.26](install-a57eccc.json). [254 SDK checks passed](../unit-c12e52f.txt) for the separate alpha.27 source. The standalone mesh benchmark was skipped.
@@ -504,3 +508,15 @@ In the [other moving and held views](views34.json) the [Realistic curtain](chann
 Alpha.50 carries each lane's landing elevation in the existing alpha byte of the built-in Realistic curtain. The client reconstructs a height within 0.38 blocks over the normal range. The reserved value 255 means that the stream has no observed contact. Smooth, Voxel, geometry inspection and external materials keep the old byte.
 
 The [fall material](../../../flow/assets/flow/shaders/pipeline/shore.wgsl) stretches patches of clear green and silvery water on the flight clock. A faster jet begins breaking up farther above the measured landing. The edges shed irregular clusters, and white water at the bottom fades when the impact disappears. This changes neither the path of a drop nor its force. Check the moving edge at the upper rock, the longer fall beside it and the gaps between them in the five held views and during a diversion.
+
+### Extension compatibility on alpha.29
+
+[Flow 000ab92](https://github.com/TheApple05/Flow/tree/000ab921e13edc5cfe73dd8ea575d1428300f1ff/flow) ran beside Lockkeeper, Estuary and Tideglass on stock Windows Horizon `0632bb9`. The [session record](extensions29.json) identifies all four source hashes. The [camera below the surface](tideglass29.png) shows the independent underwater observer.
+
+* The server denied writes at first. With writes enabled, Lockkeeper moved 256 units and registered 0.765 blocks of hull displacement.
+* Estuary had proposed 1,580 units over 40 steps when access stopped. Its counters held after revocation. Tideglass went from zero submerged observations to 49.
+* The sealed test started and ended with 13,453,175 units. Both balances had zero error.
+
+### Build provenance
+
+The [alpha.37 client and server](install37.json) used the same Flow source hash on the January 1 stock runtime. [267 SDK checks passed](unit37.txt), with the opt-in timing test excluded. The [alpha.50 source](https://github.com/TheApple05/Flow/tree/79bf201917a5a7e7a107e8754352fd646355e2f2/flow) combines the subsequent changes. Keep the older evidence tied to its own build when assessing that candidate.

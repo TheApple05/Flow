@@ -161,8 +161,8 @@ def compare_climate(reference, candidate, relief, climate):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    for name in ("reference", "candidate", "relief", "output"):
-        parser.add_argument("--" + name, required=True, type=Path)
+    for option in ("reference", "candidate", "relief", "output"):
+        parser.add_argument("--" + option, required=True, type=Path)
     parser.add_argument("--climate", type=Path, help="compare two extended maps, changing only biomes")
     args = parser.parse_args()
     if args.climate:
