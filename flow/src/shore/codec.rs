@@ -5,10 +5,12 @@ use crate::composition::Blend;
 use crate::surf::{
     Column, Drop, FREE, H, LANES, Ledger, MAX_AIR, MAX_BED, MIN_BED, N, Pool, UNIT, W,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 const SAVE: &[u8] = b"FCS\x04";
 const WIRE: &[u8] = b"FCV\x05";
+const SAVE_LEDGES: &[u8] = b"FCS\x05";
+const WIRE_LEDGES: &[u8] = b"FCV\x06";
 const PULL: [i16; 8] = [40, 55, 70, 85, 100, 115, 130, 150];
 const TILE: usize = 4;
 pub(super) const SWATCHES: usize = (W / TILE) * (H / TILE);
@@ -73,7 +75,11 @@ macro_rules! put {
 pub(super) fn save(s: &Shore) -> Vec<u8> {
     let p = &s.pool;
     let mut out = Vec::with_capacity(256 + N * 94 + p.air.len() * 71 + p.held.len() * 46);
-    out.extend_from_slice(SAVE);
+    out.extend_from_slice(if p.ledges.is_empty() {
+        SAVE
+    } else {
+        SAVE_LEDGES
+    });
     for x in s.origin {
         put!(out, x);
     }
@@ -167,15 +173,29 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
     for n in p.tuning.words() {
         put!(out, n);
     }
+    if !p.ledges.is_empty() {
+        put!(out, p.ledges.len() as u16);
+        for (&[x, y, z], c) in &p.ledges {
+            put!(
+                out, x as u8, y as u8, z as u8, c.mass, c.fresh, c.q[0], c.q[1], c.foam
+            );
+            for f in c.mix.values() {
+                put!(out, f);
+            }
+        }
+    }
     out
 }
 
 pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     let legacy = bytes.starts_with(b"FCS\x01");
-    let tuned = bytes.starts_with(SAVE);
+    let shelves = bytes.starts_with(SAVE_LEDGES);
+    let tuned = shelves || bytes.starts_with(SAVE);
     let chemistry = tuned || bytes.starts_with(b"FCS\x03");
     let magic: &[u8] = if legacy {
         b"FCS\x01"
+    } else if shelves {
+        SAVE_LEDGES
     } else if tuned {
         SAVE
     } else if chemistry {
@@ -301,6 +321,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     }
     let pool = Pool {
         tuning: Default::default(),
+        ledges: BTreeMap::new(),
         cell,
         air,
         flow,
@@ -380,6 +401,39 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
         }
         s.pool.tuning = crate::forcing::Tuning::read(w)?;
     }
+    if shelves {
+        let n = r.count(crate::ledge::LIMIT)?;
+        if n == 0 || n + s.pool.air.len() > MAX_AIR {
+            return None;
+        }
+        for _ in 0..n {
+            let pos = [r.u8()?, r.u8()?, r.u8()?].map(i32::from);
+            if !crate::ledge::valid(pos) || s.pool.ledges.contains_key(&pos) {
+                return None;
+            }
+            let (mass, fresh) = r.amount(UNIT)?;
+            if mass == 0 {
+                return None;
+            }
+            let q = [r.real(-5., 5.)?, r.real(-5., 5.)?];
+            let foam = r.real(0., 1.)?;
+            let mut fields = [0.; 9];
+            for f in &mut fields {
+                *f = r.f32()?;
+            }
+            s.pool.ledges.insert(
+                pos,
+                Column {
+                    mass,
+                    fresh,
+                    q,
+                    foam,
+                    mix: Blend::decode(fields)?,
+                    ..Default::default()
+                },
+            );
+        }
+    }
     (r.0.is_empty() && s.pool.error() == 0).then_some(s)
 }
 
@@ -411,6 +465,7 @@ pub(super) struct Picture {
     pub color: [[f32; 4]; SWATCHES],
     pub celsius: [f32; TEMPERATURES],
     pub air: Vec<Bead>,
+    pub ledges: BTreeMap<Pos, Sample>,
     pub mouth: Option<[f32; 3]>,
     pub gravity: f32,
     pub discharge: u8,
@@ -473,7 +528,11 @@ fn pigment(cells: &[Column], start: usize, thermal: &mut [f32; 2]) -> [u8; 2] {
 pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
     let p = &s.pool;
     let mut out = Vec::with_capacity(37 + N * 7 + N / 2 + 8 * p.air.len() + COLOR_BYTES);
-    out.extend_from_slice(WIRE);
+    out.extend_from_slice(if p.ledges.is_empty() {
+        WIRE
+    } else {
+        WIRE_LEDGES
+    });
     for x in s.origin {
         put!(out, x);
     }
@@ -535,12 +594,25 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
             |c: &Column| ((c.film.ice + c.film.snow + c.film.slush / 2).div_ceil(16)).min(15) as u8;
         out.push(frost(&pair[0]) | (frost(&pair[1]) << 4));
     }
-    put!(out, p.air.len() as u16);
+    put!(out, p.samples() as u16);
     for d in &p.air {
         for x in d.pos {
             put!(out, (x * 128.).round() as i16);
         }
         put!(out, motion(d));
+    }
+    // Reserved lane 5 describes a secondary surface. Position fractions
+    // carry fresh water, aeration and sediment. Twelve bits carry the
+    // exact 1..4096 units. These use the existing eight-byte parcel budget.
+    for (&pos, c) in &p.ledges {
+        for (x, v) in pos.into_iter().zip([c.fresh_fraction(), c.foam, c.mix.mud]) {
+            put!(
+                out,
+                (x as i16) * 128 + (v.clamp(0., 1.) * 127.).round() as i16
+            );
+        }
+        let n = (c.mass - 1) as u16;
+        put!(out, (n & 255) | (5u16 << 8) | ((n >> 8) << 11));
     }
     let mut heat = [[0.; 2]; TEMPERATURES];
     for z in (0..H).step_by(TILE) {
@@ -563,10 +635,13 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
 
 pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     let old = bytes.starts_with(b"FCV\x02");
-    let jets = bytes.starts_with(WIRE);
+    let shelves = bytes.starts_with(WIRE_LEDGES);
+    let jets = shelves || bytes.starts_with(WIRE);
     let colored = jets || bytes.starts_with(b"FCV\x04");
     let prefix: &[u8] = if old {
         b"FCV\x02"
+    } else if shelves {
+        WIRE_LEDGES
     } else if jets {
         WIRE
     } else if colored {
@@ -650,9 +725,33 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         return None;
     }
     let mut air = Vec::with_capacity(n);
+    let mut ledges = BTreeMap::new();
     for _ in 0..n {
         let pos = read_vector(&mut r)?;
         let v = r.u16()?;
+        if shelves && v & 0x8700 == 0x0500 {
+            let at = pos.map(|p| p.floor() as i32);
+            if !crate::ledge::valid(at)
+                || ledges.len() >= crate::ledge::LIMIT
+                || ledges.contains_key(&at)
+            {
+                return None;
+            }
+            let [fresh, foam, mud] = pos.map(|p| p.fract() * 128. / 127.);
+            let depth = (((v >> 11) << 8) + (v & 255) + 1) as f32 / UNIT as f32;
+            ledges.insert(
+                at,
+                Sample {
+                    height: at[1] as f32 + depth,
+                    depth,
+                    fresh,
+                    foam,
+                    mud,
+                    ..Default::default()
+                },
+            );
+            continue;
+        }
         let (age, lane, jet, speed) = if !old && v & 0x8000 != 0 {
             (
                 0,
@@ -695,6 +794,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     }
     Some(Picture {
         origin,
+        ledges,
         step,
         cells,
         color,
@@ -735,6 +835,71 @@ mod tests {
         s.offset = 333;
         s.dirty.insert(1);
         s
+    }
+    #[test]
+    fn shelf_gauge_and_block_ownership_are_separate() {
+        let mut s = running();
+        let high = [0, 126, -5];
+        s.pool.ledges.insert(
+            [16, 63, 7],
+            Column {
+                mass: UNIT / 2,
+                fresh: UNIT / 4,
+                ..Column::default()
+            },
+        );
+        let (c, base) = s.sample_column(high).unwrap();
+        assert_eq!(
+            (base as f32 + c.altitude(), c.fresh_fraction()),
+            (126.5, 0.5)
+        );
+        assert_eq!(s.sample_column([0, 63, -5]).unwrap().1, 63);
+        assert!(s.sample_column([0, 125, -5]).is_none());
+        assert!(s.sample_column([i32::MAX, 126, i32::MIN]).is_none());
+        assert!(!s.contains(high));
+        s.enabled = false;
+        assert!(s.sample_column(high).is_none());
+    }
+    #[test]
+    fn a_secondary_pool_round_trips_and_keeps_the_same_packet_limit() {
+        let mut s = running();
+        let ledge = |[x, y, z]: Pos| (9..24).contains(&x) && y == 62 && (2..11).contains(&z);
+        for _ in 0..91 {
+            s.pool.tick_with(ledge);
+        }
+        let before = s.pool.perched();
+        assert!(before > 0 && s.pool.ledges.len() > 1);
+        let bytes = save(&s);
+        assert!(bytes.starts_with(SAVE_LEDGES));
+        let mut again = restore(&bytes).unwrap();
+        assert_eq!(again.pool.perched(), before);
+        assert_eq!(bytes, save(&again));
+        let wire = snapshot(&again);
+        assert!(wire.starts_with(WIRE_LEDGES));
+        let pic = picture(&wire).unwrap();
+        assert_eq!(pic.air.len(), again.pool.air.len());
+        assert_eq!(pic.ledges.len(), again.pool.ledges.len());
+        for (p, c) in &again.pool.ledges {
+            let visible = &pic.ledges[p];
+            assert_eq!(visible.depth * UNIT as f32, c.mass as f32);
+            assert!((visible.fresh - c.fresh_fraction()).abs() < 0.005);
+        }
+        let mut damaged = bytes.clone();
+        let tail = damaged.len() - 59;
+        damaged[tail + 1] = 0;
+        assert!(restore(&damaged).is_none());
+        let mut mixed = wire.clone();
+        mixed[3] = 5;
+        assert!(picture(&mixed).is_none());
+        s.pool.tick_with(ledge);
+        again.pool.tick_with(ledge);
+        assert_eq!(save(&s), save(&again));
+        s.pool
+            .air
+            .resize(MAX_AIR - s.pool.ledges.len(), s.pool.air[0]);
+        let full = snapshot(&s);
+        assert!(full.len() < 18000);
+        assert!(picture(&full).is_some());
     }
     #[test]
     fn old_shores_refresh_materials_and_corrupt_phase_budgets_fail_closed() {

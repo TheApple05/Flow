@@ -16,6 +16,7 @@ mod forcing;
 mod frost;
 mod hydraulics;
 mod integrations;
+mod ledge;
 mod menu;
 mod policy;
 mod region;
@@ -623,6 +624,9 @@ impl Hooks for FlowMod {
         e: &mut ScreenRenderBackgroundEvent<'_>,
     ) {
         menu::draw(h, e);
+    }
+    fn camera_submersion(&self, _: &dyn ClientHost, e: &mut CameraSubmersionEvent<'_>) {
+        shore::view::submersion(e);
     }
     fn render_fog(&self, _: &dyn ClientHost, e: &mut RenderFogEvent<'_>) {
         if !shore::view::fog(e) {

@@ -251,21 +251,73 @@ fn blend_plane<const N: usize, const D: usize>(
     })
 }
 
-// Evaluate the same dissolved material as the surface around the camera.
-// Stay out of unrelated water, caves beneath the patch and dry columns.
+// Use the two triangles submitted for the last frame, including the
+// horizontal lean of a crest. A point outside the patch has no owner.
+fn plane_at(v: [[f32; 3]; 4], x: f32, z: f32) -> Option<f32> {
+    let a = v[0];
+    let cross =
+        |u: [f32; 3], w: [f32; 3]| (u[0] - a[0]) * (w[2] - a[2]) - (u[2] - a[2]) * (w[0] - a[0]);
+    let p = [x, 0., z];
+    for [b, c] in [[v[1], v[2]], [v[2], v[3]]] {
+        let det = cross(b, c);
+        if det.abs() < 1e-6 {
+            continue;
+        }
+        let u = cross(p, c) / det;
+        let w = cross(b, p) / det;
+        if u >= -0.0001 && w >= -0.0001 && u + w <= 1.0001 {
+            return Some(a[1] + u * (b[1] - a[1]) + w * (c[1] - a[1]));
+        }
+    }
+    None
+}
+
+fn sample_at(p: &Picture, camera: [f64; 3], top: Option<f32>) -> Option<(Sample, [f32; 3], bool)> {
+    let [x, y, z] = std::array::from_fn(|k| (camera[k] - f64::from(p.origin[k])) as f32);
+    let slot = crate::surf::cell_at(x, z)?;
+    if !y.is_finite() {
+        return None;
+    }
+    let shelf = p
+        .ledges
+        .get(&[x.floor() as i32, y.floor() as i32, z.floor() as i32]);
+    let mut c = shelf.copied().unwrap_or(p.cells[slot]);
+    let bottom = c.height - c.depth;
+    if c.depth <= 0. || y < bottom - 0.0625 {
+        return None;
+    }
+    if let Some(h) = top {
+        c.height = h;
+    }
+    // Stock swimming proxies are rounded to an eighth. Correct a
+    // crossing in that band, never unrelated water above the pool.
+    if y > c.height.max(bottom + c.depth) + 0.14 {
+        return None;
+    }
+    Some((c, [x, y, z], shelf.is_some()))
+}
+
 fn underwater(
     p: &Picture,
     camera: [f64; 3],
     effects: crate::surface::WaterEffects,
+    top: Option<f32>,
 ) -> Option<([f32; 3], f32)> {
-    let [x, y, z] = std::array::from_fn(|k| (camera[k] - f64::from(p.origin[k])) as f32);
-    let c = p.cells[crate::surf::cell_at(x, z)?];
+    let (c, [x, y, z], elevated) = sample_at(p, camera, top)?;
     let depth = c.height - y;
-    if c.depth <= 0. || depth < 0. || depth > c.depth + 0.0625 {
+    if depth < 0. {
         return None;
     }
-    let [a, b, q, m] = blend_plane(&p.color, 4, x, z);
-    let [t] = blend_plane(&p.celsius.map(|v| [v]), 8, x, z);
+    // Elevated samples carry their own mud, foam and fresh fraction.
+    // The coarser chemistry planes describe only the lower water.
+    let ([a, b, q, m], [t]) = if elevated {
+        ([0.; 4], [14.])
+    } else {
+        (
+            blend_plane(&p.color, 4, x, z),
+            blend_plane(&p.celsius.map(|v| [v]), 8, x, z),
+        )
+    };
     let silt = if effects.mud && effects.sediment {
         c.mud
     } else {
@@ -315,7 +367,8 @@ pub fn fog(e: &mut RenderFogEvent<'_>) -> bool {
     else {
         return false;
     };
-    let Some((color, mut range)) = underwater(&frame.now, e.camera, effects) else {
+    let top = client.mesh.at_eye(frame, e.camera);
+    let Some((color, mut range)) = underwater(&frame.now, e.camera, effects, top) else {
         return false;
     };
     // Keep the engine's lighting adaptation so a night dive stays dark.
@@ -335,6 +388,32 @@ pub fn fog(e: &mut RenderFogEvent<'_>) -> bool {
     true
 }
 
+pub fn submersion(e: &mut CameraSubmersionEvent<'_>) {
+    if !matches!(*e.fog_type, FogType::Water | FogType::Atmospheric)
+        || !crate::surface::water_effects().is_some_and(|v| v.underwater)
+    {
+        return;
+    }
+    let Ok(client) = CLIENT.try_lock() else {
+        return;
+    };
+    let Some(f) = client
+        .frame
+        .as_ref()
+        .filter(|f| f.at.elapsed().as_secs_f32() <= 4.)
+    else {
+        return;
+    };
+    let top = client.mesh.at_eye(f, e.camera);
+    if let Some((c, [_, y, _], _)) = sample_at(&f.now, e.camera, top) {
+        *e.fog_type = if y <= c.height {
+            FogType::Water
+        } else {
+            FogType::Atmospheric
+        };
+    }
+}
+
 #[derive(Clone, Copy, Default)]
 struct Rim {
     point: [f32; 3],
@@ -343,6 +422,8 @@ struct Rim {
 
 #[derive(Default)]
 struct Mesh {
+    observation: Option<([i32; 3], u64)>,
+    alpha: f32,
     bubbles: super::bubbles::Cloud,
     sheet: usize,
     rims: Vec<[Rim; 4]>,
@@ -397,6 +478,21 @@ fn around_corner(x: usize, z: usize) -> impl Iterator<Item = usize> {
 }
 
 impl Mesh {
+    fn at_eye(&self, f: &Frame, camera: [f64; 3]) -> Option<f32> {
+        if self.observation != Some((f.now.origin, f.now.step)) {
+            return None;
+        }
+        let [x, y, z] = std::array::from_fn(|k| (camera[k] - f64::from(f.now.origin[k])) as f32);
+        let i = crate::surf::cell_at(x, z)?;
+        let at = [x.floor() as i32, y.floor() as i32, z.floor() as i32];
+        if f.now.ledges.contains_key(&at) {
+            return plane_at(Self::ledge_top(f, at, self.alpha), x, z);
+        }
+        if self.cell.get(i)?.depth <= 0. {
+            return None;
+        }
+        plane_at(self.rims[i].map(|v| v.point), x, z)
+    }
     // A wet ledge can be several blocks above a second sheet of water.
     // Share vertices only across a face with a common vertical interval.
     // A diagonal contact alone cannot carry water through a stone corner.
@@ -478,6 +574,8 @@ impl Mesh {
     }
 
     fn assemble(&mut self, frame: &Frame, mat: Material, alpha: f32) {
+        self.observation = Some((frame.now.origin, frame.now.step));
+        self.alpha = alpha;
         let wet_edges = crate::surface::effect("wetness");
         self.quads.clear();
         self.rims.resize(N, [Rim::default(); 4]);
@@ -667,6 +765,7 @@ impl Mesh {
             }
         }
         self.sheet = self.quads.len();
+        self.ledges(frame, mat, alpha);
         self.fall(frame, mat, alpha);
         self.air(frame, mat, alpha);
     }
@@ -732,6 +831,59 @@ impl Mesh {
                 7,
                 [fade, ring, (b.radius * 10.).min(1.), b.seed],
             ));
+        }
+    }
+
+    fn ledge_top(frame: &Frame, [x, y, z]: [i32; 3], alpha: f32) -> [[f32; 3]; 4] {
+        let cells = &frame.now.ledges;
+        let height = |p: &[i32; 3]| {
+            let c = cells.get(p)?;
+            let old = frame
+                .prev
+                .as_ref()
+                .and_then(|a| a.ledges.get(p))
+                .map_or(p[1] as f32, |b| b.height);
+            Some(lerp(old, c.height, alpha).max(p[1] as f32 + 0.006))
+        };
+        // A shared world-space corner keeps a sloping pool watertight.
+        let corner = |[dx, dz]: [i32; 2]| {
+            let (u, v) = (x + dx, z + dz);
+            let mut sum = 0.;
+            let mut count = 0.;
+            for i in [u - 1, u] {
+                for j in [v - 1, v] {
+                    if let Some(h) = height(&[i, y, j]) {
+                        sum += h;
+                        count += 1.;
+                    }
+                }
+            }
+            [u as f32, sum / count, v as f32]
+        };
+        [[0, 0], [0, 1], [1, 1], [1, 0]].map(corner)
+    }
+
+    fn ledges(&mut self, frame: &Frame, mat: Material, alpha: f32) {
+        let cells = &frame.now.ledges;
+        for (&[x, y, z], c) in cells {
+            let top = Self::ledge_top(frame, [x, y, z], alpha);
+            let pigment = [c.foam, c.fresh, c.mud, 0.25 + 0.5 * c.foam];
+            self.quads
+                .push(mat.quad(top, top.map(|p| [p[0], p[2]]), 4, pigment));
+            for (edge, [dx, dz]) in [[-1, 0], [0, 1], [1, 0], [0, -1]].into_iter().enumerate() {
+                if cells.contains_key(&[x + dx, y, z + dz]) {
+                    continue;
+                }
+                let a = top[edge];
+                let b = top[(edge + 1) % 4];
+                let sides = [b, a, [a[0], y as f32, a[2]], [b[0], y as f32, b[2]]];
+                self.quads.push(mat.quad(
+                    sides,
+                    sides.map(|p| [if dx == 0 { p[0] } else { p[2] }, p[1] - y as f32]),
+                    4,
+                    pigment,
+                ));
+            }
         }
     }
 
@@ -856,8 +1008,15 @@ impl Mesh {
             if let Some(last) = path[end]
                 && let Some(i) = crate::surf::cell_at(last.pos[0], last.pos[2])
             {
-                let h = self.cell[i].height;
-                if last.pos[1] - h < 3.2 {
+                // Terminate a thread at the first elevated pool it can
+                // reach in one step. The lower pool can be far below it.
+                let [x, y, z] = last.pos.map(|v| v.floor() as i32);
+                let h = (y - 4..=y)
+                    .rev()
+                    .find_map(|k| now.ledges.get(&[x, k, z]))
+                    .map_or(self.cell[i].height, |c| c.height);
+                let reach = 0.22 + 0.05 * (1. + 9.81 * now.gravity * (last.age as f32 + 1.) * 0.05);
+                if last.pos[1] - h < reach.min(4.1) && last.pos[1] + 1. >= h {
                     let mut end = last;
                     end.pos[1] = h - 0.06;
                     segment(last, end);
@@ -1115,6 +1274,7 @@ mod tests {
             color: [[0.; 4]; super::super::codec::SWATCHES],
             celsius: [5.; super::super::codec::TEMPERATURES],
             air: Vec::new(),
+            ledges: Default::default(),
             mouth: None,
             impact: None,
         };
@@ -1126,16 +1286,42 @@ mod tests {
             mud: true,
         };
         let pos = [-14., 62., -10.];
-        let clear = underwater(&p, pos, fx).unwrap();
+        let plane = [[2., 0., 2.], [2., 0., 3.], [3., 1., 3.], [3., 1., 2.]];
+        let h = plane_at(plane, 2.25, 2.8);
+        assert_eq!(h, Some(0.25));
+        assert_eq!(plane_at(plane, 2.75, 2.2), Some(0.75));
+        assert_eq!(plane_at(plane, 1.99, 2.5), None);
+        let eye = [-13.75, 63.18, -9.2];
+        assert!(underwater(&p, eye, fx, None).is_none());
+        assert!(underwater(&p, eye, fx, h).is_some());
+        assert!(underwater(&p, [-13.75, 63.26, -9.2], fx, h).is_none());
+        let clear = underwater(&p, pos, fx, None).unwrap();
+        let high = [-13.75, 126.15, -9.25];
+        p.ledges.insert(
+            [2, 63, 2],
+            Sample {
+                depth: 0.5,
+                height: 63.5,
+                fresh: 1.,
+                mud: 0.5,
+                ..Default::default()
+            },
+        );
+        let shelf = underwater(&p, high, fx, None).unwrap();
+        assert!(shelf.1 < clear.1);
+        for y in [100., 125.99, 126.51, f64::NAN] {
+            assert!(underwater(&p, [high[0], y, high[2]], fx, None).is_none());
+        }
         p.color[0] = [1., 0., 0., 0.];
-        let bloom = underwater(&p, pos, fx).unwrap();
+        let bloom = underwater(&p, pos, fx, None).unwrap();
         assert!(bloom.1 < clear.1 / 2. && bloom.0[2] < clear.0[2]);
         fx.algae = false;
-        assert_eq!(underwater(&p, pos, fx), Some(clear));
+        assert_eq!(underwater(&p, pos, fx, None), Some(clear));
         p.celsius[0] = 45.;
-        assert!(underwater(&p, pos, fx).unwrap().1 < clear.1);
+        assert_eq!(underwater(&p, high, fx, None), Some(shelf));
+        assert!(underwater(&p, pos, fx, None).unwrap().1 < clear.1);
         for outside in [[-17., 62., -10.], [-14., 58., -10.], [-14., 64., -10.]] {
-            assert!(underwater(&p, outside, fx).is_none());
+            assert!(underwater(&p, outside, fx, None).is_none());
         }
     }
     #[test]
@@ -1156,6 +1342,7 @@ mod tests {
                 N
             ],
             air: vec![],
+            ledges: Default::default(),
             mouth: None,
             impact: None,
         };

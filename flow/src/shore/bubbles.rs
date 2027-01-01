@@ -195,6 +195,7 @@ mod tests {
                 N
             ],
             air: Vec::new(),
+            ledges: Default::default(),
             mouth: Some([13., 112., 9.]),
             impact: Some([13., -0.1, 9.]),
             color: [[0.; 4]; super::super::codec::SWATCHES],

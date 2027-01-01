@@ -262,7 +262,10 @@ pub fn advance(p: &mut Pool, effects: u16) {
         if c.film.pendant > 0 && c.film.roof == 0 {
             let n = i32::from(std::mem::take(&mut c.film.pendant));
             c.add(n, n, 0., 0.);
-        } else if c.film.pendant >= 3 && c.film.roof < 128 && p.air.len() < MAX_AIR && !c.film.cold
+        } else if c.film.pendant >= 3
+            && c.film.roof < 128
+            && p.air.len() + p.ledges.len() < MAX_AIR
+            && !c.film.cold
         {
             let y = (c.bed + i32::from(c.film.roof)) as f32 - 0.07;
             c.film.pendant -= 3;
@@ -286,7 +289,7 @@ pub fn advance(p: &mut Pool, effects: u16) {
         if level <= tension {
             continue;
         }
-        if head >= 0.5 && p.air.len() < MAX_AIR {
+        if head >= 0.5 && p.samples() < MAX_AIR {
             let dx = (j % W) as f32 - x;
             let dz = (j / W) as f32 - z;
             let n = level.min(3);

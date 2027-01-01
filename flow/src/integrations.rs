@@ -30,10 +30,9 @@ fn eligible(s: &Simulation) -> bool {
 }
 fn basin(s: &Simulation, p: Pos) -> Option<Sample> {
     if let Some(a) = &s.shore
-        && a.contains(p)
+        && let Some((c, base)) = a.sample_column(p)
     {
-        let c = a.pool.cell[a.local(p)?];
-        let top = c.altitude() + a.origin[1] as f32;
+        let top = c.altitude() + base as f32;
         let [u, v] = c.velocity();
         return Some(Sample {
             tick: a.pool.step,
@@ -137,10 +136,10 @@ impl crate::api::CompositionV1 for Service {
     fn composition(&self, _: &mut dyn ServerHost, p: Pos) -> Option<crate::api::Composition> {
         let state = self.0.try_lock().ok()?;
         let a = state.shore.as_ref()?;
-        if state.fault || !a.available() || !a.contains(p) {
+        if state.fault || !a.available() {
             return None;
         }
-        let c = a.pool.cell[a.local(p)?];
+        let (c, _) = a.sample_column(p)?;
         if c.mass == 0 {
             return None;
         }

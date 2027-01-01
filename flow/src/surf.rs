@@ -101,6 +101,7 @@ pub struct Pool {
     pub tuning: crate::forcing::Tuning,
     pub cell: Vec<Column>,
     pub air: Vec<Drop>,
+    pub ledges: std::collections::BTreeMap<[i32; 3], Column>,
     pub flow: Ledger,
     pub step: u64,
     pub ocean: bool,
@@ -134,6 +135,7 @@ impl Pool {
             },
             cell,
             air: Vec::with_capacity(MAX_AIR),
+            ledges: Default::default(),
             step: 0,
             ocean: true,
             swell: 0.84,
@@ -150,6 +152,7 @@ impl Pool {
             .map(|c| i64::from(c.mass) + c.film.stored())
             .sum::<i64>()
             + self.air.iter().map(|d| i64::from(d.mass)).sum::<i64>()
+            + self.perched()
             + self.held.iter().map(|r| i64::from(r.1)).sum::<i64>()
     }
     /// An absent end means a deliberate external source or sink. A pump
@@ -407,7 +410,7 @@ impl Pool {
     }
     fn launch(&mut self, i: usize, v: [f32; 3], n: i32) {
         let reserve = if self.feed.is_some() { 4 * LANES } else { 0 };
-        if self.air.len() >= MAX_AIR - reserve || self.cell[i].mass < n * 2 {
+        if self.samples() >= MAX_AIR - reserve || self.cell[i].mass < n * 2 {
             return;
         }
         let pos = [
@@ -451,7 +454,7 @@ impl Pool {
             let weights = [outer, middle, supply - 2 * (outer + middle), middle, outer];
             let drive = (rate as f32 / 885.).sqrt().clamp(0.11, 1.7);
             let count = weights.iter().filter(|&&n| n > 0).count();
-            if self.air.len() + count > MAX_AIR {
+            if self.samples() + count > MAX_AIR {
                 return;
             }
             for (lane, n) in weights.into_iter().enumerate() {
@@ -487,7 +490,7 @@ impl Pool {
     fn fly(&mut self, mut solid: impl FnMut([i32; 3]) -> bool) {
         let wind = self.tuning.wind(self.step, self.rain);
         let mut count = self.air.len();
-        while count > 0 {
+        'drops: while count > 0 {
             count -= 1;
             let mut d = self.air[count];
             // Smaller drops turn into the wind more quickly. Preserve the
@@ -531,6 +534,11 @@ impl Pool {
                         }
                         d.lane = FREE;
                         if top {
+                            self.catch_on_ledge([p[0], p[1] + 1, p[2]], &mut d);
+                            if d.mass == 0 {
+                                self.air.swap_remove(count);
+                                continue 'drops;
+                            }
                             let theta = (self.hash(count + i) - 0.5) * 3.1;
                             let out = (vy.abs() * 0.21).clamp(0.8, 6.);
                             d.pos[1] = (p[1] + 1) as f32 + 0.003;
@@ -658,14 +666,15 @@ impl Pool {
         self.tick_with(|_| false);
         crate::film::advance(self, 0);
     }
-    pub fn tick_with(&mut self, solid: impl FnMut([i32; 3]) -> bool) {
+    pub fn tick_with(&mut self, mut solid: impl FnMut([i32; 3]) -> bool) {
         self.step = self.step.wrapping_add(1);
         self.release();
         self.edges();
         if self.feed.is_some() && (self.ocean || self.stored() < (N as i64 * UNIT as i64 * 8)) {
             self.fall();
         }
-        self.fly(solid);
+        self.fly(&mut solid);
+        self.ledge_step(solid);
         self.whitewater();
     }
 }

@@ -2,6 +2,16 @@
 
 [Roadmap](../../FLOW-ROADMAP.md) · [World generator](../../tools/flow_cove.py) · [Water check](../../tools/flow_cove_run.py) · [Measurements](isolated-splash.json)
 
+## Pools above the shore
+
+A waterfall can land on a block, collect on top, leave through a gap or split over two edges. Remove the floor and the retained water falls. The [shelf solver](../../flow/src/ledge.rs) stores a separate layer up to one block deep on each of 144 loaded supports above the main shore. A high pool can share a horizontal location with a lower one. The lower pool keeps its composition, current and level. A body can stir the upper water and deflect a falling stream. A swept collision covers drops travelling farther than the body height in one tick.
+
+**Isolated test at step 233.** After inserting a shelf 62 blocks above the origin, the [independent save reader](../../tools/flow_water_check.py) found [15,910,987 units in the lower water, 77,773 on 127 high cells and 56,747 in flight](ledge.json). The sum of 16,045,507 equals the initial 15,728,640 plus 206,205 supplied and 110,662 net ocean inflow. The 167,837-byte save survived a second read and the next step matched byte for byte. Fifteen checks passed across split outlets, jet contact, camera height, volume, migration, rejected packets and sampling. The original FCS2 Cove retained all 13,990,239 units after migration.
+
+The client uses the mesh triangles for the camera crossing and the upper layer's own sediment, air and fresh fraction. A sampling API call above the shore does not claim a column of ordinary block ticks. The SDK accepted the camera hook. **Gameplay checks pending** for the shelf, submersion timing, boat support, and a second player. High water has no stock block swimming proxy or independent dissolved color grid yet.
+
+Water on high supports uses FCS5 and FCV6. With no high water the writer still uses FCS4 and FCV5. The snapshot used 15,311 bytes. A saturated test used 17,999 bytes. High cells and airborne parcels share 1,024 slots. When full, a transfer waits or a parcel deflects. Use the same build on both ends and keep a backup before opening a world.
+
 ## Color and water samples
 
 The [transport changes](https://github.com/TheApple05/Flow/commit/85d5254634dcec6b5f9a5c3330c875a4c017a1b0) apply to the 32 by 40 shore solver. Temperature and normalized material indices travel in surface flux, pumps, measured buckets, splashes and retained water. Salinity uses counted fresh and total volume. Fall water enters fresh, the Cove starts saline, and newly sampled inland water starts fresh. A finite bed deposit can enter suspension and settle. Warm, lit, quiet, nutrient-rich water encourages algae. These indices model appearance and local conditions. They do not represent measured concentrations in real water.

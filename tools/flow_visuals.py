@@ -7,6 +7,13 @@ def client_files(files):
     """Map gameplay package paths and bytes to a render-only mod project."""
     text = files["src/lib.rs"].decode()
     hooks = text[text.index("    fn register("):text.index("    fn register_commands(")]
+    # Only the full client has a height field for the camera.
+    if "    fn camera_submersion(" in hooks:
+        a = hooks.index("    fn camera_submersion(")
+        b = hooks.index("    fn render_fog(", a)
+        if hooks[a:b].strip().splitlines()[1:] != ["        shore::view::submersion(e);", "    }"]:
+            raise ValueError("unrecognized shore camera dispatch")
+        hooks = hooks[:a] + hooks[b:]
     if "if !shore::view::fog(e)" in hooks:
         # Visuals uses ordinary Horizon water at the camera. Retain just
         # that branch, including when generating from a CRLF checkout.

@@ -24,7 +24,7 @@ def read(data):
         return range(n)
 
     magic, *origin = take("4s3i")
-    require(magic in (b"FCS\x01", b"FCS\x02", b"FCS\x03", b"FCS\x04"), "unrecognized shore save")
+    require(magic[:3] == b"FCS" and 1 <= magic[3] <= 5, "unrecognized shore save")
     enabled, effects, step, ocean, waves, _rain, _evap, fall = take("BHQB3fB")
     mouth = take("3i") if fall else None
     impact = take("3f")
@@ -47,7 +47,7 @@ def read(data):
     dirty = [take("H")[0] for _ in count(1280)]
     films = [take("8B7H") for _ in columns] if magic != b"FCS\x01" else []
     chemistry = {}
-    if magic in (b"FCS\x03", b"FCS\x04"):
+    if magic[3] >= 3:
         samples = [take("9f") for _ in range(len(columns) + len(parcels) + len(held))]
         for i, row in enumerate(samples):
             require(
@@ -75,11 +75,28 @@ def read(data):
             ):
                 chemistry[name] = sum(n * s[i] for n, s in wet) / sum(n for n, _ in wet)
     controls = {}
-    if magic == b"FCS\x04":
+    if magic[3] >= 4:
         names = "discharge gravity viscosity tension windx windz tidecm wavecm weather impact frequency intensity kind center radius percent duration left"
         controls = dict(zip(names.split(), take("18h"), strict=True))
         require(1 <= controls["discharge"] <= 4096, "waterfall rate")
         require(0 <= controls["left"] <= controls["duration"] <= 1200, "pulse timer")
+    ledges = []
+    if magic[3] >= 5:
+        ledges = [take("3Bii12f") for _ in count(144)]
+        require(
+            0 < len(ledges) and len(ledges) + len(parcels) <= 1024, "water sample limit"
+        )
+        require(len({r[:3] for r in ledges}) == len(ledges), "duplicate ledge")
+        for x, y, z, mass, fresh, u, v, foam, celsius, *values in ledges:
+            require(x < 32 and 11 <= y <= 180 and z < 40, "ledge outside patch")
+            require(0 < mass <= 4096 and 0 <= fresh <= mass, "ledge volume")
+            require(
+                max(abs(u), abs(v)) <= 5
+                and 0 <= foam <= 1
+                and -5 <= celsius <= 100
+                and all(0 <= v <= 1 for v in values),
+                "ledge sample",
+            )
     stores = {
         key: sum(row[idx] for row in films)
         for idx, key in enumerate(
@@ -105,8 +122,9 @@ def read(data):
         row[6:8] for row in parcels
     ]:
         require(0 <= fresh <= volume, "composition error")
+    perched = sum(r[3] for r in ledges)
     require(
-        ground + air + retained + sum(stores.values()) == balance,
+        ground + air + perched + retained + sum(stores.values()) == balance,
         "unbalanced saved volume",
     )
     return {
@@ -125,6 +143,8 @@ def read(data):
         "chemistry": chemistry,
         "physics": controls,
         "airborne": air,
+        "perched": perched,
+        "shelves": len(ledges),
         "held": retained,
         "air": len(parcels),
         "dirty": len(dirty),

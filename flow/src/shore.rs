@@ -112,6 +112,19 @@ impl Shore {
     pub fn contains(&self, p: Pos) -> bool {
         self.active() && self.local(p).is_some()
     }
+    // Sampling a high pool must not suppress ordinary block ticks in
+    // the air, builds or water between it and the lower shore.
+    pub(crate) fn sample_column(&self, p: Pos) -> Option<(Column, i32)> {
+        if !self.active() {
+            return None;
+        }
+        if let Some(i) = self.local(p) {
+            return Some((self.pool.cell[i], self.origin[1]));
+        }
+        let delta = |k: usize| p[k].checked_sub(self.origin[k]);
+        let at = [delta(0)?, delta(1)?, delta(2)?];
+        self.pool.ledges.get(&at).map(|&c| (c, p[1]))
+    }
     pub(crate) fn available(&self) -> bool {
         self.active() && self.waiting.is_none() && self.dirty.is_empty()
     }
@@ -254,7 +267,7 @@ impl Shore {
             "active"
         };
         format!(
-            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={}",
+            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={} shelves={} perched={}",
             p.step,
             p.stored(),
             f.start,
@@ -281,7 +294,9 @@ impl Shore {
             self.dirty.len(),
             p.held.iter().map(|v| i64::from(v.1)).sum::<i64>(),
             p.impact.map(|v| (v * 100.).round() as i32),
-            (p.cell.iter().map(|c| c.occupied).sum::<f32>() * 1_000_000.).round() as u32
+            (p.cell.iter().map(|c| c.occupied).sum::<f32>() * 1_000_000.).round() as u32,
+            p.ledges.len(),
+            p.perched()
         )
     }
     pub(crate) fn write(&self, h: &dyn ServerHost) -> bool {
@@ -376,6 +391,11 @@ impl Shore {
             ));
         }
         if action == "unshore" {
+            if !old.pool.ledges.is_empty() {
+                return Err(
+                    "Stop the feed and drain the elevated pools or remove their floors first",
+                );
+            }
             if !old.pool.held.is_empty() {
                 return Err("Release retained water before ending simulation");
             }
@@ -600,7 +620,9 @@ impl Shore {
             c.occupied = 0.;
         }
         let [x, y, z] = self.origin.map(f64::from);
-        let Some(list) = level.entities_in(h, [x, y - 8., z], [x + W as f64, y + 7., z + H as f64])
+        let highest = y + f64::from(self.pool.high_water());
+        let Some(list) =
+            level.entities_in(h, [x, y - 8., z], [x + W as f64, highest, z + H as f64])
         else {
             return;
         };
@@ -630,9 +652,25 @@ impl Shore {
             let Some(i) = cell_at(x0 as f32, z0 as f32) else {
                 continue;
             };
-            let c = self.pool.cell[i];
-            let depth = y + f64::from(c.altitude()) - lo[1];
-            if c.mass < UNIT / 32 || depth < -0.1 || hi[1] < y + f64::from(c.bed) {
+            let local = |p: [f64; 3]| [(p[0] - x) as f32, (p[1] - y) as f32, (p[2] - z) as f32];
+            let feet = local(lo);
+            let at = [x0.floor() as i32, feet[1].floor() as i32, z0.floor() as i32];
+            let vel = v.map(|v| v.clamp(-8., 8.) as f32);
+            let currents = self.effects & crate::forces::CURRENTS != 0;
+            let hit = self.pool.curtain_contact(feet, local(hi), vel);
+            let mut push = if currents { hit } else { [0.; 3] };
+            let shelf = self.pool.ledges.get(&at).copied();
+            let c = shelf.unwrap_or(self.pool.cell[i]);
+            let bottom = if shelf.is_some() {
+                y + f64::from(at[1])
+            } else {
+                y
+            };
+            let depth = bottom + f64::from(c.altitude()) - lo[1];
+            if c.mass < UNIT / 32 || depth < -0.1 || hi[1] < bottom + f64::from(c.bed) {
+                if push.iter().any(|d| d.abs() > 0.0005) && e.push(h, push) {
+                    self.wake += 1;
+                }
                 continue;
             }
             let velocity = c.velocity();
@@ -649,25 +687,31 @@ impl Shore {
             } else {
                 0.39
             };
-            let local = |p: [f64; 3]| [(p[0] - x) as f32, (p[1] - y) as f32, (p[2] - z) as f32];
-            let moved = self.pool.occupy(local(lo), local(hi), shape);
+            let moved = if shelf.is_some() {
+                self.pool.stir_ledge(at, vel, area as f32);
+                0.
+            } else {
+                self.pool.occupy(feet, local(hi), shape)
+            };
             if moved > 0. && v[1] < -0.15 && depth < (hi[1] - lo[1]).max(0.22) {
                 self.pool.impact_spray(i, (-v[1]) as f32, area as f32);
             }
             let speed = (v[0].hypot(v[2]) + 0.7 * v[1].abs()).min(1.);
-            if speed > 0.035 && self.pool.step.is_multiple_of(2) {
+            if shelf.is_none() && speed > 0.035 && self.pool.step.is_multiple_of(2) {
                 self.pool.disturb(
                     i,
                     (speed * area * 1.65) as f32,
                     [v[0] as f32 * 3., v[2] as f32 * 3.],
                 );
             }
-            let mut push = [0.; 3];
-            if self.effects & crate::forces::CURRENTS != 0 {
-                push[0] = (f64::from(velocity[0]) * 0.009).clamp(-0.035, 0.035);
-                push[2] = (f64::from(velocity[1]) * 0.009).clamp(-0.035, 0.035);
+            if currents {
+                push[0] += (f64::from(velocity[0]) * 0.009).clamp(-0.035, 0.035);
+                push[2] += (f64::from(velocity[1]) * 0.009).clamp(-0.035, 0.035);
             }
-            if boat && self.effects & crate::forces::BOATS != 0 {
+            if boat && self.effects & crate::forces::BOATS != 0 && shelf.is_some() {
+                let draft = 0.19 + occupants as f64 * 0.04;
+                push[1] += ((depth - draft) * 0.12 - v[1] * 0.14).clamp(-0.028, 0.036);
+            } else if boat && self.effects & crate::forces::BOATS != 0 {
                 // Support at four places on a hull. Stock boats already
                 // float on block water. Only add the sub-block heave.
                 let mut sum = 0.;
@@ -680,22 +724,27 @@ impl Shore {
                         }
                     }
                 }
-                push[1] =
+                push[1] +=
                     (sum * 0.01 - v[1] * 0.14 - occupants as f64 * 0.002).clamp(-0.028, 0.036);
             } else if drop {
                 if let Some(item) = h.item_entity(e).and_then(|o| o.stack(h)) {
                     let density = crate::forces::density(&item.item().id(h));
                     if density > 1. && self.effects & crate::forces::SINK != 0 {
-                        push[1] = -0.024;
+                        push[1] -= 0.024;
                     }
                     if density < 1. && self.effects & crate::forces::FLOAT != 0 {
-                        push[1] = 0.012;
+                        push[1] += 0.012;
                     }
                 }
-            } else if self.effects & crate::forces::CURRENTS != 0 && depth < 1.1 {
-                push[1] = (f64::from(c.altitude() - self.last_water[i] as f32 / 8.) * 0.035)
-                    .clamp(-0.028, 0.03);
+            } else if currents && depth < 1.1 {
+                let projected = if shelf.is_some() {
+                    0.
+                } else {
+                    self.last_water[i] as f32 / 8.
+                };
+                push[1] += (f64::from(c.altitude() - projected) * 0.035).clamp(-0.028, 0.03);
             }
+            push = push.map(|v| v.clamp(-0.055, 0.055));
             if push.iter().any(|d| d.abs() > 0.0005) {
                 if e.push(h, push) {
                     self.wake += 1;
