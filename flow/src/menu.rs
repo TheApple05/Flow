@@ -2,8 +2,7 @@
 //! commands and the server applies its normal permission checks to each one.
 use crate::surface;
 use mod_api::*;
-use std::sync::atomic::AtomicU64;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicU8, AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
@@ -27,7 +26,69 @@ use Moment as Instant;
 
 const MOD: &str = "flow";
 static GUIDE: LazyLock<Mutex<Guide>> = LazyLock::new(Default::default);
-static REDUCE: AtomicBool = AtomicBool::new(false);
+static AUTO: AtomicU8 = AtomicU8::new(0);
+// Keep the graph raw. Adapt on separate, non-overlapping intervals so a
+// single hitch cannot count again at the next decision on a slow machine.
+#[derive(Default)]
+struct Cadence {
+    elapsed: f32,
+    peak: f32,
+    count: u32,
+    slow: u8,
+    fast: u8,
+    grade: u8,
+    budget: Option<f32>,
+}
+impl Cadence {
+    fn sample(&mut self, ms: f32) -> Option<f32> {
+        if !ms.is_finite() || ms <= 0. {
+            return None;
+        }
+        self.elapsed += ms;
+        self.peak = self.peak.max(ms);
+        self.count += 1;
+        if self.elapsed < 1000. || self.count < 6 {
+            return None;
+        }
+        let sustained = (self.elapsed - self.peak) / (self.count - 1) as f32;
+        self.elapsed = 0.;
+        self.peak = 0.;
+        self.count = 0;
+        Some(sustained)
+    }
+
+    fn decide(&mut self, ms: f32, budget: Option<f32>) -> u8 {
+        let Some(target) = budget else {
+            *self = Self::default();
+            return 0;
+        };
+        if self.budget != budget {
+            self.budget = budget;
+            self.slow = 0;
+            self.fast = 0;
+        }
+        self.slow = if ms > target * 1.25 {
+            self.slow.saturating_add(1)
+        } else {
+            0
+        };
+        self.fast = if ms < target * 1.06 {
+            self.fast.saturating_add(1)
+        } else {
+            0
+        };
+        if self.slow >= 3 {
+            self.grade = (self.grade + 1).min(2);
+            self.slow = 0;
+        } else if self.fast >= 6 {
+            self.grade = self.grade.saturating_sub(1);
+            self.fast = 0;
+        }
+        // Auto detail, Low, Potato. Never select Cinematic automatically.
+        [0, 1, 4][self.grade as usize]
+    }
+}
+
 #[derive(Default, Clone, Copy, PartialEq, Eq)]
 enum Page {
     #[default]
@@ -51,9 +112,7 @@ struct Guide {
     next: usize,
     count: usize,
     last: Option<Instant>,
-    previous_check: Option<Instant>,
-    slow: u8,
-    fast: u8,
+    cadence: Cadence,
     updates: u64,
     bytes: u64,
     wet: usize,
@@ -73,9 +132,7 @@ impl Default for Guide {
             next: 0,
             count: 0,
             last: None,
-            previous_check: None,
-            slow: 0,
-            fast: 0,
+            cadence: Cadence::default(),
             updates: 0,
             bytes: 0,
             wet: 0,
@@ -85,14 +142,14 @@ impl Default for Guide {
         }
     }
 }
-pub fn reduce_detail() -> bool {
-    REDUCE.load(Ordering::Relaxed)
+pub fn auto_quality() -> u8 {
+    AUTO.load(Ordering::Relaxed)
 }
 pub fn unload() {
     if let Ok(mut g) = GUIDE.lock() {
         *g = Guide::default();
     }
-    REDUCE.store(false, Ordering::Relaxed);
+    AUTO.store(0, Ordering::Relaxed);
 }
 pub fn field(world: bool) {
     if let Ok(mut g) = GUIDE.lock() {
@@ -147,34 +204,10 @@ pub fn frame(h: &dyn ClientHost, e: &RenderLevelStageEvent<'_>) {
         *sum += dt;
         *max = (*max).max(dt);
     }
-    if g.count < 60
-        || g.previous_check
-            .is_some_and(|last| now.duration_since(last).as_secs_f32() < 1.)
-    {
-        return;
-    }
-    g.previous_check = Some(now);
-    let ms = g.frames[..g.count].iter().sum::<f32>() / g.count as f32;
-    // Intervals include the game's limiter. A deliberately capped client
-    // can meet its own budget without being pushed onto Low forever.
-    let budget = frame_budget(surface::frame_target(), h.graphics_options().max_fps);
-    g.slow = if ms > budget * 1.25 {
-        g.slow.saturating_add(1)
-    } else {
-        0
-    };
-    g.fast = if ms < budget * 1.06 {
-        g.fast.saturating_add(1)
-    } else {
-        0
-    };
-    // Hysteresis is deliberate. One expensive mesh rebuild should not
-    // cause repeated detail changes and another round of rebuilds.
-    if g.slow >= 3 {
-        REDUCE.store(true, Ordering::Relaxed);
-    }
-    if g.fast >= 5 {
-        REDUCE.store(false, Ordering::Relaxed);
+    if let Some(ms) = g.cadence.sample(dt as f32) {
+        let budget =
+            surface::frame_target().map(|fps| frame_budget(fps, h.graphics_options().max_fps));
+        AUTO.store(g.cadence.decide(ms, budget), Ordering::Relaxed);
     }
 }
 pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
@@ -445,7 +478,16 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
             Page::Places => "Visit in Spectator. Explore to build.".into(),
             Page::Experiments => "Visit the gate before operating it.".into(),
             Page::Sky => "Changes the showcase for everyone.".into(),
-            Page::Developer => "Render interval in milliseconds".into(),
+            Page::Developer => {
+                let (_, mode) = surface::selection();
+                let q = match (mode, auto_quality()) {
+                    ("auto", 1) => "Auto · Low",
+                    ("auto", 4) => "Auto · Potato",
+                    ("auto", _) => "Auto",
+                    _ => mode,
+                };
+                format!("Frame time in ms  ·  {q}")
+            }
             Page::Audio => format!(
                 "{} active sources  ·  click to change",
                 crate::soundscape::active()
@@ -634,6 +676,51 @@ mod tests {
         assert_eq!(frame_budget(144, 0), 1000. / 144.);
     }
 
+    #[test]
+    fn auto_uses_each_frame_once_and_steps_back_up_gradually() {
+        let mut a = Cadence::default();
+        let cap = Some(frame_budget(120, 30));
+        for _ in 0..2 {
+            assert_eq!(a.decide(50., cap), 0);
+        }
+        assert_eq!(a.decide(50., cap), 1);
+        for _ in 0..2 {
+            assert_eq!(a.decide(50., cap), 1);
+        }
+        assert_eq!(a.decide(50., cap), 4);
+        for _ in 0..5 {
+            assert_eq!(a.decide(33.4, cap), 4);
+        }
+        assert_eq!(a.decide(33.4, cap), 1);
+        for _ in 0..5 {
+            assert_eq!(a.decide(33.4, cap), 1);
+        }
+        assert_eq!(a.decide(33.4, cap), 0);
+        for _ in 0..2 {
+            assert_eq!(a.decide(80., cap), 0);
+        }
+        assert_eq!(a.decide(80., Some(50.)), 0);
+        assert_eq!(a.decide(80., None), 0);
+        assert_eq!(a.slow, 0);
+    }
+    #[test]
+    fn a_pause_cannot_drive_multiple_decisions_even_at_low_fps() {
+        let mut a = Cadence::default();
+        for _ in 0..9 {
+            assert_eq!(a.sample(100.), None);
+        }
+        assert_eq!(a.sample(650.), Some(100.));
+        assert_eq!(a.sample(f32::NAN), None);
+        for _ in 0..9 {
+            assert_eq!(a.sample(100.), None);
+        }
+        assert_eq!(a.sample(100.), Some(100.));
+        assert_eq!(a.sample(1000.), None);
+        for _ in 0..4 {
+            assert_eq!(a.sample(16.), None);
+        }
+        assert_eq!(a.sample(16.), Some(16.));
+    }
     #[test]
     fn widget_actions_have_bounded_command_vocabulary() {
         assert!(server_action("open").is_some());

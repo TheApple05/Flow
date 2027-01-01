@@ -266,13 +266,9 @@ fn apply(client: &mut Client, options: Settings) {
     ENABLED.store(options.style != 0, Ordering::Relaxed);
 }
 
-pub fn frame_target() -> u8 {
-    CLIENT
-        .try_lock()
-        .ok()
-        .and_then(|c| c.settings)
-        .unwrap_or_default()
-        .target
+pub fn frame_target() -> Option<u8> {
+    let setting = CLIENT.try_lock().ok()?.settings?;
+    (setting.style != 0 && setting.quality == 0).then_some(setting.target)
 }
 
 fn store_settings(
@@ -1066,8 +1062,8 @@ pub fn tick(host: &mut dyn ClientHost) {
         return;
     };
     let mut options = settings(&mut client, host);
-    if options.quality == 0 && crate::menu::reduce_detail() {
-        options.quality = 1;
+    if options.quality == 0 {
+        options.quality = crate::menu::auto_quality();
     }
     let style = options.style;
     if style == 0 {
