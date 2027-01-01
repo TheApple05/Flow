@@ -234,6 +234,12 @@ The solver can skip a whole emission when fewer than five slots remain. This tra
 
 The [remote three-day trial](away58.json) delivered the expected supply across 72,493 observed remote steps. Writes stayed at 7,436 and payload traffic at 1,097,742 bytes for that interval. After returning, the shelf occupied 487 slots with 528 parcels in flight. The 165-step release interval then fell short by 6,195 units, the equivalent of seven emissions. Both alpha.14 runs failed the release check before restart. The weather differed between runs. Compare the feed against the step count, not the raw storage at different times.
 
+### Three days with the coalescing fix
+
+[Alpha.26 with the pool loaded](loaded26.json) passed all 60 intervals of 1,200 requested sprint ticks. At the busiest observation, airborne parcels and wet shelves used 1,017 of 1,024 slots. The spring delivered exactly 147,795 units during the 167 steps after removing the temporary stone shelf. The impact fell from 63.26 blocks above the sea datum to 0.18 below it.
+
+The game saved at step 73,116. It resumed, continued and stopped at 73,283 with 64,855,455 units supplied. The independent reader accounted for all 13,974,254 remaining units. This test exercises the loaded site and the return from disk. The distant run separately checks that the unloaded site produces no block writes or packets.
+
 ## Swells outside the inlet
 
 The alpha.27 candidate carries the same incident tide, wind surge, amplitude, wave limit and gravity used at the open face in an optional 24-byte header. It leaves the on-disk format alone. Surface packets stay below 18,000 bytes. A full packet can omit the extension. Closed water, distant observations and earlier versions keep their original surfaces.
