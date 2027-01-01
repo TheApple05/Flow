@@ -5,6 +5,7 @@ use mod_api::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub(crate) mod falls;
 pub(crate) mod material;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static AREA: Mutex<Option<Area>> = Mutex::new(None);
@@ -22,6 +23,7 @@ static COLUMNS: std::sync::LazyLock<Mutex<Columns>> = std::sync::LazyLock::new(M
 
 #[derive(Default)]
 struct Columns {
+    falls: falls::Index,
     masks: std::collections::HashMap<[i32; 2], u32>,
     dry: u64,
     possible_water: u64,
@@ -93,6 +95,7 @@ pub fn forget(pos: [i32; 2]) {
         && let Ok(mut m) = COLUMNS.lock()
     {
         m.masks.remove(&pos);
+        m.falls.forget(pos);
     }
 }
 
@@ -635,6 +638,8 @@ impl SectionGeometry for Water {
         let [ox, oy, oz] = origin;
         let mut window = Window::new(origin);
         let sheet = material::Sheet::current();
+        let track = VIEW_OVERWORLD.load(Ordering::Acquire) && Columns::bit(oy >> 4).is_some();
+        let mut hints = Vec::new();
         let tile = |cx: &mut dyn SectionGeometryContext, positions, color, light| {
             let (id, uvs) = sheet.sample(color, positions, origin);
             cx.add(
@@ -712,6 +717,19 @@ impl SectionGeometry for Water {
                     let biome = level.block_tint(p, ColorResolver::Water);
                     let light = [LightLayer::Sky, LightLayer::Block]
                         .map(|l| level.brightness(l, above).clamp(0, 15) as u8);
+                    if track
+                        && state.block() == keys.water
+                        && sides.contains(&Boundary::Air)
+                        && level.fluid_state(p).is_some_and(|water| water.falling)
+                    {
+                        let mut open = 0;
+                        for (i, side) in sides.iter().enumerate() {
+                            if *side == Boundary::Air {
+                                open |= 1 << i;
+                            }
+                        }
+                        falls::Hint::collect(&mut hints, [x, y, z], open, light);
+                    }
                     let tint_side = tint(biome, depth as u32, true);
                     if top && !tile(cx, cap, tint(biome, depth as u32, false), light) {
                         return;
@@ -736,6 +754,12 @@ impl SectionGeometry for Water {
                     }
                 }
             }
+        }
+        if track
+            && let Ok(mut m) = COLUMNS.lock()
+            && m.masks.contains_key(&[ox >> 4, oz >> 4])
+        {
+            m.falls.replace(origin, hints);
         }
     }
 }

@@ -191,11 +191,12 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
         [_, s] if s == "terrain" => {
             let [inland, simple] = client.scene.submitted;
             return format!(
-                "{} inland={inland} simple={simple} beads={} exits={} line={}",
+                "{} inland={inland} simple={simple} beads={} exits={} line={} falling={}",
                 crate::terrain::report(),
                 client.scene.lens.visible,
                 client.scene.lens.exits,
-                client.scene.waterline_tiles
+                client.scene.waterline_tiles,
+                client.scene.falls.submitted
             );
         }
         [_, s] if s == "export" || s == "import" => {
@@ -572,6 +573,7 @@ struct Ripple {
 #[derive(Default)]
 struct WaterScene {
     banks: inland::Field,
+    falls: crate::terrain::falls::Falls,
     drift: drift::Drift,
     shore: Option<crate::terrain::Area>,
     sun: f32,
@@ -1181,6 +1183,7 @@ pub fn tick(host: &mut dyn ClientHost) {
         (0.0, 0.0)
     };
     scene.storm = (0.55 * rain + 0.45 * thunder).clamp(0.0, 1.0);
+    let check_falls = scene.dirty || now % 3 == 0;
     if scene.columns.is_empty()
         || scene.dirty
         || scene.side != (2 * radius + 1) as usize
@@ -1195,6 +1198,20 @@ pub fn tick(host: &mut dyn ClientHost) {
         || origin[1].abs_diff(scene.origin[1]) > 1
     {
         scene.scan(host, level, origin, radius, detailed);
+    }
+    if options.enabled("optics") && check_falls {
+        scene.falls.refresh(
+            host,
+            level,
+            pos,
+            scene.shore,
+            radius,
+            style,
+            scene.sun,
+            options.enabled("foam"),
+        );
+    } else if !options.enabled("optics") {
+        scene.falls.faces.clear();
     }
     scene.drift();
     let spray = scene.movement(pos, vehicle.is_some());
@@ -1946,6 +1963,7 @@ fn draw(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     } = &mut *client;
     scene.eye = e.view.camera;
     scene.submitted = [0; 2];
+    scene.falls.submitted = 0;
     scene.waterline_tiles = 0;
     if scene.style == 0 {
         return;
@@ -1960,6 +1978,24 @@ fn draw(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
             ));
         }
         draw_water(scene, *pipeline, *inland, *drift_pipeline, e);
+    }
+    if let Some(handle) = *pipeline
+        && scene.options.enabled("optics")
+        && !scene.falls.faces.is_empty()
+    {
+        let u = e.draw.usage();
+        let n = scene
+            .falls
+            .faces
+            .len()
+            .min(u.quad_capacity.saturating_sub(u.quads) as usize);
+        if n > 0
+            && e.draw
+                .pipeline_quads(handle, &scene.falls.faces[..n])
+                .is_ok()
+        {
+            scene.falls.submitted = n;
+        }
     }
     if let Some(handle) = *lens_pipeline
         && scene.options.enabled("optics")

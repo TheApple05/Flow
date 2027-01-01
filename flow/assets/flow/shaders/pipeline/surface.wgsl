@@ -22,6 +22,30 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
     let plane = cross(dpdx(input.position), dpdy(input.position));
     let geometric = plane * inverseSqrt(max(dot(plane, plane), 1e-20));
     let up = select(-geometric, geometric, geometric.y >= 0.0);
+    // Negative U is reserved for verified sides of falling water. Its
+    // height is distance below the exposed head, never height above sea.
+    // Sample by travel time so material accelerates without sliding up
+    // at the boundary between two blocks or across a section seam.
+    if flags.x < 0.0 {
+        let drop=max(0.0,uv.y);
+        let travel=(sqrt(1.0+19.62*drop)-1.0)/9.81-t;
+        let broken=smoothstep(0.18,8.0,drop);
+        let seam=sin(p.x*123.0+travel*4.7);
+        let braid=sin(p.x*501.0-travel*6.3+0.86*seam);
+        let x=p.x+0.0014*(0.64*seam+braid)*(0.38+broken);
+        let shoulder=cos(x*943.0+travel*11.3+1.41*braid);
+        let ribbon=sin(x*1491.0+travel*33.6+1.3*shoulder);
+        let spray=cos(x*3169.0-travel*79.6+2.1*ribbon);
+        let thread=0.5+0.18*shoulder+0.15*braid+detail*(0.105*ribbon+0.065*spray);
+        let veil=smoothstep(0.19,0.86,thread);
+        let froth=select(0.0,smoothstep(0.32,0.84,thread+0.13*broken), (bits&2u)!=0u);
+        let sky=0.044+light*0.956;
+        let film=mix(vec3<f32>(0.017,0.103,0.155),vec3<f32>(0.12,0.39,0.41),veil);
+        let pearl=mix(film,vec3<f32>(0.73,0.90,0.96),froth*(0.49+0.41*broken));
+        let glint=detail*smoothstep(0.69,0.91,thread)*(0.29+0.28*realistic);
+        let alpha=0.12+0.19*veil+0.43*froth+0.11*glint;
+        return vec4<f32>((pearl+glint)*sky,alpha);
+    }
     if ((bits & 128u) != 0u) {
         let diffuse=abs(dot(up,vec3<f32>(-0.465,0.795,0.389)));
         return vec4<f32>(vec3<f32>(0.31,0.56,0.66)*(0.19+0.81*diffuse),1.0);

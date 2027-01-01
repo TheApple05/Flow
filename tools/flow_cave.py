@@ -51,6 +51,35 @@ def census(c, report, name):
     return water
 
 
+def compare(c, folder):
+    """Same camera, unedited water. Leave the optics switch as we found it."""
+    from flow_terrain import terrain
+
+    counts = {}
+    c.call("key", "f1", "tap")
+    try:
+        for mode in ("smooth", "static", "realistic", "voxel", "restored"):
+            if mode == "static":
+                c.command("flowstyle effect optics false")
+            else:
+                c.command("flowstyle effect optics true")
+                c.command("flowstyle " + ("smooth" if mode == "restored" else mode))
+            c.call("wait", 12)
+            counts[mode] = terrain(c)
+            c.call("wait", 3)
+            c.call("screenshot", folder / f"{mode}.png")
+            if mode == "smooth":
+                c.call("wait", 8)
+                c.call("screenshot", folder / "smooth-later.png")
+            require((counts[mode]["falling"] > 0) == (mode != "static"),
+                    f"unexpected submitted falls in {mode}")
+    finally:
+        c.command("flowstyle smooth")
+        c.command("flowstyle effect optics true")
+        c.call("key", "f1", "tap")
+    return counts
+
+
 def run(args, report):
     report["build"] = receipt(args.client)
     require(not (args.stock.parent / "native-mods.json").exists(), "stock client required")
@@ -86,6 +115,9 @@ def run(args, report):
         c.command("flow auto true")
         c.call("wait", 160)
         same(c, "automatic")
+        if args.optics:
+            report["views"] = compare(c, args.output)
+            same(c, "after_styles")
         c.call("screenshot", args.output / "automatic.png")
     with launch(args, "reopened", args.client, checked) as c:
         camera(c)
@@ -103,6 +135,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for key in ("client", "stock", "ctl", "resources", "output"):
         parser.add_argument("--" + key, required=True, type=lambda p: Path(p).resolve())
+    parser.add_argument("--optics", action="store_true", help="compare falling faces on alpha.30 or newer")
     args = parser.parse_args()
     args.output.mkdir()
     report = {"seed": 42, "box": BOX, "window": WINDOW, "columns": COLUMNS, "ok": False}
