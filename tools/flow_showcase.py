@@ -67,8 +67,17 @@ class World:
                 )
                 pos = (int(x) * 32 + i % 32, int(z) * 32 + i // 32)
                 self.chunks[pos] = data[offset + 5 : offset + 4 + length]
+        # Accept exactly the legacy core or its five-chunk survey extension.
+        # A missing edge or a mixed set of region files is still an error.
         require(
-            set(self.chunks) == {(x, z) for x in range(-10, 10) for z in range(-14, 8)},
+            any(
+                set(self.chunks) == {
+                    (x, z)
+                    for x in range(-10 - pad, 10 + pad)
+                    for z in range(-14 - pad, 8 + pad)
+                }
+                for pad in (0, 5)
+            ),
             "incomplete region set",
         )
 
@@ -205,10 +214,10 @@ def validate(result):
     require(result["underwater"] > 10, "missing underwater pass")
 
 
-def package(destination):
+def package(destination, relief=None):
     with tempfile.TemporaryDirectory(prefix="flow-cove-") as tmp:
         root = Path(tmp) / "CascadeCove"
-        flow_cove.create(root)
+        flow_cove.create(root, relief)
         result = inspect(World(root))
         print(json.dumps(result, indent=2))
         validate(result)
@@ -235,13 +244,16 @@ def main():
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--survey", type=Path)
     mode.add_argument("--package", type=Path)
+    parser.add_argument("--relief", type=Path, help="use an audited stock terrain survey when packaging")
     args = parser.parse_args()
+    if args.relief and not args.package:
+        parser.error("--relief needs --package")
     if args.survey:
         result = inspect(World(args.survey))
         print(json.dumps(result, indent=2))
         validate(result)
     else:
-        package(args.package)
+        package(args.package, args.relief)
 
 
 if __name__ == "__main__":

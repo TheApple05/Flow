@@ -6,7 +6,9 @@ game resources or an existing player's save. Includes fresh 26.4.1 metadata.
 
 import argparse
 import gzip
+import hashlib
 import io
+import json
 import math
 import struct
 import zlib
@@ -106,11 +108,10 @@ def noise(x, z, wavelength, seed):
     ) * v
 
 
-def landscape():
-    # z, y, x. A single sea-level datum connects all eight sites.
+def landscape(relief=None):
+    # z, y, x. A single sea-level datum connects all nine sites.
     left, back, width, length = -160, -224, 320, 352
     z, x = np.mgrid[back : back + length, left : left + width]
-    rng = np.random.default_rng(SEED)
 
     def bump(cx, cz, w, d):
         return np.exp(-(((x - cx) / w) ** 2 + ((z - cz) / d) ** 2))
@@ -230,6 +231,70 @@ def landscape():
             mix *= smooth((x - 21) / 6)
         top = np.rint(top * (1.0 - mix) + floor * mix).astype(int)
     top = np.clip(top, -52, 291)
+    # Keep every block under the original cameras, including the seeded
+    # vegetation. Outside those sites, open the headlands gradually into the
+    # unedited terrain. Paint the new hills using exactly the same strata.
+    original = paint(top, water, stream, atoll, left, back)
+    if relief is None:
+        return original, left, back
+
+    pad = 80
+    core = np.s_[pad:-pad, pad:-pad]
+    land, inner = headlands(top, relief)
+    water = np.pad(water, pad, constant_values=SEA)
+    stream = np.pad(stream, pad)
+    atoll = np.pad(atoll, pad, constant_values=2)
+    left -= pad
+    back -= pad
+    world = paint(land, water, stream, atoll, left, back, inner)
+    # Transpose to (z, x, y) for a column mask. No world-sized int64 index.
+    target = world.transpose(0, 2, 1)[core]
+    keep = inner[core]
+    target[keep] = original.transpose(0, 2, 1)[keep]
+    return world, left, back
+
+
+def headlands(top, relief):
+    """Taper the high pass northwards and the two headlands into the sea."""
+    if relief.shape != (544, 512) or top.shape != (352, 320):
+        raise ValueError("wrong natural or authored footprint")
+    # Leave the outer survey chunk untouched for boundary comparisons.
+    natural = relief[16:-16, 16:-16].astype(float)
+    length, width = natural.shape
+    z, x = np.mgrid[-304:-304 + length, -240:-240 + width]
+
+    def taper(t):
+        t = np.clip(t, 0., 1.)
+        return t * t * (3. - 2. * t)
+
+    side = taper((np.abs(x + .5) - 137) / 93)
+    north = taper((-z - 200) / 94)
+    south = taper((z - 111) / 86)
+    w = 1. - (1. - side) * (1. - north) * (1. - south)
+    shoulder = 4. * w * (1. - w)
+    old = np.pad(top, 80, mode="edge")
+    # Keep ridgelines irregular in plan as well as in elevation. Perturb
+    # the blend only in the pass. Match stock exactly at the outside.
+    w += .185 * shoulder * noise(x, z, 49, SEED + 502)
+    ridges = (15 * noise(x, z, 25, SEED + 503)
+              + 6 * noise(x, z, 12, SEED + 504)
+              + 2 * noise(x, z, 4, SEED + 505))
+    # A western rock spur and eastern bay leave a wide sailing channel.
+    ridges += 14 * np.exp(-((x + 91) / 22) ** 2 - ((z - 154) / 34) ** 2)
+    ridges -= 10 * np.exp(-((x - 85) / 27) ** 2 - ((z - 149) / 21) ** 2)
+    level = old * (1 - w) + natural * w + shoulder * ridges
+    return np.rint(level).astype(int), w == 0
+
+
+def paint(top, water, stream, atoll, left, back, inner=None):
+    length, width = top.shape
+    z, x = np.mgrid[back:back + length, left:left + width]
+    rng = np.random.default_rng(SEED)
+
+    def rough(scale, k=0):
+        return noise(x, z, scale, SEED + 192373 * k)
+
+    detail = rough(3, 9) + 0.47 * rough(1, 10)
     # Beyond the inlet, make room for a beach, a stream, forest and the lab.
     reef = (np.abs(x) < 19) & (z > -12) & (z < 25)
     beach = ((np.abs(top - SEA) <= 3) & (rough(16, 7) > 0.03) & ~reef) | (atoll < 1.33)
@@ -304,8 +369,9 @@ def landscape():
                 box((xx + j, yy - 2, zz), (xx + j, yy - 1, zz), "water", True)
         if i in (14, 31, 47):
             box((xx, yy - 3, zz), (xx, yy - 3, zz), "sea_lantern", True)
+    outside = True if inner is None else ~inner
     # Ground cover and mixed, irregular native trees.
-    for iz, ix in zip(*np.where(grass & (top < 224) & (rng.random(top.shape) < 0.21))):
+    for iz, ix in zip(*np.where(outside & grass & (top < 224) & (rng.random(top.shape) < 0.21))):
         y = int(top[iz, ix])
         world[iz, y + 64, ix] = BLOCK[
             rng.choice(
@@ -313,13 +379,13 @@ def landscape():
             )
         ]
     for iz, ix in zip(
-        *np.where(wet & (top > 53) & (top < SEA - 1) & (rng.random(top.shape) < 0.087))
+        *np.where(outside & wet & (top > 53) & (top < SEA - 1) & (rng.random(top.shape) < 0.087))
     ):
         world[iz, int(top[iz, ix]) + 64, ix] = BLOCK["seagrass"]
     forest = (grass | ((top > 65) & (top < 190) & (rough(8, 6) > 0.02))) & ~wet
     forest &= ~((np.abs(x) < 7) & (z > -40) & (z < 6))
     for iz, ix in zip(
-        *np.where(forest & (top < 222) & (rng.random(top.shape) < 0.063))
+        *np.where(outside & forest & (top < 222) & (rng.random(top.shape) < 0.063))
     ):
         if min(ix, iz, width - ix, length - iz) < 5:
             continue
@@ -342,8 +408,9 @@ def landscape():
             for dz in range(-radius, radius + 1):
                 w = int(math.sqrt(max(0, (radius + 0.35) ** 2 - dz**2)))
                 box((px - w, cy, pz + dz), (px + w, cy, pz + dz), log + "_leaves")
-    build_sites(box, world, left, back, top, BLOCK)
-    return world, left, back
+    if inner is None:
+        build_sites(box, world, left, back, top, BLOCK)
+    return world
 
 
 def packing(indices, bits):
@@ -534,12 +601,24 @@ def metadata(target):
         write(data / (key + ".dat"), n.File({"data": value, "DataVersion": version}))
 
 
-def create(target):
+def load_relief(path):
+    raw = gzip.decompress(path.read_bytes())
+    record = json.loads(path.with_name("relief.json").read_bytes())
+    if (record["seed"] != SEED or record["region"] != [-16, -20, 16, 14]
+            or hashlib.sha256(raw).hexdigest() != record["sha256"]):
+        raise ValueError("relief survey does not match")
+    height = np.frombuffer(raw, dtype="<i2").reshape((544, 512))
+    if height.min() <= -64 or height.max() >= 300:
+        raise ValueError("unusable elevation data")
+    return height
+
+
+def create(target, relief=None):
     target.mkdir(exist_ok=False, parents=True)
     metadata(target)
     region = target / "dimensions" / "minecraft" / "overworld" / "region"
     region.mkdir(parents=True)
-    world, left, back = landscape()
+    world, left, back = landscape(load_relief(relief) if relief is not None else None)
     chunks = {}
     for z in range(0, world.shape[0], 16):
         for x in range(0, world.shape[2], 16):
@@ -572,4 +651,6 @@ if __name__ == "__main__":
     parser.add_argument(
         "target", type=Path, help="new save folder in an isolated instance"
     )
-    create(parser.parse_args().target)
+    parser.add_argument("--relief", type=Path, help="stock survey relief.i16.gz")
+    args = parser.parse_args()
+    create(args.target, args.relief)
