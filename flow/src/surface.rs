@@ -2,7 +2,7 @@
 pub(crate) mod controls;
 pub(crate) mod drift;
 mod inland;
-mod lens;
+pub(crate) mod lens;
 mod motion;
 use mod_api::*;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -189,10 +189,11 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
         [_, s] if s == "terrain" => {
             let [inland, simple] = client.scene.submitted;
             return format!(
-                "{} inland={inland} simple={simple} beads={} exits={}",
+                "{} inland={inland} simple={simple} beads={} exits={} line={}",
                 crate::terrain::report(),
                 client.scene.lens.visible,
-                client.scene.lens.exits
+                client.scene.lens.exits,
+                client.scene.waterline_tiles
             );
         }
         [_, s] if s == "export" || s == "import" => {
@@ -596,6 +597,7 @@ struct WaterScene {
     highlights: Vec<PipelineQuad>,
     submitted: [usize; 2],
     lens: lens::Lens,
+    waterline_tiles: usize,
     material_eye: Option<[f64; 3]>,
     caustics: Vec<PipelineQuad>,
     crests: Vec<WorldQuad>,
@@ -1605,6 +1607,47 @@ impl WaterScene {
         );
     }
 
+    fn waterline(
+        &self,
+        host: &dyn ClientHost,
+        e: &mut RenderLevelStageEvent<'_>,
+        handle: RenderPipelineRef,
+    ) -> usize {
+        let eye = e.view.camera;
+        let [x, _, z] = eye.map(|n| n.floor() as i32);
+        let silt = self.options.enabled("sediment") && self.options.enabled("mud");
+        if self
+            .shore
+            .is_some_and(|a| a.excludes(eye.map(|p| p.floor() as i32)))
+        {
+            return crate::shore::view::waterline(host, e, handle, self.sun, silt);
+        }
+        if self.dirty || self.submitted == [0; 2] {
+            return 0;
+        }
+        let Some(water) = self.sample(x, z) else {
+            return 0;
+        };
+        if (eye[1] - water.y).abs() > 1. {
+            return 0;
+        }
+        let [ox, oz] = self.origin.map(f64::from);
+        let turbidity = if silt { water.optics.turbidity } else { 0. };
+        lens::crossing(host, e, handle, self.sun, turbidity, |[x, _, z]| {
+            let i = slot(self.origin, self.side, x.floor() as i32, z.floor() as i32)?;
+            let k = self.patches.binary_search_by_key(&i, |p| p.cell).ok()?;
+            if k >= self.submitted[0] + self.submitted[1] {
+                return None;
+            }
+            let v = self
+                .highlights
+                .get(k)?
+                .corners
+                .map(|r| [(r[0] - ox) as f32, r[1] as f32, (r[2] - oz) as f32]);
+            drift::plane_at(v, (x - ox) as f32, (z - oz) as f32).map(f64::from)
+        })
+    }
+
     fn draw_drift(
         &mut self,
         e: &mut RenderLevelStageEvent<'_>,
@@ -1872,11 +1915,18 @@ fn draw(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     } = &mut *client;
     scene.eye = e.view.camera;
     scene.submitted = [0; 2];
+    scene.waterline_tiles = 0;
     if scene.style == 0 {
         return;
     }
     if !scene.ripples.is_empty() || (!scene.patches.is_empty() && pipeline.is_some()) {
         draw_water(scene, *pipeline, *inland, *drift_pipeline, e);
+    }
+    if let Some(handle) = *lens_pipeline
+        && scene.options.enabled("optics")
+        && scene.options.enabled("underwater")
+    {
+        scene.waterline_tiles = scene.waterline(host, e, handle);
     }
     // Remain visible on a bank after leaving the last water column.
     if scene.options.enabled("droplets") {

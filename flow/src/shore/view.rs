@@ -533,6 +533,41 @@ fn underwater(
     Some((tint.map(|v| v * attenuation), range))
 }
 
+// Draw the split view only when the mod owns the submitted water. A
+// replacement shader may displace the sheet differently.
+pub(crate) fn waterline(
+    host: &dyn ClientHost,
+    e: &mut RenderLevelStageEvent<'_>,
+    handle: RenderPipelineRef,
+    sun: f32,
+    silt: bool,
+) -> usize {
+    let Ok(client) = CLIENT.try_lock() else {
+        return 0;
+    };
+    if client.replacement.is_some() || client.submitted == 0 {
+        return 0;
+    }
+    let Some(f) = client
+        .frame
+        .as_ref()
+        .filter(|f| !f.now.distant && f.fresh())
+    else {
+        return 0;
+    };
+    let [x, _, z] = std::array::from_fn(|k| (e.view.camera[k] - f64::from(f.now.origin[k])) as f32);
+    let Some(index) = crate::surf::cell_at(x, z) else {
+        return 0;
+    };
+    let mud = if silt { f.now.cells[index].mud } else { 0. };
+    crate::surface::lens::crossing(host, e, handle, sun, mud, |p| {
+        client
+            .mesh
+            .at_eye(f, p)
+            .map(|h| f64::from(f.now.origin[1]) + f64::from(h))
+    })
+}
+
 pub fn fog(e: &mut RenderFogEvent<'_>) -> bool {
     if e.fog_type != FogType::Water {
         return false;

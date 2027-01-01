@@ -85,7 +85,8 @@ impl Hooks for Visuals {
             b"pub fn live_quality(", b"#[allow(dead_code)]\npub fn live_quality(").replace(
             b"pub fn incoming(", b"#[allow(dead_code)]\npub fn incoming(").replace(
             b"pub fn shoreline(", b"#[allow(dead_code)]\npub fn shoreline(").replace(
-            b"crate::shore::view::status()", b'"visuals only"'),
+            b"crate::shore::view::status()", b'"visuals only"').replace(
+            b"crate::shore::view::waterline(host, e, handle, self.sun, silt)", b"0"),
         **{k: v for k, v in files.items() if k.startswith("assets/")},
     }
 

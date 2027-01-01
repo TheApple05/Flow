@@ -42,6 +42,19 @@ def run(c, report, directory):
     dip()
     rise()
     inspect("default")
+    # Source water is eight ninths of a block high and spectator eye
+    # height is 1.62. Hold the same level view at three shallow depths.
+    c.command("flowstyle effect ripples false")
+    c.call("look-at", 0.5, 180.92, -8.5)
+    for name, offset in (("above", .12), ("split", 0.), ("below", -.12)):
+        c.command(f"tp @s 0.5 {179 + 8 / 9 - 1.62 + offset:.6f} 3.5")
+        c.call("wait", 20)
+        inspect(name)
+    c.command("flowstyle effect underwater false")
+    c.call("wait", 12)
+    inspect("no_line")
+    c.command("flowstyle effect underwater true")
+    c.command("flowstyle effect ripples true")
     c.command("flowstyle effect droplets true")
     dip()
     inspect("immersed")
@@ -67,6 +80,9 @@ def run(c, report, directory):
     checks = report["checks"] = {
         "dry_by_default": report["default"]["beads"] == report["default"]["exits"] == 0,
         "clean_underwater": report["immersed"]["beads"] == 0,
+        "split_plane": 0 < report["split"]["line"] < 16,
+        "contrast": report["above"]["line"] < report["below"]["line"],
+        "only_at_surface": report["no_line"]["line"] == report["immersed"]["line"] == 0,
         "single_exit": report["rise"]["exits"] == report["dry"]["exits"] == 1,
         "rise": 0 < report["rise"]["beads"] <= 16,
         "evaporation": report["dry"]["beads"] == 0,

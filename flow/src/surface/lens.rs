@@ -233,9 +233,136 @@ impl Screen {
     }
 }
 
+/// Intersect the small plane through the face of the camera with the same
+/// triangles the renderer drew. World coordinates remain double precision.
+/// A missing height leaves an opening at the bank, never an invented surface.
+pub(crate) fn crossing(
+    host: &dyn ClientHost,
+    e: &mut RenderLevelStageEvent<'_>,
+    handle: RenderPipelineRef,
+    sun: f32,
+    silt: f32,
+    height: impl Fn([f64; 3]) -> Option<f64>,
+) -> usize {
+    let eye = e.view.camera;
+    let Some(top) = height(eye) else { return 0 };
+    let immersion = (top - eye[1]) as f32;
+    if !(0.0..0.27).contains(&immersion.abs()) {
+        return 0;
+    }
+    let Some(camera) = host.camera() else {
+        return 0;
+    };
+    if camera.position != eye || camera.partial_tick != e.view.partial_tick {
+        return 0;
+    }
+    let Some(screen) = Screen::new(camera.view, camera.projection, camera.near) else {
+        return 0;
+    };
+    let usage = e.draw.usage();
+    if usage.quad_capacity.saturating_sub(usage.quads) < 16 {
+        return 0;
+    }
+    let mut quads = Vec::with_capacity(16);
+    screen.waterline(eye, top, sun, silt, height, &mut quads);
+    if !quads.is_empty() && e.draw.pipeline_quads(handle, &quads).is_ok() {
+        quads.len()
+    } else {
+        0
+    }
+}
+
+impl Screen {
+    fn waterline(
+        &self,
+        eye: [f64; 3],
+        top: f64,
+        sun: f32,
+        silt: f32,
+        height: impl Fn([f64; 3]) -> Option<f64>,
+        out: &mut Vec<PipelineQuad>,
+    ) {
+        // At most 25 height samples. Each pair of adjacent patches shares
+        // the very same positions and signed depths, including at high FOV.
+        let nodes = std::array::from_fn::<_, 25, _>(|i| {
+            let x = (i % 5) as f32 * 0.5 - 1.0;
+            let y = 1.0 - (i / 5) as f32 * 0.5;
+            let r = self.project(x, y);
+            let pos = std::array::from_fn(|k| eye[k] + f64::from(r[k]));
+            let h = height(pos)?;
+            // A shelf high over a second pool has its own meniscus.
+            if (h - top).abs() > 0.42 {
+                return None;
+            }
+            Some((pos, [x + 4., (h - pos[1]) as f32]))
+        });
+        // Fade the shallow tint back into the host's deep fog. The line
+        // itself follows the projected liquid, including at a tilted view.
+        let proximity = ((0.27 - (top - eye[1]).abs()) / 0.14).clamp(0., 1.) as f32;
+        let day = ((sun * std::f32::consts::TAU).sin() * 1.35 + 0.31).clamp(0.17, 1.);
+        let color = [0.15f32, 0.45, 0.51]
+            .into_iter()
+            .zip([0.48, 0.37, 0.26])
+            .fold((255. * proximity).round() as u32, |c, (a, b)| {
+                let value = (a + (b - a) * silt.clamp(0., 1.)) * day.sqrt();
+                (c << 8) | (value * 255.).round() as u32
+            });
+        for j in 0..4 {
+            for i in 0..4 {
+                let k = j * 5 + i;
+                let [Some(a), Some(b), Some(c), Some(d)] =
+                    [nodes[k], nodes[k + 5], nodes[k + 6], nodes[k + 1]]
+                else {
+                    continue;
+                };
+                let quad = [a, b, c, d];
+                let uv = quad.map(|p| p.1);
+                if uv.iter().all(|p| p[1] < -0.008) {
+                    continue;
+                }
+                out.push(PipelineQuad::new(quad.map(|p| p.0), uv, color));
+            }
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_inclined_wave_cuts_the_screen_and_stops_at_a_vertical_bank() {
+        let screen = Screen::new(
+            [
+                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+            ],
+            [
+                1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 0., -1., 0., 0., 0.05, 0.,
+            ],
+            0.05,
+        )
+        .unwrap();
+        let eye = [29_000_000., 63., -27_000_000.];
+        let mut patches = Vec::new();
+        screen.waterline(
+            eye,
+            63.,
+            0.25,
+            0.1,
+            |p| (p[0] <= eye[0]).then_some(63. + 0.3 * (p[0] - eye[0])),
+            &mut patches,
+        );
+        assert!((4..16).contains(&patches.len()));
+        let mut split = false;
+        for q in patches {
+            for ([x, y, _], [u, v]) in q.corners.into_iter().zip(q.uv) {
+                assert!(x <= eye[0] && (3.0..=4.0).contains(&u));
+                assert!((63. + 0.3 * (x - eye[0]) - y - f64::from(v)).abs() < 1e-6);
+            }
+            split |= q.uv.iter().any(|t| t[1] < 0.) && q.uv.iter().any(|t| t[1] > 0.);
+        }
+        assert!(split);
+    }
 
     #[test]
     fn a_dive_starts_one_trail_and_a_teleport_clears_it() {

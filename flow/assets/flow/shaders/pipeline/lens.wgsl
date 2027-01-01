@@ -1,4 +1,4 @@
-// One small, camera-relative patch per drop. The center transmits the
+// Camera-relative droplets and the moving waterline. The center transmits the
 // actual scene. A narrow bright lobe follows the sky with a darker lip
 // below it. No screen texture or change to the depth buffer is needed.
 fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
@@ -7,6 +7,20 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let p=vec2<f32>(a.x*neck,a.y*select(0.70,1.14,a.y>=0.0));
     let d=dot(p,p);
     let aa=clamp(fwidth(d),0.024,0.25);
+    // Waterline patches carry signed distance in blocks in V. The wave is
+    // reconstructed at each node, so tilt, roll and passing wakes move this
+    // boundary independently of the single fog state selected by Horizon.
+    let dy=clamp(fwidth(a.y),0.00008,0.0028);
+    if a.x>2.0 {
+        let wet=smoothstep(-dy,dy,a.y);
+        let lip=1.0-smoothstep(1.4*dy,4.2*dy,abs(a.y));
+        let sun=1.0-smoothstep(0.25*dy,1.65*dy,abs(a.y+1.35*dy));
+        let scatter=input.color.rgb;
+        let line=mix(scatter,scatter*0.15,lip);
+        let color=line+vec3<f32>(0.61,0.85,0.91)*sun*sqrt(scatter.g);
+        let alpha=clamp(0.18*wet+0.32*lip+0.21*sun,0.0,0.74);
+        return vec4<f32>(color,alpha*input.color.a);
+    }
     if d>1.0+aa {discard;}
     let n=normalize(vec3<f32>(p,sqrt(max(0.001,1.0-d))));
     let reflection=reflect(vec3<f32>(0.0,0.0,-1.0),n);
