@@ -1,0 +1,307 @@
+{
+  "default": {
+    "columns": 125,
+    "dry": 1496,
+    "candidates": 563,
+    "unknown": 0,
+    "reopened": 11,
+    "atlas": 1,
+    "inland": 168,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "player": {
+      "block_pos": [
+        0,
+        179,
+        3
+      ],
+      "position": [
+        0.5,
+        179.3,
+        3.5
+      ],
+      "pitch": 21.056705474853516
+    }
+  },
+  "above": {
+    "columns": 125,
+    "dry": 1528,
+    "candidates": 651,
+    "unknown": 0,
+    "reopened": 15,
+    "atlas": 1,
+    "inland": 160,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "player": {
+      "block_pos": [
+        0,
+        179,
+        3
+      ],
+      "position": [
+        0.5,
+        179.3,
+        3.5
+      ],
+      "pitch": 21.056705474853516
+    },
+    "eye_y": 180.0088888888889
+  },
+  "split": {
+    "columns": 125,
+    "dry": 1553,
+    "candidates": 734,
+    "unknown": 0,
+    "reopened": 18,
+    "atlas": 1,
+    "inland": 160,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 12,
+    "player": {
+      "block_pos": [
+        0,
+        179,
+        3
+      ],
+      "position": [
+        0.5,
+        179.3,
+        3.5
+      ],
+      "pitch": 21.056705474853516
+    },
+    "eye_y": 179.88888888888889
+  },
+  "below": {
+    "columns": 125,
+    "dry": 1576,
+    "candidates": 784,
+    "unknown": 0,
+    "reopened": 19,
+    "atlas": 1,
+    "inland": 160,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 16,
+    "player": {
+      "block_pos": [
+        0,
+        179,
+        3
+      ],
+      "position": [
+        0.5,
+        179.3,
+        3.5
+      ],
+      "pitch": 21.056705474853516
+    },
+    "eye_y": 179.76888888888888
+  },
+  "no_line": {
+    "columns": 125,
+    "dry": 1588,
+    "candidates": 806,
+    "unknown": 0,
+    "reopened": 19,
+    "atlas": 1,
+    "inland": 160,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "player": {
+      "block_pos": [
+        0,
+        179,
+        3
+      ],
+      "position": [
+        0.5,
+        179.3,
+        3.5
+      ],
+      "pitch": 21.056705474853516
+    }
+  },
+  "immersed": {
+    "columns": 125,
+    "dry": 1609,
+    "candidates": 836,
+    "unknown": 0,
+    "reopened": 20,
+    "atlas": 1,
+    "inland": 140,
+    "simple": 0,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "player": {
+      "block_pos": [
+        0,
+        177,
+        3
+      ],
+      "position": [
+        0.5,
+        177.5,
+        3.5
+      ],
+      "pitch": 21.056705474853516
+    }
+  },
+  "rise": {
+    "columns": 125,
+    "dry": 1620,
+    "candidates": 862,
+    "unknown": 0,
+    "reopened": 20,
+    "atlas": 1,
+    "inland": 171,
+    "simple": 0,
+    "beads": 16,
+    "exits": 1,
+    "line": 0,
+    "player": {
+      "block_pos": [
+        0,
+        181,
+        3
+      ],
+      "position": [
+        0.5,
+        181.23434896084908,
+        3.5
+      ],
+      "pitch": 21.056705474853516
+    }
+  },
+  "dry": {
+    "columns": 125,
+    "dry": 1658,
+    "candidates": 893,
+    "unknown": 0,
+    "reopened": 20,
+    "atlas": 1,
+    "inland": 171,
+    "simple": 0,
+    "beads": 0,
+    "exits": 1,
+    "line": 0,
+    "player": {
+      "block_pos": [
+        0,
+        181,
+        3
+      ],
+      "position": [
+        0.5,
+        181.24436572127308,
+        3.5
+      ],
+      "pitch": 21.056705474853516
+    }
+  },
+  "warp": {
+    "columns": 125,
+    "dry": 1678,
+    "candidates": 896,
+    "unknown": 0,
+    "reopened": 20,
+    "atlas": 1,
+    "inland": 129,
+    "simple": 0,
+    "beads": 0,
+    "exits": 1,
+    "line": 0,
+    "player": {
+      "block_pos": [
+        8,
+        183,
+        3
+      ],
+      "position": [
+        8.5,
+        183.0,
+        3.5
+      ],
+      "pitch": 21.056705474853516
+    }
+  },
+  "potato": {
+    "columns": 125,
+    "dry": 1692,
+    "candidates": 897,
+    "unknown": 0,
+    "reopened": 20,
+    "atlas": 1,
+    "inland": 0,
+    "simple": 39,
+    "beads": 3,
+    "exits": 2,
+    "line": 0,
+    "player": {
+      "block_pos": [
+        0,
+        179,
+        3
+      ],
+      "position": [
+        0.5,
+        179.3,
+        3.5
+      ],
+      "pitch": 21.056705474853516
+    }
+  },
+  "disabled": {
+    "columns": 125,
+    "dry": 1699,
+    "candidates": 898,
+    "unknown": 0,
+    "reopened": 20,
+    "atlas": 1,
+    "inland": 0,
+    "simple": 39,
+    "beads": 0,
+    "exits": 0,
+    "line": 0,
+    "player": {
+      "block_pos": [
+        0,
+        179,
+        3
+      ],
+      "position": [
+        0.5,
+        179.3,
+        3.5
+      ],
+      "pitch": 21.056705474853516
+    }
+  },
+  "units": 6936,
+  "checks": {
+    "dry_by_default": true,
+    "clean_underwater": true,
+    "split_plane": true,
+    "contrast": true,
+    "only_at_surface": true,
+    "single_exit": true,
+    "rise": true,
+    "evaporation": true,
+    "warp": true,
+    "independent": true,
+    "disabled": true,
+    "units": true
+  },
+  "ok": true
+}

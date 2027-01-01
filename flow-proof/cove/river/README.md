@@ -378,3 +378,23 @@ The [chest boat replay](capsize29.json) used the full mod on a dedicated server.
 The fast case **failed**. It supplied another 212,992 units across four consecutive steps. The boat moved from X 0.464 to 1.639. At yaw zero the targeted rail moved from column −1 to column 1, outside the test disk centred at X −2 with radius two. The boat sank to Y 60 with the passenger aboard. The largest sampled heel was 874 per thousand of the threshold. The later empty boat was upright. This leaves inversion, passenger ejection by Flow, boarding prevention and righting unproven.
 
 The [next trial](../../../tools/flow_boats.py) remeasures the occupied rail for every charge, records the sampled position, load and heel, and keeps the same number of water units, pulse timing and capsize rule. A diagnostic brush that can follow a hull tests stability under a controlled load. It does not show how likely a natural wave is to overturn a boat.
+
+## Rain collectors and a dive on alpha.26
+
+The [updated harness](https://github.com/TheApple05/Flow/tree/f5efbce3d21e4318b70e4380780fa70c9e8897fb/tools) used the same stock installation as the [first camera and weather controls](#banks-atmosphere-and-the-waterline). Both retries passed.
+
+**Containers.** In the [first survey](collectors26.json) of 1,024 stock cauldrons, rain filled five exposed collectors and none of the 512 under stone. [After reload](sponge26.json) six exposed collectors held water and the sheltered ones were still empty. For the separate sponge check the harness waited for clear weather before measuring the full pool. The sponge absorbed exactly 64 blocks, taking the pool from 995,328 to 733,184 units. It remained wet across reload. Removing it left the same total. The sponge counts as a block edit. These measurements do not demonstrate a finite reservoir inside a vanilla cauldron.
+
+**Camera.** [Twelve checks](lens26.json) passed on a level 17 by 17 pool. All 6,936 eighths remained. The droplet option started off. With it enabled the player surfaced once, shedding 16 visible droplets. The dry and teleport readings had none. Potato rendered three on a later exit. A flat pool does not cover sloping crests or camera motion through foam.
+
+| [At the surface](split26.png) | [Coming up](rise26.png) | [After drying](dry26.png) |
+| --- | --- | --- |
+| ![Part of the frame below water](split26.png) | ![Sixteen drops after surfacing](rise26.png) | ![Dry view of the pool](dry26.png) |
+
+## Wind behind a bank
+
+[Alpha.42](https://github.com/TheApple05/Flow/commit/623b9c66dc7262ca3d6366564cd29107125fa295) computes incoming wind across the local shore. Reduced wind stress can persist far beyond a bank or forest. [Markfort and colleagues](https://agupubs.onlinelibrary.wiley.com/doi/full/10.1029/2009WR007759) measured recovery distances on the order of 40 to 60 canopy heights. [The Canadian Small Lake Model study](https://gmd.copernicus.org/articles/12/3045/2019/gmd-12-3045-2019.html) illustrates how surface roughness changes that recovery. Flow uses a simplified 40-block reach per block of relief, clipped to the observed site. The attenuation curve, short overhangs and storm front are game approximations.
+
+The [local sweep](../../../flow/src/lee.rs) starts at the upwind side and interpolates between cells for diagonal winds. A low overhang shelters its own water and reduces wind downwind. The full local grid drives current, foam and spray. For the high-detail shader, each 4 by 4 tile transmits mean exposure over its wet cells. Together with the incident vector and identifier this costs 86 bytes on windy updates with room. Older frames and crowded messages can omit the effect. Save data and the authority for water volumes remain unchanged.
+
+[The two-pool test](../../../tools/flow_wind.py) starts with level water. A two-block bank borders one basin. Measure both currents with a 12-block-per-second wind for 15 water steps, then reverse it for 26 steps. The initial state must be still. The sheltered water must move more slowly under the first wind, and both currents must reverse. The exposed and sheltered pools must retain their combined volume. The client test is pending.
