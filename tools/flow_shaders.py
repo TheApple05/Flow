@@ -44,12 +44,14 @@ def compose(out):
     out.mkdir(parents=True, exist_ok=True)
     for path in [*sorted(base.glob("*.wgsl")), gauge]:
         name = path.stem
-        depth = name != "surface"
+        depth = name not in {"surface", "inland"}
         header = section("PRELUDE_TYPES")
         if depth:
             header += section("SURFACE_PRELUDE") + section("SCENE_DEPTH_PRELUDE")
         if name == "lagoon":
             header += f"@group(2) @binding({binding}) var<storage, read> cove: array<vec4<f32>>;\n"
+        if name == "inland":
+            header += f"@group(2) @binding({binding}) var<storage, read> banks: array<vec4<f32>>;\n"
         header += section("COLOR_HELPERS")
         body = path.read_text(encoding="utf-8")
         tail = (

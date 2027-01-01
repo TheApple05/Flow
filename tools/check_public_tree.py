@@ -76,6 +76,7 @@ FINGERPRINT_RES = [re.compile(pattern) for pattern in TABLE_FINGERPRINTS]
 def prohibited(path):
     # Only Flow's own fragment programs. Never exempt the assets tree.
     if path in {"flow/assets/flow/shaders/pipeline/surface.wgsl",
+                "flow/assets/flow/shaders/pipeline/inland.wgsl",
                 "flow/assets/flow/shaders/pipeline/shore.wgsl",
                 "flow/assets/flow/shaders/pipeline/lagoon.wgsl",
                 "flow-examples/tideglass/assets/tideglass/shaders/pipeline/gauge.wgsl"}:

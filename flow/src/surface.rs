@@ -1,4 +1,5 @@
 //! Visuals read only the local client's loaded chunks. Works without a Flow server.
+mod inland;
 use mod_api::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{LazyLock, Mutex};
@@ -450,6 +451,7 @@ struct Ripple {
 
 #[derive(Default)]
 struct WaterScene {
+    banks: inland::Field,
     shore: Option<crate::terrain::Area>,
     sun: f32,
     eye: [f64; 3],
@@ -484,6 +486,7 @@ struct Client {
     settings: Option<Settings>,
     splash: Option<ParticleKey>,
     pipeline: Option<RenderPipelineRef>,
+    inland: Option<RenderPipelineRef>,
     scene: WaterScene,
 }
 
@@ -565,6 +568,7 @@ pub fn invalidate(x: i32, z: i32) {
 }
 
 pub fn pipelines(e: &mut RegisterRenderPipelinesEvent<'_>) {
+    inland::register(e);
     let id = Identifier::parse(ID).expect("valid Flow pipeline id");
     e.pipelines.push(
         RenderPipeline::new(
@@ -580,8 +584,11 @@ pub fn pipelines(e: &mut RegisterRenderPipelinesEvent<'_>) {
 pub fn resolve(host: &dyn ClientHost) {
     let id = Identifier::parse(ID).expect("valid Flow pipeline id");
     let pipeline = host.render_assets().render_pipeline(&id).ok();
+    let inland = inland::resolve(host);
     if let Ok(mut client) = CLIENT.lock() {
         client.pipeline = pipeline;
+        client.inland = inland;
+        client.scene.banks.invalidate();
     }
 }
 
@@ -595,7 +602,14 @@ impl WaterScene {
     }
 
     // Extract once per few client ticks. Frame submission only reads this cache.
-    fn scan(&mut self, host: &dyn ClientHost, level: LevelRef, origin: [i32; 2], radius: i32) {
+    fn scan(
+        &mut self,
+        host: &dyn ClientHost,
+        level: LevelRef,
+        origin: [i32; 2],
+        radius: i32,
+        detailed: bool,
+    ) {
         self.dirty = false;
         self.columns.clear();
         self.patches.clear();
@@ -614,7 +628,8 @@ impl WaterScene {
                 self.columns.push((x, z));
             }
         }
-        let Ok(columns) = host.client_surface_columns(&self.columns, Heightmap::MotionBlocking)
+        let Ok(columns) =
+            host.client_surface_columns(&self.columns, Heightmap::MotionBlockingNoLeaves)
         else {
             self.water.clear();
             return;
@@ -655,60 +670,69 @@ impl WaterScene {
         ]
         .map(|s| host.block_key(s));
         let next: Vec<_> = columns
-            .into_iter()
+            .iter()
             .map(|column| {
-                column.filter(|c| c.block.block() == water).and_then(|c| {
-                    let bed = beds.next().flatten();
-                    let n = (*levels.entry(c.block).or_insert_with(|| {
-                        c.block.property(&states, "level").ok()??.parse::<u8>().ok()
-                    }))?;
-                    // Falling water has a full-height column. Normal water has eight levels.
-                    let height = if n >= 8 { 8 } else { 8 - n };
-                    let y = f64::from(c.height) - 1.0 + f64::from(height) / 9.0;
-                    let bed = bed.as_ref();
-                    let depth = bed.map_or(0.0, |b| (y - f64::from(b.height)).max(0.0) as f32);
-                    let rgb = bed.filter(|_| depth < 7.0).and_then(|b| {
-                        *palette.entry(b.block).or_insert_with(|| {
-                            if states.is_solid_render(b.block) != Some(true) {
-                                return None;
-                            }
-                            states
-                                .map_color(b.block)
-                                .and_then(|id| states.map_color_rgba((id << 2) | 2))
-                                .filter(|rgba| rgba[3] > 0)
-                                .map(|[r, g, b, _]| [r, g, b])
+                column
+                    .as_ref()
+                    .filter(|c| c.block.block() == water)
+                    .and_then(|c| {
+                        let bed = beds.next().flatten();
+                        let n = (*levels.entry(c.block).or_insert_with(|| {
+                            c.block.property(&states, "level").ok()??.parse::<u8>().ok()
+                        }))?;
+                        // Falling water has a full-height column. Normal water has eight levels.
+                        let height = if n >= 8 { 8 } else { 8 - n };
+                        let y = f64::from(c.height) - 1.0 + f64::from(height) / 9.0;
+                        let bed = bed.as_ref();
+                        let depth = bed.map_or(0.0, |b| (y - f64::from(b.height)).max(0.0) as f32);
+                        let rgb = bed.filter(|_| depth < 7.0).and_then(|b| {
+                            *palette.entry(b.block).or_insert_with(|| {
+                                if states.is_solid_render(b.block) != Some(true) {
+                                    return None;
+                                }
+                                states
+                                    .map_color(b.block)
+                                    .and_then(|id| states.map_color_rgba((id << 2) | 2))
+                                    .filter(|rgba| rgba[3] > 0)
+                                    .map(|[r, g, b, _]| [r, g, b])
+                            })
+                        });
+                        let basin = match bed.map(|b| b.block.block()) {
+                            Some(k) if Some(k) == sediment[0] => Substrate::Mud,
+                            Some(k) if sediment.contains(&Some(k)) => Substrate::Loose,
+                            _ => Substrate::Other,
+                        };
+                        let swamp = c.biome.ends_with("swamp");
+                        let biome = *biomes.entry(c.biome.as_str()).or_insert_with_key(|name| {
+                            level
+                                .biome_effects(host, name)
+                                .map_or(0x3f76e4, |effects| effects.water)
+                        });
+                        Some(Water {
+                            y,
+                            optics: Optics::new(
+                                self.options,
+                                biome,
+                                swamp,
+                                basin,
+                                depth,
+                                rgb,
+                                self.storm,
+                            ),
+                            light: ((f32::from(c.sky_light) * sun).round() as u8)
+                                .max(c.block_light),
                         })
-                    });
-                    let basin = match bed.map(|b| b.block.block()) {
-                        Some(k) if Some(k) == sediment[0] => Substrate::Mud,
-                        Some(k) if sediment.contains(&Some(k)) => Substrate::Loose,
-                        _ => Substrate::Other,
-                    };
-                    let swamp = c.biome.ends_with("swamp");
-                    let biome = *biomes.entry(c.biome).or_insert_with_key(|name| {
-                        level
-                            .biome_effects(host, name)
-                            .map_or(0x3f76e4, |effects| effects.water)
-                    });
-                    Some(Water {
-                        y,
-                        optics: Optics::new(
-                            self.options,
-                            biome,
-                            swamp,
-                            basin,
-                            depth,
-                            rgb,
-                            self.storm,
-                        ),
-                        light: ((f32::from(c.sky_light) * sun).round() as u8).max(c.block_light),
                     })
-                })
             })
             .collect();
         if next.len() != side * side {
             self.water.clear();
             return;
+        }
+        if detailed {
+            self.banks.scan(host, origin, side, &columns, &next);
+        } else {
+            self.banks.clear();
         }
         self.recenter(origin, side, next);
         self.cache_patches();
@@ -941,6 +965,7 @@ pub fn tick(host: &mut dyn ClientHost) {
         ENABLED.store(false, Ordering::Relaxed);
         return;
     }
+    let detailed = client.inland.is_some() && !matches!(options.quality, 1 | 4);
     let Client { splash, scene, .. } = &mut *client;
     if host.is_paused() {
         return;
@@ -1003,7 +1028,7 @@ pub fn tick(host: &mut dyn ClientHost) {
         || origin[0].abs_diff(scene.origin[0]) > 1
         || origin[1].abs_diff(scene.origin[1]) > 1
     {
-        scene.scan(host, level, origin, radius);
+        scene.scan(host, level, origin, radius, detailed);
     }
     let spray = scene.movement(pos, vehicle.is_some());
     let particles = options.enabled("spray") && graphics.particles != 2;
@@ -1540,7 +1565,10 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
         return;
     };
     let Client {
-        scene, pipeline, ..
+        scene,
+        pipeline,
+        inland,
+        ..
     } = &mut *client;
     scene.eye = e.view.camera;
     if scene.style == 0
@@ -1569,7 +1597,21 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
         scene.sheets((scene.clock as f64 + f64::from(partial)) * 0.05, partial);
         if !scene.highlights.is_empty() {
             let count = free.min(scene.highlights.len());
-            let _ = e.draw.pipeline_quads(handle, &scene.highlights[..count]);
+            let sky = [
+                scene.sun,
+                scene.storm,
+                f32::from(scene.options.enabled("refraction")),
+                f32::from(scene.options.enabled("ripples")),
+            ];
+            let enhanced =
+                inland.and_then(|new| scene.banks.prepare(e, new, scene.origin, scene.side, sky));
+            if enhanced.is_none_or(|new| {
+                e.draw
+                    .pipeline_quads(new, &scene.highlights[..count])
+                    .is_err()
+            }) {
+                let _ = e.draw.pipeline_quads(handle, &scene.highlights[..count]);
+            }
         }
     }
 }
