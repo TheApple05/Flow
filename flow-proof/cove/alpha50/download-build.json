@@ -1,0 +1,47 @@
+{
+  "launcher": "0.2.178",
+  "launcher_sha256": "1082f59924ca55dd771b3bceea1dd3d57bf075c8252f8d4d7946797568002250",
+  "platform": "Windows x86_64",
+  "nightly_sha256": "5a43e1bce66bbbbc4b0fec07c0883328f50316e6d1728d1b679bf16fe0830568",
+  "rust": "1.99.1-x86_64-pc-windows-gnu",
+  "reused": "Prepared game resources from matching official 26.4.1 install",
+  "native_cache_at_start": "empty",
+  "client": {
+    "horizon": "0632bb989214233e82dcd837950a521c15d97d02",
+    "base": "nightly-2027-01-01-0632bb9",
+    "version": "0.2.0-alpha.50",
+    "native_source": "8c7097f47e4831a6e81b59158e1dbfcdddf7fde0971fb771246ba9c92dfd3714",
+    "mod_sha256": "ce33b79fbf4af3869d1063bb4cb1c222da42e3e9e9d9a4ede8e08258acab8cd7",
+    "executable_sha256": "e308b07edc8a59c890bb01924f29abcd1a3a363716016f3c676af99284564d96",
+    "launcher_build_seconds": 97,
+    "mods": [
+      "flow"
+    ],
+    "trial_build": false,
+    "left_out": []
+  },
+  "server": {
+    "horizon": "0632bb989214233e82dcd837950a521c15d97d02",
+    "base": "nightly-2027-01-01-0632bb9",
+    "version": "0.2.0-alpha.50",
+    "native_source": "8c7097f47e4831a6e81b59158e1dbfcdddf7fde0971fb771246ba9c92dfd3714",
+    "mod_sha256": "93bddc2e23c0ddfc75cf93c02aff7ad499747c715fc1ef99c83d68d264b83b9b",
+    "executable_sha256": "8cccf69335ec6c9268280dfb0f0bc03353e349082d9fcf8094f5d4d56f8d8cd7",
+    "launcher_build_seconds": 86,
+    "mods": [
+      "flow"
+    ],
+    "trial_build": false,
+    "left_out": []
+  },
+  "release_install": {
+    "id": "flow",
+    "version": "0.2.0-alpha.50",
+    "owner": "TheApple05",
+    "repo": "Flow",
+    "tag": "v0.2.0-alpha.50",
+    "commit": "fec5173fb7a0ec1b52c889129295cf7de4bf1ae4",
+    "asset": "Flow.hmod",
+    "sha256": "5a255e8251df3dc15dac675efae2e345cda35ad74285915f917cd734e727d961"
+  }
+}

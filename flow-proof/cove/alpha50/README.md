@@ -10,6 +10,46 @@ The [tag](https://github.com/TheApple05/Flow/tree/fec5173fb7a0ec1b52c889129295cf
 
 GitHub reported the expected size and SHA-256 for each of the ten uploaded files. Downloading all ten without an account returned 139,281,116 bytes. The [verification report](public.json) matches the pre-upload report byte for byte. The [verifier](../../../tools/flow_verify.py) compared 563 files in the source archive with Git, including 80 gameplay files. It checked the native archive and client-only variant, wire layouts, metadata, guides and showcase. Compare `Flow.hmod` with SHA-256 `5a255e8251df3dc15dac675efae2e345cda35ad74285915f917cd734e727d961`. The [checksum file](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/SHA256SUMS.txt) itself hashes to `d9b31c9c7dbd847dc9006db1a874d7645e2e063911576caa4fa0a909f0ea8a4f`.
 
+## Rebuilding the public package
+
+On a separate Windows x86-64 installation of Horizon launcher 0.2.178, we used the [public download](#public-download) and a new launcher directory with an empty native cache. The launcher downloaded the stock nightly, fetched its own compiler and built only Flow. The game resources came from an existing prepared copy of the same 26.4.1 installation. This exercise covers the native installation path. Account sign-in and resource preparation remain separate steps.
+
+| Target | Launcher build time | Expected source | Missing mods |
+| --- | ---: | --- | ---: |
+| Client | 97 seconds | matched | 0 |
+| Dedicated server | 86 seconds | matched | 0 |
+
+Both [build records](download-build.json) report `0632bb989214233e82dcd837950a521c15d97d02` for Horizon and `8c7097f47e4831a6e81b59158e1dbfcdddf7fde0971fb771246ba9c92dfd3714` for the native source. A second instance installed the release with `mods add-github`. Its stored package, release tag, commit and checksum matched the public files.
+
+Compare the **downloaded archive** to the release checksum. The [compiled DLLs](native-comparison.json) from the original test and the independent rebuild differed in size and in multiple sections, including code. The cause remains unknown. The build records establish the same input revision. They do not establish byte-for-byte reproducibility.
+
+### Playing the fresh download
+
+The first attempt to start directly from a copied resource directory stopped with Horizon exit 78. The launcher had no registration for that copy. The offscreen test used the official server export's 26.4.1 resources with matching game and asset manifests. The client remained the one built by the launcher from the anonymous download. The separate GitHub instance refused a command-line build without a new native-code grant. That refusal is expected. Its install receipt proves package selection only.
+
+[Game and save readings](download-play.json) · [Channel at the foot of the fall](download-channel.png) · [Conflicting gravity change](download-conflict.png)
+
+The [field guide](../../../tools/flow_visit.py) reached all nine destinations at 1024 × 576. Holding the graph still let the water advance from step 517 to 620. The editor applied 110% gravity. It reloaded a competing change at 102% and restored 100%. The [independent save reader](../../../tools/flow_water_check.py) found 100% gravity and exactly 14,158,840 water units at step 2,040. Starting storage of 13,070,336 plus 1,805,400 from the spring and 17,984,906 incoming from the sea, less 18,701,802 outgoing, gives the same total.
+
+### A chest boat on the spillway
+
+On a fresh copy the operator summoned one oak chest boat on the gravel at (−96.5, 66.1, 18.5). The camera looked down from (−91.5, 70.4, 24.5). The operator opened the gate, waited 12 and then 38 ticks, closed the gate and waited another 62 ticks. Server queries, client reads and screenshots took additional ticks. The table records the observations in order.
+
+| View | X | Y | Z | Yaw | Downstream eighths | All eighths |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| [Closed](download-dam-before.png) | −96.50 | 66 | 18.50 | 0° | 0 | 4,488 |
+| [First water](download-dam-early.png) | −96.50 | 66 | 18.50 | 0° | 91 | 4,488 |
+| [Open](download-dam-late.png) | −92.19 | 66 | 20.04 | 0° | 332 | 4,488 |
+| [Closed again](download-dam-after.png) | −89.75 | 65 | 23.27 | 0° | 346 | 4,488 |
+
+The boat moved 6.75 blocks downstream and 4.77 across. Its heading stayed fixed. The client found no changes in the 1,186 monitored solid blocks outside the gate plane. The first rush still has rectangular edges where it drops. Distinguish this regional simulation from the higher resolution falling water at the Cove.
+
+### Violet squares below the surface
+
+In the [first view](download-window-all.png), a conspicuous violet square sits near the centre of the distorted reflection. With [minimal particles](download-window-minimal.png) it disappears. When [all particles return](download-window-restored.png) the squares reappear elsewhere. These three views used one camera at (2.5, 59, 17.5) looking toward (1, 65.5, 14) in clear weather at noon. We allowed 95 game ticks after each change and restored the original particle setting on exit.
+
+To locate these marks, count pixels with red below 115, red and green within 16 of each other and blue at least 30 above both. The counts were 461, 0 and 325. The water kept moving, so this diagnostic alone cannot identify a particle type. [Stock underwater particles](https://github.com/horizon-rust/horizon/blob/0632bb989214233e82dcd837950a521c15d97d02/crates/horizon-client-render/src/particles/motion.rs#L47-L52) use a similar violet. Preserve spray and real bubble trails when testing a narrower change.
+
 ## Source and tests
 
 The checkpoint uses an independent copy of [the public world](../world.json) on Windows x86-64. The SDK in the mod manifest is [66610a2](https://github.com/horizon-rust/horizon/releases/tag/sdk-66610a21ef0f07dd79a9c333f58d96a10c3b4186). The target game is Horizon 26.4.1 nightly [0632bb9](https://github.com/horizon-rust/horizon/tree/0632bb989214233e82dcd837950a521c15d97d02). The [upstream ledger](../upstream.md) tracks development separately.
