@@ -6,6 +6,7 @@ mod bubbles;
 mod codec;
 pub mod hulls;
 mod light;
+mod relief;
 pub mod view;
 
 use crate::surf::{Column, H, MAX_BED, MIN_BED, N, Pool, UNIT, W, cell_at};
@@ -34,6 +35,7 @@ pub struct Shore {
     dirty: BTreeSet<usize>,
     // Only cells traced by falling water, rebuilt from loaded blocks on restore.
     obstacles: BTreeMap<Pos, bool>,
+    relief: relief::Relief,
     offset: usize,
     waiting: Option<Pos>,
     fault: bool,
@@ -64,6 +66,7 @@ impl Shore {
             enabled: true,
             dirty: BTreeSet::new(),
             obstacles: BTreeMap::new(),
+            relief: relief::Relief::new(origin),
             waiting: None,
             fault: false,
             writes: 0,
@@ -138,6 +141,7 @@ impl Shore {
         if p[1] >= self.origin[1] + MAX_BED {
             self.obstacles.remove(&p);
             if let Some(i) = self.local([p[0], self.origin[1], p[2]]) {
+                self.relief.invalidate(p);
                 self.dirty.insert(i);
             }
         }
@@ -262,13 +266,15 @@ impl Shore {
             "error"
         } else if !self.enabled {
             "paused"
+        } else if self.waiting.is_some() && self.can_run_away() {
+            "distant"
         } else if self.waiting.is_some() {
             "waiting"
         } else {
             "active"
         };
         format!(
-            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={} shelves={} perched={}",
+            "Shore {phase} step={} stored={} start={} feed={} in={} out={} rain={} evap={} edits={} error={} air={} splashes={} joined={} impacts={} cells={} crest_mm={} writes={} bytes={} pushes={} ocean={} waves={} fall={:?} wait={:?} dirty={} held={} impact={:?} body_ml={} shelves={} perched={} remote_steps={} mapped={}",
             p.step,
             p.stored(),
             f.start,
@@ -297,7 +303,9 @@ impl Shore {
             p.impact.map(|v| (v * 100.).round() as i32),
             (p.cell.iter().map(|c| c.occupied).sum::<f32>() * 1_000_000.).round() as u32,
             p.ledges.len(),
-            p.perched()
+            p.perched(),
+            self.relief.ticks,
+            u8::from(self.relief.ready())
         )
     }
     pub(crate) fn write(&self, h: &dyn ServerHost) -> bool {
@@ -828,13 +836,24 @@ impl Shore {
             return;
         }
         let [a, b, c] = self.origin;
-        // Stopping at an unloaded patch edge avoids generating chunks or
-        // treating a temporarily missing coastal inlet as an infinite ocean.
+        self.pool.rain = if self.effects & crate::cycle::RAIN != 0 {
+            level.weather(h).map_or(0., |v| v.0)
+        } else {
+            0.
+        };
+        self.pool.evaporation = if self.effects & crate::cycle::EVAPORATION != 0 {
+            1. - self.pool.rain
+        } else {
+            0.
+        };
+        // An unloaded edge forbids live interaction and block writes.
+        // Only a complete saved shore can keep flowing on its own.
         let now = level.game_time(h).unwrap_or(0).max(0) as u64;
         for dx in [0, 15, 31] {
             for dz in [0, 15, 31, 39] {
                 if level.block_state(h, [a + dx, b, c + dz]).is_none() {
                     self.waiting = Some([a + dx, b, c + dz]);
+                    self.away();
                     return;
                 }
             }
@@ -843,17 +862,12 @@ impl Shore {
             self.waiting = Some(pos);
             return;
         }
-        self.waiting = None;
-        if self.effects & crate::cycle::RAIN != 0 {
-            self.pool.rain = level.weather(h).map_or(0., |v| v.0);
-        } else {
-            self.pool.rain = 0.;
+        if self.waiting.take().is_some() {
+            self.obstacles.clear();
         }
-        self.pool.evaporation = if self.effects & crate::cycle::EVAPORATION != 0 {
-            1. - self.pool.rain
-        } else {
-            0.
-        };
+        if (self.pool.step.is_multiple_of(4) || self.pool.step == 1) && !self.relief.ready() {
+            self.relief.observe(h, level, self.origin);
+        }
         self.entities(h, level);
         self.pool.leave_boats();
         self.requests = 0;

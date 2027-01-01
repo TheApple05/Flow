@@ -457,14 +457,25 @@ mod tests {
         let mut loaded = start.clone();
         remote.leave(&current);
         let mut supply = 0;
-        for phase in 0..780 {
+        let mut first_arrival = [None; 2];
+        // Three Minecraft days, four game ticks per hydraulic phase.
+        for phase in 0..18_000 {
             supply += remote.advance(&r, &mut current, phase, false).0;
             exchange(&r, &remote.open, &mut loaded);
             step(&mut loaded, &remote.open, phase);
+            for (arrival, water) in first_arrival.iter_mut().zip([&current, &loaded]) {
+                if arrival.is_none() && water.keys().any(|p| p[0] > 5) {
+                    *arrival = Some(phase);
+                }
+            }
+            if phase % 6_000 == 5_999 {
+                assert_eq!(current, loaded);
+                assert_eq!(total(&current), total(&start) + supply);
+            }
             if phase == 2 {
                 assert!(!current.keys().any(|p| p[0] > 5));
             }
-            if phase == 41 {
+            if phase == 41 || phase == 7_401 {
                 let saved = remote.encode(&r, &current, phase * 4, supply, 0);
                 let resume = Basin::decode(&saved, &r).unwrap();
                 assert_eq!(resume.supplied, supply);
@@ -475,6 +486,8 @@ mod tests {
             }
         }
         assert_eq!(current, loaded);
+        assert!(first_arrival[0].is_some());
+        assert_eq!(first_arrival[0], first_arrival[1]);
         assert!(current.keys().any(|p| p[0] > 5));
         assert_eq!(total(&current), total(&start) + supply);
         let cells = remote.open.clone();

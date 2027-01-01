@@ -70,7 +70,15 @@ def settings(c):
 
 
 def view_settings(c):
-    for line in c.command("flowstyle status").get("chat", []):
+    # A client command can acknowledge before its chat line is delivered.
+    # Only accept the new status, never an earlier value still on screen.
+    marker = c.call("events", "--limit", 1)["last"]
+    c.command("flowstyle status")
+    c.call("wait-for", "chat", "disabled effects", "--since", marker, "--timeout", 8)
+    for event in c.call("events", "--since", marker)["events"]:
+        if event["event"] != "chat":
+            continue
+        line = event["text"]
         m = re.search(r"Flow · (\w+) · quality (\w+) .*disabled effects (.+)", line)
         if m:
             disabled = m[3].split(", ")

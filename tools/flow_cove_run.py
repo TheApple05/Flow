@@ -9,7 +9,7 @@ from flow_basin import Client, require, volume
 from flow_cove_sites import DAM, TANK
 
 
-def status(c):
+def status(c, *, travelling=False):
     since = c.call("events", "--limit", 1)["last"]
     lines = c.command("flow surf").get("chat", [])
     if not any("stored=" in row for row in lines):
@@ -25,7 +25,10 @@ def status(c):
     if hit:
         for axis, value in zip("xyz", hit.groups()):
             numbers[f"impact_{axis}_cm"] = int(value)
-    require("Shore active" in line, line)
+    distant = "Shore distant" in line
+    require("Shore active" in line or (travelling and distant), line)
+    if travelling:
+        numbers["distant"] = distant
     balance = (
         sum(numbers[k] for k in ["start", "feed", "rain", "in", "edits"])
         - numbers["out"]
@@ -118,6 +121,67 @@ def shelf(c, report, frames=None):
         c.command("flowstyle effect optics true")
         if frames:
             c.call("key", "f1", "tap")
+
+
+def travel(c, report):
+    """Leave an elevated waterfall on a disposable copy. Require actual unload."""
+    c.call("wait-for", "loaded", "--timeout", 60)
+    c.command("gamemode spectator @s")
+    c.command("weather clear 12000")
+    box = (-5, 124, -10, 5, 125, -2)
+    corners = " ".join(map(str, box))
+    home = "tp @s 2.8 65.1 10.9"
+    c.command(home)
+    c.call("wait", 45)
+    require(not c.blocks(box), "occupied shelf volume")
+    c.command(f"fill {corners} stone keep")
+    c.call("wait", 145)
+    report["start"] = before = status(c, travelling=True)
+    require(before["mapped"] and before["perched"], "missing wet terrain record")
+    try:
+        c.command("tp @s 1500.5 175 100.5")
+        report["travel"] = []
+        for _ in range(9):
+            c.call("wait", 110)
+            row = status(c, travelling=True)
+            report["travel"].append(row)
+            if row["distant"] and row["remote_steps"] > before["remote_steps"]:
+                break
+        require(row["distant"], "the engine kept the patch loaded")
+        c.call("wait", 202)
+        report["away"] = after = status(c, travelling=True)
+        n = discharge(row, after)
+        require(
+            after["distant"] and after["remote_steps"] - row["remote_steps"] == n,
+            "distant clock mismatch",
+        )
+        require(
+            after["writes"] == row["writes"] and after["bytes"] == row["bytes"],
+            "unloaded shore emitted blocks or packets",
+        )
+        require(
+            after["impacts"] > row["impacts"] and after["perched"] > 0,
+            "fall did not hit the distant shelf",
+        )
+    finally:
+        c.command(home)
+    c.call("wait", 95)
+    report["back"] = back = status(c)
+    discharge(before, back)
+    require(
+        back["remote_steps"] >= after["remote_steps"] and back["perched"],
+        "water went missing on return",
+    )
+    require(len(c.blocks(box)) == 198, "shelf was overwritten on return")
+    c.command(f"fill {corners} air replace stone")
+    c.call("wait", 160)
+    report["released"] = free = status(c)
+    discharge(back, free)
+    require(
+        free["remote_steps"] == back["remote_steps"] and free["mapped"],
+        "incomplete resurvey or repeated travel",
+    )
+    require(free["impact_y_cm"] < 600, "stale shelf")
 
 
 def exercise(c, report):
@@ -238,6 +302,9 @@ def main():
         "--gates", action="store_true", help="test both showcase gates on a fresh copy"
     )
     modes.add_argument("--shelf", action="store_true", help="sustained spring test")
+    modes.add_argument(
+        "--distant", action="store_true", help="unload a wet shelf and return"
+    )
     parser.add_argument("--frames", type=Path, help="new folder for shelf views")
     parser.add_argument(
         "--observer-socket", help="second operator for the showcase gate test"
@@ -262,6 +329,8 @@ def main():
                 report["gates"] = gates(c, g)
             elif args.shelf:
                 shelf(c, report, args.frames)
+            elif args.distant:
+                travel(c, report)
             else:
                 exercise(c, report)
             report["ok"] = True

@@ -11,6 +11,7 @@ const SAVE: &[u8] = b"FCS\x04";
 const WIRE: &[u8] = b"FCV\x05";
 const SAVE_LEDGES: &[u8] = b"FCS\x05";
 const SAVE_BOATS: &[u8] = b"FCS\x06";
+const SAVE_MAP: &[u8] = b"FCS\x07";
 const WIRE_LEDGES: &[u8] = b"FCV\x06";
 const PULL: [i16; 8] = [40, 55, 70, 85, 100, 115, 130, 150];
 const TILE: usize = 4;
@@ -78,6 +79,15 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
     let p = &s.pool;
     let mut out = Vec::with_capacity(256 + N * 94 + p.air.len() * 71 + p.held.len() * 46);
     let boats = p.fleet.saved();
+    if s.relief.ready() || s.relief.ticks != 0 {
+        out.extend_from_slice(SAVE_MAP);
+        put!(out, s.relief.ticks, u8::from(s.relief.ready()));
+        if let Some(rows) = s.relief.packed() {
+            for word in rows {
+                put!(out, word);
+            }
+        }
+    }
     out.extend_from_slice(if boats {
         SAVE_BOATS
     } else if p.ledges.is_empty() {
@@ -217,6 +227,30 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
 }
 
 pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
+    // Fixed-size optional collision record, followed by one ordinary save.
+    // A partially observed map may never be used to continue a waterfall.
+    let (bytes, remote, map) = if let Some(rest) = bytes.strip_prefix(SAVE_MAP) {
+        let mut r = Read(rest);
+        let ticks = r.u64()?;
+        let map = if r.bit()? {
+            let (words, tail) = r.0.split_at_checked(4 * super::relief::ROWS)?;
+            r.0 = tail;
+            Some(words)
+        } else if ticks > 0 {
+            None
+        } else {
+            return None;
+        };
+        if ![SAVE, SAVE_LEDGES, SAVE_BOATS]
+            .iter()
+            .any(|m| r.0.starts_with(m))
+        {
+            return None;
+        }
+        (r.0, ticks, map)
+    } else {
+        (bytes, 0, None)
+    };
     let legacy = bytes.starts_with(b"FCS\x01");
     let boats = bytes.starts_with(SAVE_BOATS);
     let shelves = boats || bytes.starts_with(SAVE_LEDGES);
@@ -368,6 +402,13 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
         impact,
     };
     let mut s = Shore::new(origin, pool);
+    if remote > s.pool.step {
+        return None;
+    }
+    s.relief.ticks = remote;
+    if let Some(words) = map {
+        s.relief.restore(words)?;
+    }
     s.enabled = enabled;
     s.effects = effects;
     s.last_water = last_water;
@@ -985,6 +1026,57 @@ mod tests {
         s.dirty.insert(1);
         s
     }
+    #[test]
+    fn an_absent_shore_keeps_the_observed_shelf_and_one_clock_across_restart() {
+        let mut s = running();
+        let before = s.pool.step;
+        s.dirty.clear();
+        s.away();
+        assert_eq!(
+            before, s.pool.step,
+            "a missing map cannot be treated as air"
+        );
+        let mut words = vec![0; 4 * super::super::relief::ROWS];
+        for z in 0..12 {
+            let i = ((62 - MAX_BED) as usize * H + z) * 4;
+            words[i..i + 4].copy_from_slice(&0x803ff800u32.to_le_bytes());
+        }
+        s.relief.restore(&words).unwrap();
+        let mut near = s.clone();
+        let mut data = Vec::new();
+        for tick in 0..220 {
+            near.pool
+                .tick_with(|[x, y, z]| y == 62 && z < 12 && ((11..=21).contains(&x) || x == 31));
+            crate::film::advance(&mut near.pool, near.effects);
+            s.away();
+            if tick == 184 {
+                data = save(&s);
+                assert!(data.starts_with(SAVE_MAP));
+                s = restore(&data).unwrap();
+                assert_eq!(data, save(&s));
+                assert!(s.relief.solid([31, 62, 10]));
+            }
+        }
+        assert_eq!(s.pool.error(), 0);
+        assert!(s.pool.perched() > 0);
+        assert_eq!(s.relief.ticks, 220);
+        assert_eq!(s.pool.step, before + 220);
+        near.relief.ticks = 220;
+        assert_eq!(save(&s), save(&near));
+        assert!(restore(&data[..words.len()]).is_none());
+        data[12] = 2;
+        assert!(restore(&data).is_none());
+        data[12] = 1;
+        data[4..12].copy_from_slice(&u64::MAX.to_le_bytes());
+        assert!(restore(&data).is_none());
+        s.relief.invalidate(s.origin);
+        let mut paused = restore(&save(&s)).unwrap();
+        paused.away();
+        assert!(!paused.relief.ready());
+        assert_eq!(paused.pool.step, s.pool.step);
+        assert_eq!(paused.relief.ticks, 220);
+    }
+
     #[test]
     fn shelf_gauge_and_block_ownership_are_separate() {
         let mut s = running();

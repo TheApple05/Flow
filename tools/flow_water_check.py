@@ -24,9 +24,17 @@ def read(data, *, shelf=None):
         require(n <= limit, "count out of range")
         return range(n)
 
+    remote, mapped = 0, 0
+    if data.startswith(b"FCS\x07"):
+        _, remote, mapped = take("4sQB")
+        require(mapped in (0, 1) and (mapped or remote), "bad map state")
+        if mapped:
+            take(f"{(180 - 10 + 1) * 40 * 4}s")
     magic, *origin = take("4s3i")
     require(magic[:3] == b"FCS" and 1 <= magic[3] <= 6, "unrecognized shore save")
     enabled, effects, step, ocean, waves, _rain, _evap, fall = take("BHQB3fB")
+    require(not (mapped or remote) or magic[3] >= 4, "bad map version")
+    require(remote <= step, "more remote ticks than total steps")
     mouth = take("3i") if fall else None
     impact = take("3f")
     (
@@ -166,6 +174,8 @@ def read(data, *, shelf=None):
     result = {
         "sha256": hashlib.sha256(data).hexdigest(),
         "step": step,
+        "remote_steps": remote,
+        "mapped": bool(mapped),
         "stored": balance,
         "start": start,
         "feed": feed,
