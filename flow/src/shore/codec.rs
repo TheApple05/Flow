@@ -13,6 +13,7 @@ const SAVE_LEDGES: &[u8] = b"FCS\x05";
 const SAVE_BOATS: &[u8] = b"FCS\x06";
 const SAVE_MAP: &[u8] = b"FCS\x07";
 const WIRE_LEDGES: &[u8] = b"FCV\x06";
+const WIRE_SPILLS: &[u8] = b"FCV\x07";
 const PULL: [i16; 8] = [40, 55, 70, 85, 100, 115, 130, 150];
 const TILE: usize = 4;
 pub(super) const SWATCHES: usize = (W / TILE) * (H / TILE);
@@ -588,6 +589,140 @@ pub(super) struct Bead {
     pub lane: u8,
     pub jet: u8,
     pub speed: [f32; 3],
+    pub spill: Option<Spill>,
+}
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub(super) struct Spill {
+    pub cell: Pos,
+    pub face: usize,
+}
+
+impl Spill {
+    // Keep the same order as the rim in Mesh::ledges.
+    pub const DIR: [[i32; 2]; 4] = [[-1, 0], [0, 1], [1, 0], [0, -1]];
+
+    pub fn lip(self) -> [f32; 3] {
+        let [x, y, z] = self.cell;
+        let [dx, dz] = Self::DIR[self.face];
+        [
+            x as f32 + 0.5 + dx as f32 * 0.56,
+            y as f32 + 0.035,
+            z as f32 + 0.5 + dz as f32 * 0.56,
+        ]
+    }
+
+    fn offset(p: [f32; 3]) -> Pos {
+        p.map(|a| ((a * 128.).round() / 128.).floor() as i32)
+    }
+
+    /// Identify the start of a short ballistic spill. A bounce, submerged
+    /// drop, missing pool or strong wind breaks the association immediately.
+    fn motion(p: &Pool, d: &Drop) -> Option<u16> {
+        if d.lane != FREE
+            || d.age > 30
+            || d.mass < 6
+            || d.pos[1] < 3.
+            || p.ledges.is_empty()
+            || d.v[0].abs() > 7.
+            || d.v[2].abs() > 7.
+        {
+            return None;
+        }
+        let dt = crate::surf::DT;
+        let t = d.age as f32 * dt;
+        let g = p.tuning.gravity();
+        if (d.v[1] + 0.17 + g * t).abs() > 0.035 {
+            return None;
+        }
+        let start = [
+            d.pos[0] - t * d.v[0],
+            d.pos[1] + 0.17 * t + 0.5 * g * t * (t + dt),
+            d.pos[2] - t * d.v[2],
+        ];
+        let [x, y, z] = Self::offset(d.pos);
+        for (face, [dx, dz]) in Self::DIR.into_iter().enumerate() {
+            let cell = [
+                (start[0] - dx as f32 * 0.56).floor() as i32,
+                start[1].round() as i32,
+                (start[2] - dz as f32 * 0.56).floor() as i32,
+            ];
+            let a = Self { cell, face };
+            if a.lip()
+                .into_iter()
+                .zip(start)
+                .any(|(u, v)| (u - v).abs() > 0.105)
+            {
+                continue;
+            }
+            let [sx, sy, sz] = cell;
+            if d.v[0] * dx as f32 + d.v[2] * dz as f32 <= 0.
+                || !p.ledges.contains_key(&cell)
+                || p.ledges.contains_key(&[sx + dx, sy, sz + dz])
+            {
+                return None;
+            }
+            let [u, v, w] = [sx - x + 4, sy - y, sz - z + 4];
+            if [u, v, w].iter().any(|a| !(0..8).contains(a)) {
+                return None;
+            }
+            // Reserved lanes 6 and 7 carry the releasing face, its offset
+            // from this parcel and the same two-bit size as an ordinary drop.
+            let size = match d.mass {
+                6..=32 => 1,
+                33..=130 => 2,
+                _ => 3,
+            };
+            return Some(
+                0x600
+                    | (u | (w << 3)
+                        | ((face as i32) << 6)
+                        | (v << 11)
+                        | ((size & 1) << 8)
+                        | ((size >> 1) << 14)) as u16,
+            );
+        }
+        None
+    }
+
+    fn decode(pos: [f32; 3], bits: u16, g: f32) -> Option<Bead> {
+        let [x, y, z] = Self::offset(pos);
+        let cell = [
+            x + (bits & 7) as i32 - 4,
+            y + ((bits >> 11) & 7) as i32,
+            z + ((bits >> 3) & 7) as i32 - 4,
+        ];
+        let jet = (((bits >> 8) & 1) | ((bits >> 13) & 2)) as u8;
+        if !crate::ledge::valid(cell) || jet == 0 {
+            return None;
+        }
+        let spill = Self {
+            cell,
+            face: ((bits >> 6) & 3) as usize,
+        };
+        let lip = spill.lip();
+        let h = lip[1] - pos[1];
+        if !(-0.01..=7.05).contains(&h) {
+            return None;
+        }
+        let a = 0.17 + 0.5 * g * crate::surf::DT;
+        let t = (((a * a + 2. * g * h.max(0.)).sqrt() - a) / g).max(0.);
+        let speed = if t > 0.01 {
+            [(pos[0] - lip[0]) / t, -0.17 - g * t, (pos[2] - lip[2]) / t]
+        } else {
+            [0., -0.17, 0.]
+        };
+        if speed[0].abs() > 32. || speed[2].abs() > 32. {
+            return None;
+        }
+        Some(Bead {
+            pos,
+            jet,
+            lane: FREE,
+            age: (t / crate::surf::DT).round() as u16,
+            speed,
+            spill: Some(spill),
+        })
+    }
 }
 pub(super) struct Picture {
     pub origin: Pos,
@@ -730,7 +865,13 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
         for x in d.pos {
             put!(out, (x * 128.).round() as i16);
         }
-        put!(out, motion(d));
+        let bits = if let Some(spill) = Spill::motion(p, d) {
+            out[..4].copy_from_slice(WIRE_SPILLS);
+            spill
+        } else {
+            motion(d)
+        };
+        put!(out, bits);
     }
     // Reserved lane 5 describes a secondary surface. Position fractions
     // carry fresh water, aeration and sediment. Twelve bits carry the
@@ -766,11 +907,14 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
 
 pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     let old = bytes.starts_with(b"FCV\x02");
-    let shelves = bytes.starts_with(WIRE_LEDGES);
+    let spills = bytes.starts_with(WIRE_SPILLS);
+    let shelves = spills || bytes.starts_with(WIRE_LEDGES);
     let jets = shelves || bytes.starts_with(WIRE);
     let colored = jets || bytes.starts_with(b"FCV\x04");
     let prefix: &[u8] = if old {
         b"FCV\x02"
+    } else if spills {
+        WIRE_SPILLS
     } else if shelves {
         WIRE_LEDGES
     } else if jets {
@@ -883,6 +1027,10 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
             );
             continue;
         }
+        if spills && v & 0x8600 == 0x0600 {
+            air.push(Spill::decode(pos, v, 9.81 * gravity)?);
+            continue;
+        }
         let (age, lane, jet, speed) = if !old && v & 0x8000 != 0 {
             (
                 0,
@@ -908,6 +1056,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
             lane,
             jet,
             speed,
+            spill: None,
         });
     }
     let mut color = [[0.; 4]; SWATCHES];
@@ -1078,6 +1227,63 @@ mod tests {
     }
 
     #[test]
+    fn spill_tracks_the_wet_face_in_eight_bytes_without_linking_a_bounce() {
+        let mut s = running();
+        let cell = [16, 63, 7];
+        s.pool.ledges.insert(
+            cell,
+            Column {
+                mass: 512,
+                fresh: 512,
+                ..Default::default()
+            },
+        );
+        s.pool.air.clear();
+        let n = snapshot(&s).len();
+        assert!(snapshot(&s).starts_with(WIRE_LEDGES));
+        let gravity = s.pool.tuning.gravity();
+        for face in 0..4 {
+            let spill = Spill { cell, face };
+            let [dx, dz] = Spill::DIR[face].map(|v| v as f32);
+            let start = spill.lip();
+            for (age, mass) in [(0, 10), (1, 64), (6, 230), (16, 90)] {
+                let t = age as f32 * 0.05;
+                let mut d = Drop {
+                    pos: [
+                        start[0] + dx * t * 2.,
+                        start[1] - 0.17 * t - 0.5 * gravity * t * (t + 0.05),
+                        start[2] + dz * t * 2.,
+                    ],
+                    v: [2. * dx, -0.17 - gravity * t, 2. * dz],
+                    mass,
+                    fresh: mass,
+                    age,
+                    lane: FREE,
+                    mix: Default::default(),
+                };
+                s.pool.air.push(d);
+                let code = Spill::motion(&s.pool, &d).unwrap();
+                let b = Spill::decode(d.pos, code, gravity).unwrap();
+                assert_eq!(b.spill, Some(spill));
+                assert_eq!(b.age, age);
+                d.v[1] = 2.;
+                assert!(Spill::motion(&s.pool, &d).is_none());
+            }
+        }
+        let packet = snapshot(&s);
+        assert!(packet.starts_with(WIRE_SPILLS));
+        assert_eq!(packet.len(), n + 16 * 8);
+        let pic = picture(&packet).unwrap();
+        for (i, b) in pic.air.iter().enumerate() {
+            assert_eq!(b.spill, Some(Spill { cell, face: i / 4 }));
+            assert_eq!(b.jet, [1, 2, 3, 2][i % 4]);
+        }
+        s.pool.ledges.clear();
+        let dry = picture(&snapshot(&s)).unwrap();
+        assert!(dry.air.iter().all(|b| b.spill.is_none()));
+    }
+
+    #[test]
     fn shelf_gauge_and_block_ownership_are_separate() {
         let mut s = running();
         let high = [0, 126, -5];
@@ -1116,7 +1322,7 @@ mod tests {
         assert_eq!(again.pool.perched(), before);
         assert_eq!(bytes, save(&again));
         let wire = snapshot(&again);
-        assert!(wire.starts_with(WIRE_LEDGES));
+        assert!(wire.starts_with(WIRE_LEDGES) || wire.starts_with(WIRE_SPILLS));
         let pic = picture(&wire).unwrap();
         assert_eq!(pic.air.len(), again.pool.air.len());
         assert_eq!(pic.ledges.len(), again.pool.ledges.len());

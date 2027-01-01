@@ -991,6 +991,111 @@ impl Mesh {
         }
     }
 
+    // Samples immediately downstream of a wet edge share a sheet only
+    // while they still form a continuous path. Reuse every vertex where
+    // two segments meet. A stopped outlet leaves its last drops in flight.
+    fn rivulets(&mut self, f: &Frame, mat: Material, alpha: f32) -> Vec<bool> {
+        let mut trails = Vec::new();
+        for (i, b) in f.now.air.iter().enumerate() {
+            if let Some(key) = b.spill {
+                trails.push((key, b.age, i));
+            }
+        }
+        if trails.is_empty() {
+            return Vec::new();
+        }
+        trails.sort_unstable();
+        let mut drawn = vec![false; f.now.air.len()];
+        let mut start = 0;
+        while start < trails.len() {
+            let key = trails[start].0;
+            let end = start + trails[start..].partition_point(|item| item.0 == key);
+            let path = &trails[start..end];
+            start = end;
+            // The solver groups small spills into 6 or 12 step parcels.
+            // A missing release, unlike an intermediate tick, breaks the jet.
+            let limit = if f.now.air.len() + f.now.ledges.len() > crate::surf::MAX_AIR * 3 / 4 {
+                12
+            } else {
+                6
+            };
+            let Some(wet) = f.now.ledges.get(&key.cell) else {
+                continue;
+            };
+            let first = &f.now.air[path[0].2];
+            if first.age >= limit
+                || (path.len() == 1 && (first.jet < 2 || first.age == 0 || wet.depth < 0.025))
+            {
+                continue;
+            }
+            let rim = Self::ledge_top(f, key.cell, alpha);
+            let [dx, dz] = super::codec::Spill::DIR[key.face];
+            let across = |[x, y, z]: [f32; 3], r: f32| {
+                let side = [dz as f32 * r, -dx as f32 * r];
+                [[x - side[0], y, z - side[1]], [x + side[0], y, z + side[1]]]
+            };
+            let width = |jet: u8| [0.024, 0.060, 0.128, 0.243][jet.min(3) as usize];
+            let w = width(first.jet) * 1.35f32;
+            let a = rim[key.face].point;
+            let b = rim[(key.face + 1) % 4].point;
+            let mut from = [mix3(a, b, 0.5 - w), mix3(a, b, 0.5 + w)];
+            let mut last = key.lip();
+            let mut age = 0;
+            let mut count = 0;
+            let mut radius = w;
+            for &(_, tick, i) in path {
+                let bead = f.now.air[i];
+                if tick > age + limit || (count > 0 && tick <= age) {
+                    break;
+                }
+                let to = bead.pos;
+                let drift = (to[0] - last[0]).hypot(to[2] - last[2]);
+                if drift > 0.12 + 0.33 * f32::from(tick - age)
+                    || to[1] > last[1] + 0.018
+                    || last[1] - to[1] > 0.22 + 0.9 * f32::from(tick - age)
+                {
+                    break;
+                }
+                if count == 0 && path.len() > 1 && path[1].1 > tick + limit {
+                    break;
+                }
+                let r = width(bead.jet) / (1. + 0.54 * bead.speed[1].abs()).sqrt();
+                // Reconstruct the arc between measured positions, preserving
+                // acceleration even at the longest grouped release interval.
+                let span = tick - age;
+                let seconds = f32::from(span) * crate::surf::DT;
+                let pieces = span.div_ceil(3).max(1);
+                for part in 1..=pieces {
+                    let t = f32::from(part) / f32::from(pieces);
+                    let mut p = mix3(last, to, t);
+                    p[1] += 0.5 * 9.81 * f.now.gravity * seconds * seconds * t * (1. - t);
+                    let dest = across(p, lerp(radius, r, t));
+                    let points = [from[0], dest[0], dest[1], from[1]];
+                    let uv =
+                        std::array::from_fn(|n| [if n < 2 { 2. } else { 3. }, points[n][1] * 0.25]);
+                    self.quads.push(mat.quad(
+                        points,
+                        uv,
+                        1,
+                        [
+                            1.,
+                            f.now.gravity / 1.5,
+                            0.19 + 0.19 * bead.jet as f32,
+                            key.cell[1] as f32 / 176.,
+                        ],
+                    ));
+                    from = dest;
+                }
+                radius = r;
+                last = to;
+                age = tick;
+                count += 1;
+                drawn[i] = true;
+            }
+        }
+        drawn
+    }
+
     fn fall(&mut self, frame: &Frame, mat: Material, alpha: f32) {
         let now = &frame.now;
         self.tracks.clear();
@@ -1030,6 +1135,7 @@ impl Mesh {
                     lane: lane as u8,
                     jet: first.jet,
                     speed: [0.; 3],
+                    spill: None,
                 });
             }
         }
@@ -1056,6 +1162,10 @@ impl Mesh {
                 && (other.pos[2] - pos[2]).abs() < 2.7
             {
                 pos = mix3(pos, other.pos, 0.5);
+                // The shared edge joins the two paths horizontally. At
+                // impact its neighbour still points to the last airborne
+                // sample. Averaging that height used to lift the hem.
+                pos[1] = d.pos[1];
                 pos[0] += 0.21 * spread * f;
                 pos[2] += 0.19 * spread * f;
             } else {
@@ -1122,7 +1232,7 @@ impl Mesh {
                 let reach = 0.22 + 0.05 * (1. + 9.81 * now.gravity * (last.age as f32 + 1.) * 0.05);
                 if last.pos[1] - h < reach.min(4.1) && last.pos[1] + 1. >= h {
                     let mut end = last;
-                    end.pos[1] = h - 0.06;
+                    end.pos[1] = h - 0.09;
                     segment(last, end);
                     if lane == LANES / 2 {
                         plume = Some(end.pos);
@@ -1186,7 +1296,11 @@ impl Mesh {
             .prev
             .as_ref()
             .map_or(0., |p| (now.step - p.step) as f32 * 0.05);
+        let joined = self.rivulets(frame, mat, alpha);
         for (i, d) in now.air.iter().enumerate() {
+            if joined.get(i) == Some(&true) {
+                continue;
+            }
             let trickle = d.lane != FREE && now.discharge == 0;
             if !trickle && (d.lane != FREE || (d.jet < 2 && (!spray || i % skip != 0))) {
                 continue;
@@ -1482,6 +1596,136 @@ mod tests {
         };
         (f, mat)
     }
+    #[test]
+    fn grouped_outflow_reaches_the_mesh_and_detaches_when_the_shelf_breaks() {
+        use crate::surf::{Column, Pool, UNIT};
+        let mut pool = Pool::new(vec![
+            Column {
+                bed: -3,
+                mass: 3 * UNIT,
+                ..Default::default()
+            };
+            N
+        ]);
+        pool.feed = Some([16, 112, 1]);
+        let mut state = super::super::Shore::new([-16, 63, -12], pool);
+        let (mut f, mat) = water_scene();
+        let mut mesh = Mesh::default();
+        let mut wet = 0;
+        for step in 1..=460 {
+            state.pool.tick_with(|[x, y, z]| {
+                step <= 400
+                    && (11..=21).contains(&x)
+                    && (61..=62).contains(&y)
+                    && (2..=10).contains(&z)
+            });
+            assert_eq!(state.pool.error(), 0);
+            if step < 290 || step % 3 != 0 {
+                continue;
+            }
+            let packet = super::super::codec::snapshot(&state);
+            assert!(packet.len() < 18000);
+            f.now = picture(&packet).unwrap();
+            mesh.quads.clear();
+            let joined = mesh.rivulets(&f, mat, 1.);
+            let arcs = joined.iter().filter(|b| **b).count();
+            assert!(mesh.quads.len() <= arcs * 4);
+            if step <= 400 {
+                wet += usize::from(arcs > 0);
+            } else {
+                assert_eq!(arcs, 0, "a sheet hung from the missing shelf");
+            }
+        }
+        // A saturated surface emits groups up to twelve steps apart.
+        // Counting only consecutive particles misses the actual jet.
+        assert!(
+            wet >= 30,
+            "connected overflow in only {wet} of 37 observations"
+        );
+    }
+
+    #[test]
+    fn neighbouring_curtains_reach_the_pool_across_the_full_width() {
+        let (mut f, mut material) = water_scene();
+        material.optics = false;
+        f.now.mouth = Some([8., 32., 8.]);
+        f.now.impact = Some([8., 22.3, 8.]);
+        let mut mesh = Mesh::default();
+        mesh.cell.clone_from(&f.now.cells);
+        for lane in 0..3 {
+            let x = 7 + lane;
+            f.now.ledges.insert(
+                [x, 22, 8],
+                Sample {
+                    height: 22.35,
+                    depth: 0.35,
+                    ..Default::default()
+                },
+            );
+            f.now.air.push(Bead {
+                pos: [x as f32 + 0.5, 23., 8.5],
+                age: 27,
+                jet: 9,
+                speed: [0.; 3],
+                lane: lane as u8,
+                spill: None,
+            });
+        }
+        mesh.fall(&f, material, 1.);
+        assert_eq!(mesh.quads.len(), 3);
+        for segment in &mesh.quads {
+            for k in [1, 2] {
+                let y = segment.corners[k][1] - material.origin[1];
+                assert!((22.0..22.35).contains(&y), "gap at {y}");
+            }
+        }
+    }
+
+    #[test]
+    fn consecutive_spill_samples_share_a_rim_and_do_not_bridge_an_empty_channel() {
+        let (mut f, mat) = water_scene();
+        let key = super::super::codec::Spill {
+            cell: [5, 22, 9],
+            face: 2,
+        };
+        f.now.ledges.insert(
+            key.cell,
+            Sample {
+                height: 22.45,
+                depth: 0.45,
+                ..Default::default()
+            },
+        );
+        f.now.air = (0..5)
+            .map(|i| Bead {
+                age: i,
+                lane: FREE,
+                jet: 2,
+                pos: [6.06 + 0.03 * i as f32, 22.035 - 0.06 * i as f32, 9.5],
+                speed: [0.6, -0.17 - 0.49 * i as f32, 0.],
+                spill: Some(key),
+            })
+            .collect();
+        let mut mesh = Mesh::default();
+        let joined = mesh.rivulets(&f, mat, 1.);
+        assert_eq!(joined, vec![true; 5]);
+        assert_eq!(mesh.quads[0].corners[0][0], 6. + mat.origin[0]);
+        for pair in mesh.quads.windows(2) {
+            assert_eq!(pair[0].corners[1], pair[1].corners[0]);
+            assert_eq!(pair[0].corners[2], pair[1].corners[3]);
+        }
+        f.now.air[3].pos[0] += 2.;
+        assert_eq!(
+            mesh.rivulets(&f, mat, 1.),
+            vec![true, true, true, false, false]
+        );
+        f.now.air.drain(1..4);
+        f.now.air[1].age = 13;
+        assert_eq!(mesh.rivulets(&f, mat, 1.), vec![false; 2]);
+        f.now.ledges.clear();
+        assert_eq!(mesh.rivulets(&f, mat, 1.), vec![false; 2]);
+    }
+
     #[test]
     fn shelf_and_sea_use_the_same_optics_with_shared_foam_at_a_step() {
         let (mut f, mat) = water_scene();
