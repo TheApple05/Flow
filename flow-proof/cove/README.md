@@ -8,6 +8,18 @@ Horizon built and checked [both 0.2.0-alpha.1 archives](packages.json) for 26.4.
 
 Both archives also passed Horizon's `fits` metadata check against `b7fad5b`. Gameplay evidence applies only to the engine named in each run. Users must choose one archive and trust its native source before building.
 
+### WebAssembly experiment
+
+The same project also produced a 4,918,741-byte WebAssembly archive on the pinned SDK. Horizon's `check` accepted it. Its `fits` results were “made for” on 66610a2 and “fits” on b7fad5b. The six public type layouts and the dependency lockfile match the native package. This is an installation experiment. Test loading, water movement, saving and performance independently before recommending it.
+
+| Field | Value |
+| --- | --- |
+| Archive SHA-256 | `a76e0ed105ef699d6099fca15bafa18aa065fc3c930b808a77eab811f1baaaa7` |
+| Rust | `1.99.1 58cf8f9c35b355199727627d07ae34a4e2846d67` |
+| Compiled module | 20,658,911 bytes |
+
+Prepare a fresh project with `python tools/flow_wasm.py PATH_TO_PROJECT`. In that folder run `cargo horizon-mod build --wasm`. From the repository run `python tools/flow_wasm.py PATH_TO_WASM_ARCHIVE --check PATH_TO_NATIVE_ARCHIVE 409f4ce` for the above candidate. This compares the module digest with its manifest, checks each source file against Git and checks the native interface. Different builds may have different hashes. The comparison rejected seven altered archives covering the lockfile, side declaration, module header and content, layouts, extra files and duplicate metadata.
+
 ## Pools above the shore
 
 A waterfall can land on a block, collect on top, leave through a gap or split over two edges. Remove the floor and the retained water falls. The [shelf solver](../../flow/src/ledge.rs) stores a separate layer up to one block deep on each of 144 loaded supports above the main shore. A high pool can share a horizontal location with a lower one. The lower pool keeps its composition, current and level. A body can stir the upper water and deflect a falling stream. A swept collision covers drops travelling farther than the body height in one tick.
