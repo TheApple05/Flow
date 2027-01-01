@@ -66,6 +66,11 @@ for scene in ("clear", "storm") if scenario == "cove" else ("closed", "opening")
                     continue
                 raise ValueError("missing " + metric)
             items = [runs[i][scene][metric] for i in range(1, 6)]
+            if any(records["stock"][i][scene][metric] <= 0 for i in range(1, 6)):
+                print(
+                    f"{metric}: stock value at or below resolution. Parity unverified."
+                )
+                continue
             diffs = [
                 100 * (x / records["stock"][i][scene][metric] - 1)
                 for i, x in enumerate(items, 1)

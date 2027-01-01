@@ -4,6 +4,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -109,8 +110,35 @@ def cove(c, mode, quality):
     return {}
 
 
+def game_time(c):
+    for line in c.command("time query gametime").get("chat", []):
+        if match := re.search(r"game time is (\d+)", line):
+            return int(match[1])
+    return None
+
+
+def server_times(c, start):
+    """Read the integrated server's last 100 completed ticks after the frame timer."""
+    lines = c.command("tick query").get("chat", [])
+    end = game_time(c)
+    ticks = None if start is None or end is None else end - start
+    report = {"elapsed_game_ticks": ticks}
+    for line in lines:
+        values = re.findall(r"P(50|95|99):\s*(\d+(?:\.\d+)?)\s*ms", line)
+        size = re.search(r"Sample:\s*(\d+)", line)
+        if size and {p for p, _ in values} == {"50", "95", "99"}:
+            report["tick_samples"] = int(size[1])
+            # A short frame test must not count its warm-up as measured ticks.
+            if ticks is not None and ticks >= 105 and int(size[1]) == 100:
+                report.update({f"tick_p{p}_ms": float(v) for p, v in values})
+            break
+    return report
+
+
 def timed(c, seconds, raw, folder, key):
+    start = game_time(c)
     stats = c.call("bench", seconds, *(["raw"] if raw else []))
+    ticks = server_times(c, start)
     result = {
         name: stats[name]
         for name in (
@@ -124,6 +152,7 @@ def timed(c, seconds, raw, folder, key):
             "seconds",
         )
     }
+    result.update(ticks)
     for name in ("cpu", "gpu", "input_age", "phases_avg_ms", "slow_phases_avg_ms"):
         if name in stats:
             result[name] = stats[name]
@@ -144,19 +173,24 @@ def trial(args, mode, run):
         "maxFps:260\nenableVsync:false\nrenderDistance:4\n"
     )
     sock = str(folder / "control.sock")
-    exe = args.stock if mode == "stock" or args.wasm else args.mod
-    if args.wasm and mode != "stock":
+    wasm = args.wasm if mode in ("disabled", "flow") else None
+    exe = {
+        "stock": args.stock,
+        "baseline": args.baseline,
+        "empty": args.control or args.mod,
+    }.get(mode, args.stock if wasm else args.mod)
+    if wasm:
         (game / "horizon-mods").mkdir()
-        shutil.copyfile(args.wasm, game / "horizon-mods" / "Flow.hmod")
+        shutil.copyfile(wasm, game / "horizon-mods" / "Flow.hmod")
     result = {
         "run": run,
         "mode": mode,
         "scenario": "cove" if args.showcase else "gate",
         "quality": args.quality,
-        "loader": "stock" if mode == "stock" else ("wasm" if args.wasm else "native"),
+        "loader": "stock" if mode == "stock" else ("wasm" if wasm else "native"),
     }
-    if args.wasm and mode != "stock":
-        result["package_sha256"] = hashlib.sha256(args.wasm.read_bytes()).hexdigest()
+    if wasm:
+        result["package_sha256"] = hashlib.sha256(wasm.read_bytes()).hexdigest()
     if result["loader"] == "native":
         manifest = json.loads(
             (exe.parent / "native-mods.json").read_text(encoding="utf8")
@@ -167,7 +201,8 @@ def trial(args, mode, run):
         )
         mods = manifest["mods"]
         require(
-            len(mods) == 1 and (mode == "empty" or mods[0]["id"] == "flow"),
+            len(mods) == 1
+            and mods[0]["id"] == ("flow_control" if mode == "empty" else "flow"),
             "unexpected native mod set",
         )
         result["native_source"] = mods[0]["sha256"]
@@ -252,6 +287,8 @@ def trial(args, mode, run):
             result["sections"] = renderer.get("drawn_sections")
             if args.preview:
                 c.call("screenshot", folder / "scene.png")
+                result["server_clock"] = game_time(c)
+                result["server_query"] = server_times(c, None)
                 return result
             for key in ("clear", "storm") if args.showcase else ("closed", "opening"):
                 if key == "opening":
@@ -260,7 +297,7 @@ def trial(args, mode, run):
                     c.command("weather rain 600")
                     c.call("wait", 120)
                 result[key] = timed(c, args.seconds, args.raw, folder, key)
-            # Sample once after both timers stop, before more controller traffic.
+            # Sample once after the second timer and tick query.
             if os.name == "nt":
                 result["memory"] = working_set(proc)
             if args.showcase:
@@ -277,7 +314,7 @@ def trial(args, mode, run):
             result["total"] = sum(wet.values())
             result["sides"] = sides(wet)
             require(result["sides"][1] > 0, "gate did not flow")
-            if mode == "flow":
+            if mode in ("flow", "baseline"):
                 require(result["total"] == 800, "volume lost")
                 result["status"] = c.status()
             return result
@@ -319,6 +356,16 @@ def main():
         "--empty", action="store_true", help="measure a control mod without listeners"
     )
     p.add_argument(
+        "--control",
+        type=lambda s: Path(s).resolve(),
+        help="include the empty flow_control client in every rotation",
+    )
+    p.add_argument(
+        "--baseline",
+        type=lambda s: Path(s).resolve(),
+        help="include the earlier native Flow client in every gate rotation",
+    )
+    p.add_argument(
         "--single", choices=["disabled", "flow", "stock"], help="test one condition"
     )
     args = p.parse_args()
@@ -326,10 +373,18 @@ def main():
         p.error("use --showcase to qualify a specific Cove preset")
     if args.empty and args.wasm or args.empty and args.single:
         p.error("empty runs require the isolated no-listener native build")
+    if (args.control or args.baseline) and (args.empty or args.single):
+        p.error("use --control and --baseline only with a full rotation")
+    if args.baseline and args.showcase:
+        p.error("the earlier client supports the gate only")
     if not 1 <= args.seconds <= 45 or args.count < 1 or args.start < 1:
         p.error("use positive run numbers and 1 to 45 seconds per scene")
     args.root.mkdir(exist_ok=True)
     order = ["empty"] if args.empty else ["stock", "disabled", "flow"]
+    if args.control:
+        order.insert(1, "empty")
+    if args.baseline:
+        order.append("baseline")
     if args.single:
         order = [args.single]
     for run in range(args.start, args.start + args.count):
@@ -337,6 +392,9 @@ def main():
         for mode in order[i:] + order[:i]:
             result = trial(args, mode, run)
             if args.preview:
+                (args.root / f"{run}-{mode}" / "preview.json").write_text(
+                    json.dumps(result, indent=2) + "\n", encoding="utf8"
+                )
                 print(run, mode, "preview only", flush=True)
                 continue
             with (args.root / "summary.jsonl").open("a", encoding="utf-8") as f:
