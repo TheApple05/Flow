@@ -1,20 +1,7 @@
 //! World-owned forcing of a local water body. Operators change the drive
 //! on existing faces. An impulse never writes a new height or creates water.
+use crate::dial::NAMES;
 use crate::surf::{DT, H, N, Pool, UNIT, W};
-const NAMES: [(&str, i16, i16); 12] = [
-    ("discharge", 1, 4096),
-    ("gravity", 40, 150),
-    ("viscosity", 5, 500),
-    ("tension", 0, 250),
-    ("windx", -120, 120),
-    ("windz", -120, 120),
-    ("tidecm", 0, 150),
-    ("wavecm", 0, 650),
-    ("weather", 0, 250),
-    ("impact", 0, 300),
-    ("frequency", 0, 24),
-    ("intensity", 0, 250),
-];
 const PATTERNS: [&str; 6] = ["off", "crest", "surge", "vortex", "drawdown", "blast"];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -83,7 +83,7 @@ def graph(c):
     return {k: None if v == "unavailable" else float(v) for k, v in data.items()}
 
 
-def authority(c, g, check_graphs=False):
+def authority(c, g, check_graphs=False, check_panel=False):
     """Confirm that a visitor can change their appearance but cannot stop a feed.
 
     Only the disposable server copy has its second test operator demoted.
@@ -93,6 +93,13 @@ def authority(c, g, check_graphs=False):
     require(before["feed"] > 0, "an active supply is required")
     require(g.call("state")["gamemode"] == "spectator", "visitor must be at the cove")
     samples = {}
+    panel = {}
+    if check_panel:
+        from flow_forcing import controls
+
+        panel["before"] = controls(c, "physics")["gravity"]
+        require(panel["before"] == "100", "requires default gravity")
+        panel["read"] = feedback(g, "panel 51", "Shore controls loaded")
     if check_graphs:
         feedback(c, "graph true", "Recording Flow server timing")
         c.call("wait", 16)
@@ -112,8 +119,13 @@ def authority(c, g, check_graphs=False):
             g.command("flow graph true")
         g.command("gamemode creative @s")
         g.command("flow dryfall")
+        if check_panel:
+            g.command("flow adjust 52 -16 63 -12 gravity 100 110")
         g.call("wait", 28)
         visitor = run.status(c)
+        if check_panel:
+            panel["denied"] = controls(c, "physics")["gravity"]
+            require(panel["denied"] == "100", "visitor changed gravity")
         if check_graphs:
             samples["denied"] = graph(g)
             require(samples["denied"] == samples["revoked"], "timings after demotion")
@@ -142,6 +154,19 @@ def authority(c, g, check_graphs=False):
     finally:
         c.command("op flowguest")
     g.call("wait", 16)
+    if check_panel:
+        adjust = "adjust {} -16 63 -12 gravity {} {}"
+        try:
+            feedback(g, adjust.format(53, 100, 110), "Shore change saved")
+            panel["allowed"] = controls(c, "physics")["gravity"]
+            require(panel["allowed"] == "110", "operator edit failed")
+            feedback(g, adjust.format(54, 100, 105), "Refreshed without saving")
+            feedback(g, "adjust 55 0 63 0 gravity 110 101", "Refreshed without saving")
+            feedback(g, adjust.format(56, 110, 151), "Invalid panel value")
+            require(controls(c, "physics")["gravity"] == "110", "bad adjustment saved")
+        finally:
+            panel["restored"] = controls(c, "tune gravity 100")["gravity"]
+        require(panel["restored"] == "100", "gravity restore failed")
     if check_graphs:
         feedback(g, "graph true", "Recording Flow server timing")
         g.call("wait", 12)
@@ -171,6 +196,7 @@ def authority(c, g, check_graphs=False):
     require(resumed["feed"] > stopped["feed"], "supply did not resume")
     return {
         **({"graphs": samples} if check_graphs else {}),
+        **({"panel": panel} if check_panel else {}),
         "observer": "spectator",
         "local_style": "voxel",
         "supplied_units": [
@@ -308,7 +334,9 @@ def exercise(args, report, instance, connected):
             report["away"]["distant"] and report["restarted"]["lab"]["reunions"] > 0
         )
         if args.permissions:
-            report["permissions"] = authority(c, g, getattr(args, "graphs", False))
+            report["permissions"] = authority(
+                c, g, getattr(args, "graphs", False), getattr(args, "panel", False)
+            )
         print(
             "Paired restart passed. Distant steps observed",
             report["distant_verified"],

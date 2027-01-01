@@ -13,6 +13,7 @@ mod coast;
 mod composition;
 mod craft;
 mod cycle;
+mod dial;
 mod film;
 mod forces;
 mod forcing;
@@ -411,6 +412,8 @@ impl FlowMod {
                     | "shoreeffect"
                     | "hull"
                     | "physics"
+                    | "panel"
+                    | "adjust"
                     | "tune"
                     | "event"
                     | "calm"
@@ -831,6 +834,8 @@ impl Hooks for FlowMod {
             "flow shoreeffect <name:word> <enabled:boolean>",
             "flow hull <pos:block_pos>",
             "flow physics",
+            "flow panel <ticket:integer>",
+            "flow adjust <ticket:integer> <origin:block_pos> <name:word> <before:integer> <value:integer>",
             "flow tune <name:word> <value:integer>",
             "flow event <type:word> <pos:block_pos> <radius:integer> <strength:integer> <duration:integer>",
             "flow calm",

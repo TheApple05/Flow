@@ -64,6 +64,12 @@ impl IPayloadHandler for Receive {
         _: &mut dyn IPayloadContext,
     ) -> Result<(), PayloadHandleError> {
         let fail = || PayloadHandleError::Failed("Invalid Flow shore message".into());
+        if bytes.0.starts_with(crate::dial::TAG) {
+            let (ticket, reply, snapshot) =
+                crate::dial::Snapshot::decode(&bytes.0).ok_or_else(fail)?;
+            crate::menu::panel_reply(ticket, reply, snapshot);
+            return Ok(());
+        }
         if let Some(valid) = super::route::accept(&bytes.0) {
             return valid.then_some(()).ok_or_else(fail);
         }

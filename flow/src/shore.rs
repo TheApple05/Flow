@@ -393,6 +393,81 @@ impl Shore {
             let _ = h.send_payload_to_players(&players, &channel(), PayloadBytes(vec![0]));
         }
     }
+    fn panel(
+        &mut self,
+        h: &mut dyn ServerHost,
+        cmd: &CommandInvocation,
+        edit: bool,
+    ) -> Result<String, &'static str> {
+        use crate::dial::{NAMES, Reply, Snapshot};
+        let p = h
+            .players()
+            .acting_player()
+            .ok_or("Open the panel in game")?;
+        if cmd.entity != Some(p.entity())
+            || p.permission_level(h).unwrap_or_default() < 2
+            || p.entity().level(h) != h.level("minecraft:overworld")
+        {
+            return Err("Use the panel as an operator in the Overworld");
+        }
+        let integer = |key: &str| match cmd.argument(key) {
+            Some(CommandArgumentValue::Integer(n)) => Ok(*n),
+            _ => Err("Missing panel value"),
+        };
+        let ticket = integer("ticket")?;
+        if ticket <= 0 {
+            return Err("Invalid panel request");
+        }
+        let mut reply = Reply::Read;
+        if edit {
+            let Some(CommandArgumentValue::String(key)) = cmd.argument("name") else {
+                return Err("Missing field");
+            };
+            let index = NAMES
+                .iter()
+                .position(|x| x.0 == key)
+                .ok_or("Unknown field")?;
+            if crate::point(cmd, "origin") != Some(self.origin)
+                || integer("before")? != i32::from(self.pool.tuning.words()[index])
+            {
+                reply = Reply::Changed;
+            } else {
+                let mut updated = self.clone();
+                updated
+                    .pool
+                    .tuning
+                    .set(key, integer("value")?)
+                    .map_err(|_| "Invalid panel value")?;
+                if !updated.write(h) {
+                    return Err("Cannot save shore settings");
+                }
+                *self = updated;
+                reply = Reply::Saved;
+            }
+        }
+        let snapshot = Snapshot {
+            origin: self.origin,
+            values: self.pool.tuning.words().first_chunk().copied().unwrap(),
+        };
+        let sent = h.send_payload_to_players(
+            &[p],
+            &channel(),
+            PayloadBytes(snapshot.encode(ticket, reply)),
+        );
+        if !sent.first().is_some_and(Result::is_ok) {
+            return Err(if reply == Reply::Saved {
+                "Change saved. Check /flow physics"
+            } else {
+                "Cannot deliver panel"
+            });
+        }
+        Ok(match reply {
+            Reply::Read => "Shore controls loaded",
+            Reply::Saved => "Shore change saved",
+            Reply::Changed => "Shore changed. Refreshed without saving",
+        }
+        .into())
+    }
     pub fn command(
         slot: &mut Option<Shore>,
         h: &mut dyn ServerHost,
@@ -410,6 +485,12 @@ impl Shore {
             let report = s.report();
             *slot = Some(s);
             return Ok(report);
+        }
+        if matches!(action, "panel" | "adjust") {
+            return slot
+                .as_mut()
+                .ok_or("Select a shore before opening its controls")?
+                .panel(h, cmd, action == "adjust");
         }
         let old = slot
             .as_ref()

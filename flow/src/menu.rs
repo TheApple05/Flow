@@ -104,6 +104,7 @@ enum Page {
     Water,
     Developer,
     Server,
+    Physics,
 }
 // Per-session traces. Never accumulate per-frame heap allocations while playing.
 // Shore samples arrive at different rates from frame samples. Keep their time
@@ -261,6 +262,9 @@ struct Guide {
     trial: Option<(Instant, usize, f64, f64)>,
     request: Option<Instant>,
     server_request: Option<Instant>,
+    panel_request: Option<(i32, Instant)>,
+    ticket: i32,
+    editor: crate::dial::Editor,
 }
 impl Default for Guide {
     fn default() -> Self {
@@ -278,6 +282,9 @@ impl Default for Guide {
             trial: None,
             request: None,
             server_request: None,
+            panel_request: None,
+            ticket: 0,
+            editor: crate::dial::Editor::default(),
         }
     }
 }
@@ -402,6 +409,7 @@ pub fn open(h: &dyn ClientHost, e: &CommandEvent<'_>) -> bool {
     if let Ok(mut g) = GUIDE.lock() {
         g.held = None;
         g.chart = Chart::Frames;
+        g.panel_request = None;
         g.page = if g.world && path.len() == 1 {
             Page::Home
         } else {
@@ -415,7 +423,13 @@ pub fn open(h: &dyn ClientHost, e: &CommandEvent<'_>) -> bool {
 fn layout([x, y, w, h]: [f32; 4], page: Page) -> [f32; 4] {
     let preview = matches!(
         page,
-        Page::Water | Page::Optics | Page::Audio | Page::Contact | Page::Developer | Page::Server
+        Page::Water
+            | Page::Optics
+            | Page::Audio
+            | Page::Contact
+            | Page::Developer
+            | Page::Server
+            | Page::Physics
     ) && w >= 358.;
     let width = (w - 10.).clamp(188., if preview { 232. } else { 264. });
     let height = (h - 8.).clamp(148., 204.);
@@ -517,6 +531,113 @@ const CONTACT: &[Button] = &[
     ("toggle/droplets", "Camera drops"),
     ("settings", "All settings"),
 ];
+const PHYSICS: &[Button] = &[
+    ("previous", "Previous"),
+    ("next", "Next control"),
+    ("less", "−1"),
+    ("more", "+1"),
+    ("lower", "Less"),
+    ("raise", "More"),
+];
+impl Guide {
+    fn waiting(&self) -> bool {
+        self.panel_request
+            .is_some_and(|(_, t)| t.elapsed().as_secs() < 4)
+    }
+    fn can_edit(&self, id: &str) -> bool {
+        if id == "server" {
+            return true;
+        }
+        if self.waiting() {
+            return false;
+        }
+        if id == "refresh" {
+            return true;
+        }
+        if !self.editor.ready() || self.panel_request.is_some() {
+            return false;
+        }
+        match id {
+            "apply" => self.editor.dirty(),
+            "previous" | "next" => !self.editor.dirty(),
+            _ => true,
+        }
+    }
+    fn prepare_panel(&mut self, save: bool) -> Option<String> {
+        self.ticket = if self.ticket == i32::MAX {
+            1
+        } else {
+            self.ticket + 1
+        };
+        let line = if save {
+            self.editor.command(self.ticket)?
+        } else {
+            format!("/flow panel {}", self.ticket)
+        };
+        self.panel_request = Some((self.ticket, Instant::now()));
+        self.caption = if save {
+            "Saving for everyone…"
+        } else {
+            "Reading shore  ·  Op level 2"
+        }
+        .into();
+        Some(line)
+    }
+}
+pub fn panel_reply(ticket: i32, reply: crate::dial::Reply, snapshot: crate::dial::Snapshot) {
+    if let Ok(mut g) = GUIDE.lock()
+        && g.page == Page::Physics
+        && g.panel_request.is_some_and(|(n, _)| n == ticket)
+    {
+        g.panel_request = None;
+        g.editor.load(snapshot);
+        g.caption = match reply {
+            crate::dial::Reply::Read => "Apply changes this shore for everyone",
+            crate::dial::Reply::Changed => "Changed elsewhere  ·  Reloaded",
+            crate::dial::Reply::Saved => "Saved for everyone",
+        }
+        .into();
+    }
+}
+
+fn edit_shore(h: &mut dyn ClientHost, id: &str) {
+    let (line, ticket) = {
+        let Ok(mut g) = GUIDE.lock() else {
+            return;
+        };
+        if id == "physics" && g.page == Page::Server {
+            g.page = Page::Physics;
+            g.editor = crate::dial::Editor::default();
+            g.server_request = None;
+            g.held = None;
+        } else if g.page != Page::Physics || !g.can_edit(id) {
+            return;
+        }
+        if matches!(id, "physics" | "refresh" | "apply") {
+            let Some(line) = g.prepare_panel(id == "apply") else {
+                return;
+            };
+            (line, g.ticket)
+        } else {
+            g.editor.edit(id);
+            g.caption = if g.editor.dirty() {
+                "Draft  ·  Apply changes it for everyone"
+            } else {
+                "Apply changes this shore for everyone"
+            }
+            .into();
+            return;
+        }
+    };
+    if h.send_chat(&line).is_err()
+        && let Ok(mut g) = GUIDE.lock()
+        && g.panel_request.is_some_and(|(n, _)| n == ticket)
+    {
+        g.panel_request = None;
+        g.caption = "Cannot reach server  ·  Try reload".into();
+    }
+}
+
 const DEVELOPER: &[Button] = &[
     ("chart", "Next graph"),
     ("hold", "Hold graphs"),
@@ -537,6 +658,7 @@ impl Page {
             Self::Water => "Water settings",
             Self::Developer => "Developer",
             Self::Server => "Server",
+            Self::Physics => "Shore physics",
         }
     }
     fn buttons(self) -> &'static [Button] {
@@ -553,6 +675,7 @@ impl Page {
                 &[("hold", "Hold graphs"), ("settings", "Settings")]
             }
             Self::Developer => DEVELOPER,
+            Self::Physics => PHYSICS,
             Self::Server => &[
                 ("chart", "Flow work"),
                 ("hold", "Hold graphs"),
@@ -581,9 +704,14 @@ impl Page {
                 },
                 ("exit", "Done"),
             ],
+            Self::Physics => [
+                ("server", "Back"),
+                ("refresh", "Reload"),
+                ("apply", "Apply"),
+            ],
             Self::Server => [
                 ("developer", "Client"),
-                ("water", "Water"),
+                ("physics", "Physics"),
                 ("exit", "Done"),
             ],
             _ => [("home", "Cove"), ("water", "Water"), ("exit", "Done")],
@@ -627,9 +755,18 @@ pub fn widgets(h: &dyn ClientHost, e: &mut ScreenWidgetsEvent<'_>) {
         if id == "hold" && g.held.is_some() {
             text = "Resume graphs".into();
         }
+        if g.page == Page::Physics && matches!(id, "lower" | "raise") {
+            text = format!(
+                "{}{}",
+                if id == "lower" { "−" } else { "+" },
+                g.editor.jump()
+            );
+        }
         let row = n / 2
             + if matches!(g.page, Page::Developer | Page::Server) {
                 if SHORE_RECEIVER { 3 } else { 4 }
+            } else if g.page == Page::Physics {
+                2
             } else {
                 0
             };
@@ -639,8 +776,11 @@ pub fn widgets(h: &dyn ClientHost, e: &mut ScreenWidgetsEvent<'_>) {
             dx - 4.,
             (stride - 2.).min(20.),
         ];
-        e.widgets
-            .push(ScreenWidget::button(id, Text::literal(text), rect));
+        let mut button = ScreenWidget::button(id, Text::literal(text), rect);
+        if g.page == Page::Physics {
+            button.active = g.can_edit(id);
+        }
+        e.widgets.push(button);
     }
     let dx = (w - 2. * margin + 4.) / 3.;
     for (n, (id, label)) in g.page.footer(g.world).into_iter().enumerate() {
@@ -649,6 +789,9 @@ pub fn widgets(h: &dyn ClientHost, e: &mut ScreenWidgetsEvent<'_>) {
             Text::literal(label),
             [x + margin + n as f32 * dx, y + b - 26., dx - 4., 18.],
         );
+        if g.page == Page::Physics {
+            button.active = g.can_edit(id);
+        }
         if id == "home" && g.page == Page::Home {
             button.active = false;
         }
@@ -688,6 +831,8 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
     let line =
         if g.page == Page::Server && g.server_request.is_some_and(|t| t.elapsed().as_secs() >= 4) {
             "No reply  ·  Check operator access".to_owned()
+        } else if g.page == Page::Physics && g.panel_request.is_some() && !g.waiting() {
+            "No reply  ·  Check shore and op access".into()
         } else if !g.caption.is_empty() {
             g.caption.clone()
         } else {
@@ -714,6 +859,7 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
                     };
                     format!("{title}  ·  {state}")
                 }
+                Page::Physics => "Op level 2  ·  Shared shore".into(),
                 Page::Audio => format!(
                     "{} active sources  ·  click to change",
                     crate::soundscape::active()
@@ -726,6 +872,27 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
         };
     let fit = ((w - 18.) / d.text_width(&line).max(1.)).min(1.);
     d.text_scaled(&line, [x + 9., y + 21.], 0xffb1d2da, false, fit);
+    if g.page == Page::Physics {
+        let left = x + 9.;
+        let width = w - 18.;
+        if let Some((label, live, draft)) = g.editor.display() {
+            let fit = (width / d.text_width(&label).max(1.)).min(1.);
+            d.text_scaled(&label, [left, y + 37.], 0xfff0fbff, false, fit);
+            let top = y + 51.;
+            d.fill([left, top, width, 5.], 0xff24444f);
+            d.fill(
+                [left, top, width * draft, 5.],
+                if g.editor.dirty() {
+                    0xffffbf62
+                } else {
+                    0xff60decd
+                },
+            );
+            d.fill([left + (width - 2.) * live, top - 2., 2., 9.], 0xffffffff);
+        } else {
+            d.text("Needs an active shore", [left, y + 37.], 0xff9bbfc9, false);
+        }
+    }
     if matches!(g.page, Page::Developer | Page::Server) {
         let readings = g.readings();
         let (series, _) = g.chart.series(readings);
@@ -865,6 +1032,23 @@ pub fn tick(h: &mut dyn ClientHost) {
         return;
     }
     let id = id.as_str();
+    if SHORE_RECEIVER
+        && matches!(
+            id,
+            "physics"
+                | "previous"
+                | "next"
+                | "more"
+                | "less"
+                | "raise"
+                | "lower"
+                | "refresh"
+                | "apply"
+        )
+    {
+        edit_shore(h, id);
+        return;
+    }
     let page = match id {
         "home" => Some(Page::Home),
         "places" => Some(Page::Places),
@@ -887,6 +1071,7 @@ pub fn tick(h: &mut dyn ClientHost) {
                 Chart::Frames
             };
             g.page = page;
+            g.panel_request = None;
             g.server_request = None;
             g.caption.clear();
         }

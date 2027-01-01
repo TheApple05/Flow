@@ -187,6 +187,16 @@ In 0.2.0-alpha.44, open **Developer** at Cascade Cove or **Statistics** from the
 
 The last five charts sample incoming shore updates. A distant view can contain fewer cells and arrive less often. Payload counts the shore message before transport overhead. Arrival gap uses the client render clock, so two deliveries in one frame can read zero. Array size counts the current decoded cell, parcel and ice elements. It excludes previous frames, ledge maps, unused capacity and graphics memory. Flow Visuals only shows local frame times.
 
+### Edit a shared shore
+
+On alpha.48 and later, open `/flowmenu` in the Cove. Choose **Developer → Server → Physics**. In an ordinary world, start at **Statistics**. The full mod needs an active Flow shore, the Overworld and operator level 2. Opening the panel reads the server's values. The simulator continues running.
+
+1. Choose **Next control** for gravity. The white mark follows the last server reading. Click **+10**. The amber bar and proposed number are local until you press **Apply**. Use **−1** or **+1** for fine adjustments.
+2. Apply to save that one field on the shared shore. Everyone experiences the change. To discard an edit, use **Reload** or **Back**. A reply saying the shore changed means Flow refreshed the panel and left the other edit intact. If the server does not answer, check `/flow physics` before trying again.
+3. To restore a setting, adjust it back to its previous value and apply. This will not reverse water that has already moved. Use a copy of the save for experiments.
+
+Cycle through feed units per step, gravity, viscosity, surface tension, X and Z wind, tide, wave limit, weather response, impact, event frequency and event strength. Positive X is east and positive Z is south. A wind setting of 10 contributes one block per second. Event frequency starts at zero. Raising it allows spontaneous events. Appearance presets cannot change these controls.
+
 ### Record server timing
 
 Starting with 0.2.0-alpha.45, an operator in the Overworld can open **Developer → Server → Start sample**. From an ordinary world, start at **Statistics**. Read the rolling average supplied by Horizon. Choose **Flow work** to see the average time Flow spent updating the showcase, water and wakes over each five-tick interval on a native server. This excludes time waiting for the simulation lock, other hooks and the recording itself. The two graphs use different windows. Portable servers expose the host average only.

@@ -44,6 +44,9 @@ def client_files(files):
 use mod_api::*;
 mod surface;
 mod terrain;
+// The presentation-only build has no server exchanges.
+#[allow(dead_code)]
+mod dial;
 mod menu;
 mod profile;
 const SHORE_RECEIVER: bool = false;
@@ -69,6 +72,7 @@ impl Hooks for Visuals {
         "Cargo.toml": files["Cargo.toml"],
         "src/lib.rs": code.encode(),
         "src/terrain.rs": files["src/terrain.rs"],
+        "src/dial.rs": files["src/dial.rs"],
         # Only the inland and lens phases run without the shore mesh.
         "src/profile.rs": files["src/profile.rs"].replace(
             b"pub(crate) enum Phase", b"#[allow(dead_code)]\npub(crate) enum Phase").replace(
@@ -83,7 +87,8 @@ impl Hooks for Visuals {
         },
         "src/soundscape.rs": files["src/soundscape.rs"].replace(
             b"pub fn shore(", b"#[allow(dead_code)]\npub fn shore("),
-        "src/menu.rs": files["src/menu.rs"].replace(b"pub fn field(", b"#[allow(dead_code)]\npub fn field(")
+        "src/menu.rs": files["src/menu.rs"].replace(b"pub fn panel_reply(", b"#[allow(dead_code)]\npub fn panel_reply(")
+            .replace(b"pub fn field(", b"#[allow(dead_code)]\npub fn field(")
             .replace(b"pub fn record_server(", b"#[allow(dead_code)]\npub fn record_server(")
             .replace(b"pub fn leave_shore(", b"#[allow(dead_code)]\npub fn leave_shore(")
             .replace(b"pub fn observe(", b"#[allow(dead_code)]\npub fn observe(")
@@ -110,7 +115,7 @@ def main():
              root / "src/surface/motion.rs", root / "src/surface/drift.rs",
              root / "src/surface/lens.rs", root / "src/surface/visibility.rs",
              root / "src/terrain.rs", root / "src/terrain/material.rs", root / "src/terrain/falls.rs",
-             root / "src/menu.rs", root / "src/soundscape.rs", root / "src/profile.rs",
+             root / "src/dial.rs", root / "src/menu.rs", root / "src/soundscape.rs", root / "src/profile.rs",
              *(root / "assets").rglob("*")]
     files = client_files({f.relative_to(root).as_posix(): f.read_bytes() for f in paths if f.is_file()})
     args.out.mkdir()

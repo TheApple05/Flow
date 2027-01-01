@@ -293,6 +293,7 @@ def main():
         action="store_true",
         help="dedicated boat load, restart, capsize and recovery test",
     )
+    parser.add_argument("--panel", action="store_true", help="check operator shore edits with --permissions")
     parser.add_argument(
         "--graphs",
         action="store_true",
@@ -317,6 +318,8 @@ def main():
         parser.error("the dedicated test requires --server and --config")
     if args.swimmers and (args.showcase or args.lan or args.permissions or args.boats):
         parser.error("--swimmers requires a fresh dedicated test with no other scenarios")
+    if args.panel and not args.permissions:
+        parser.error("--panel requires --permissions on a disposable showcase")
     if args.graphs and not args.permissions:
         parser.error("--graphs needs --permissions on a disposable showcase")
     if args.permissions and not args.showcase:

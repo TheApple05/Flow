@@ -25,7 +25,56 @@ def select(c, label):
     c.call("click-button", label)
 
 
-def guide(c, record, shots):
+def edit_shore(c, snap):
+    """Change one field on the test shore, race another edit and restore it."""
+    from flow_forcing import controls
+
+    def gravity():
+        return int(controls(c, "physics")["gravity"])
+
+    original = gravity()
+    require(original == 100, "requires default gravity")
+    report = {"before": original}
+    select(c, "Physics")
+    c.call("wait", 15)
+    try:
+        select(c, "Next control")
+        select(c, "+10")
+        report["draft"] = gravity()
+        require(report["draft"] == original, "draft changed water")
+        snap("draft")
+        select(c, "Apply")
+        c.call("wait", 15)
+        report["applied"] = gravity()
+        require(report["applied"] == 110, "did not apply gravity")
+        snap("applied")
+        select(c, "+1")
+        controls(c, "tune gravity 102")
+        select(c, "Apply")
+        c.call("wait", 15)
+        report["conflict"] = gravity()
+        require(report["conflict"] == 102, "stale draft won")
+        snap("conflict")
+        select(c, "−1")
+        select(c, "−1")
+        select(c, "Apply")
+        c.call("wait", 15)
+        report["restored"] = gravity()
+        require(report["restored"] == original, "fresh edit after conflict failed")
+        select(c, "Previous")
+        select(c, "−100")
+        select(c, "Reload")
+        c.call("wait", 15)
+        require(controls(c, "physics")["discharge"] == "885", "reload saved a draft")
+        snap("reloaded")
+        select(c, "Back")
+    finally:
+        if gravity() != original:
+            controls(c, f"tune gravity {original}")
+    return report
+
+
+def guide(c, record, shots, physics=False):
     def snap(name):
         if shots:
             c.call("screenshot", shots / (name + ".png"))
@@ -117,6 +166,8 @@ def guide(c, record, shots):
             require("Host ticks" in labels(c), "Flow timing graph missing")
             snap("simulation")
             select(c, "Stop sample")
+            if physics:
+                report["physics"] = edit_shore(c, snap)
             select(c, "Client")
     select(c, "Cove")
     select(c, "Travel")
@@ -188,6 +239,7 @@ def main():
     p.add_argument("--socket", required=True)
     p.add_argument("--out", required=True, type=Path)
     p.add_argument("--guide", action="store_true")
+    p.add_argument("--physics", action="store_true", help="try and restore gravity during the guide")
     p.add_argument("--tours", action="store_true")
     p.add_argument("--shots", type=Path)
     p.add_argument("--disposable", action="store_true", required=True)
@@ -198,8 +250,10 @@ def main():
     result = {}
     with opt.out.open("x", encoding="utf8") as out:
         try:
-            if opt.guide:
-                guide(c, result, opt.shots)
+            if opt.guide or opt.physics:
+                guide(c, result, opt.shots, opt.physics)
+                if opt.physics:
+                    require("physics" in result["guide"], "no physics panel")
             visit(c, result, opt.shots)
             if opt.tours:
                 playback(c, result)
