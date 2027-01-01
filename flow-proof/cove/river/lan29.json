@@ -1,0 +1,252 @@
+{
+  "horizon": "0632bb989214233e82dcd837950a521c15d97d02",
+  "mod_source": "e8b717f61330ec5d270b35a8bd825133adc98f8e24745e6752e1aed8d4e6b65d",
+  "world_sha256": "823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196",
+  "mode": "integrated loopback",
+  "shore": {
+    "step": 63,
+    "stored": 12808913,
+    "start": 13070336,
+    "feed": 55755,
+    "in": 546197,
+    "out": 863375,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 490,
+    "splashes": 440,
+    "joined": 265,
+    "impacts": 0,
+    "cells": 744,
+    "crest_mm": 960,
+    "writes": 1923,
+    "bytes": 242357,
+    "pushes": 0,
+    "ocean": 1,
+    "waves": 1,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 0,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 0,
+    "strides": 0,
+    "strokes": 0,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 115,
+    "breaking_units": 7980,
+    "plants": 57,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 0,
+    "impact_y_cm": 0,
+    "impact_z_cm": 0
+  },
+  "guest": {
+    "step": 219,
+    "stored": 13132682,
+    "start": 13070336,
+    "feed": 193815,
+    "in": 2072566,
+    "out": 2204035,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 822,
+    "splashes": 5420,
+    "joined": 5693,
+    "impacts": 630,
+    "cells": 823,
+    "crest_mm": 1239,
+    "writes": 7322,
+    "bytes": 1303974,
+    "pushes": 0,
+    "ocean": 1,
+    "waves": 1,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 0,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 0,
+    "strides": 0,
+    "strokes": 0,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 107,
+    "breaking_units": 5916,
+    "plants": 57,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 1843,
+    "impact_y_cm": -18,
+    "impact_z_cm": 916
+  },
+  "gates": {
+    "dam": [
+      {
+        "action": "open",
+        "downstream": [
+          147,
+          147
+        ],
+        "server": 4488,
+        "steps": 9
+      },
+      {
+        "action": "close",
+        "downstream": [
+          165,
+          165
+        ],
+        "server": 4488,
+        "steps": 18
+      },
+      {
+        "action": "open",
+        "downstream": [
+          647,
+          647
+        ],
+        "server": 4488,
+        "steps": 51
+      },
+      {
+        "action": "close",
+        "downstream": [
+          662,
+          662
+        ],
+        "server": 4488,
+        "steps": 66
+      }
+    ],
+    "lab": [
+      {
+        "action": "equalize",
+        "downstream": [
+          58,
+          58
+        ],
+        "server": 800,
+        "steps": 9
+      },
+      {
+        "action": "divide",
+        "downstream": [
+          65,
+          65
+        ],
+        "server": 800,
+        "steps": 18
+      },
+      {
+        "action": "equalize",
+        "downstream": [
+          163,
+          164
+        ],
+        "server": 800,
+        "steps": 50
+      },
+      {
+        "action": "divide",
+        "downstream": [
+          165,
+          165
+        ],
+        "server": 800,
+        "steps": 66
+      }
+    ]
+  },
+  "rejoined": {
+    "lab": {
+      "units": 800,
+      "supplied": 0,
+      "springs": 0,
+      "steps": 108,
+      "returned": 0,
+      "effects": 15,
+      "pending": 0,
+      "skipped": 0,
+      "snow": 0,
+      "groundwater": 0,
+      "precipitation": 0,
+      "slept": 35,
+      "frozen": 0,
+      "reserve": 0,
+      "coast_in": 0,
+      "coast_out": 0,
+      "sealed": 0,
+      "far": 0,
+      "far_sleep": 0,
+      "reunions": 0,
+      "managed": 0,
+      "ice": 0,
+      "thawed": 0
+    },
+    "gauge": "Flow gauge [-105, 65, 18] tick=817 depth=0.000 surface=65.000 velocity=[0.00, 0.00, 0.00] head=0.000 biome=Some(0.5) fresh=0.00 sediment=0.00 air=0.00 rain=0.00 thunder=0.00 loaded=true",
+    "dam_live": true,
+    "shore": {
+      "step": 1142,
+      "stored": 13745494,
+      "start": 13070336,
+      "feed": 1010670,
+      "in": 10087017,
+      "out": 10422529,
+      "rain": 0,
+      "evap": 0,
+      "edits": 0,
+      "error": 0,
+      "air": 795,
+      "splashes": 37797,
+      "joined": 42712,
+      "impacts": 5245,
+      "cells": 867,
+      "crest_mm": 1055,
+      "writes": 39544,
+      "bytes": 10829626,
+      "pushes": 0,
+      "ocean": 1,
+      "waves": 1,
+      "dirty": 0,
+      "held": 0,
+      "body_ml": 0,
+      "shelves": 0,
+      "perched": 0,
+      "remote_steps": 0,
+      "mapped": 1,
+      "ridge_bytes": 0,
+      "ridge_updates": 0,
+      "coating": 0,
+      "strides": 0,
+      "strokes": 0,
+      "drips": 0,
+      "prints": 0,
+      "breaking": 113,
+      "breaking_units": 6183,
+      "plants": 57,
+      "surveyed": 1280,
+      "fish_wakes": 0,
+      "turns": 0,
+      "impact_x_cm": 2028,
+      "impact_y_cm": -18,
+      "impact_z_cm": 878
+    }
+  },
+  "ok": true
+}

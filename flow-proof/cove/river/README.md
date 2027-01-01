@@ -353,3 +353,18 @@ On the [alpha.27 waterline](offshore-waterline27.png) the bright strip begins at
 A tilted face has vertices above and below the camera. A test against the vertical component of the viewing direction alone can light its upper half as submerged and its lower half as open air. The geometric normal and the direction to the camera give the side of the triangle. Apply the optical perturbation after that decision. The cheap, inland and full lighting paths need the same behavior.
 
 Use [the same coastal route](../../../tools/flow_coast_views.py) with `--offshore --transect` for both builds. Hold the incident wave and point the camera level at 62.12, 62.89, 63.12 and 64.35 blocks. Record Smooth, Realistic and geometry at each height and verify the water remains held before resuming. Read the full image as well as the central 19 row differences. A real crest or a distant shore can also make a horizontal line.
+
+## Two players and a held wave on alpha.29
+
+The [stock installation](install29.json) comes from [000ab92](https://github.com/TheApple05/Flow/tree/000ab921e13edc5cfe73dd8ea575d1428300f1ff/flow). The client and dedicated server used the native mod with the same installed digest on [nightly 0632bb9](https://github.com/horizon-rust/horizon/commit/0632bb989214233e82dcd837950a521c15d97d02). The [portable package](portable29.json) passed a separate archive and module check. The two-player results below cover native gameplay only.
+
+* [Dedicated server](paired29.json) · The dam and laboratory gates ran with a host and guest. The dam kept 4,488 units across all four readings. The lab held 800 through 100 distant steps, re-entry and server restart. The restored shore had 13,825,963 units and zero balance error. The spectator changed local style to Voxel while the operator controlled the supply.
+* [Integrated LAN](lan29.json) · The guest joined, visited both gates and rejoined. The last closed dam reading was 662 on each client. These tests allow in-flight snapshots to arrive a step apart.
+* [Offshore survey](sea29.json) · Closing the inlet with a wall took the surface beyond the inlet from 336 quads to zero. Reopening brought back 336. Turning off the ocean boundary removed them again. At the [waterline](level29.png), 217 were visible. See the [swell](swell29.png) for the remaining rectangular edges beside rocks.
+* [Style comparison](views29.json) · Fifteen moving views and five held views ran at a 24 FPS capture cap. In packet 1189 the silhouette and the dominant white curtain are hard to distinguish between styles. The first and last Smooth submissions differ by 90 quads. The packet alone does not freeze all client effects. Repeat with the later bubble retention and material changes.
+
+| [Smooth](smooth29.png) | [Realistic](realistic29.png) | [Voxel](voxel29.png) |
+| --- | --- | --- |
+| ![Smooth from the pool](smooth29.png) | ![Realistic from the pool](realistic29.png) | ![Voxel from the pool](voxel29.png) |
+
+The [dedicated harness](https://github.com/TheApple05/Flow/blob/0eecdb15db2a223bae7ee258664d69864a215b61/tools/flow_loopback.py) also exposed a setup error in a separate swimming test. Both players held forward while standing on the floor. The server recorded 13 steps and zero strokes. [The revised test](../../../tools/flow_waders.py) keeps the submerged walk and adds an explicit kick before checking strokes. The gate results above do not establish that the kick works.

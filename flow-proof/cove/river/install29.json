@@ -1,0 +1,38 @@
+{
+  "source": "000ab921e13edc5cfe73dd8ea575d1428300f1ff",
+  "horizon": "66610a21ef0f07dd79a9c333f58d96a10c3b4186",
+  "Flow": {
+    "bytes": 391381,
+    "sha256": "98633fe4060360896fb805396e79c6359662bf765d40be256d28d26578800d00",
+    "entries": 74,
+    "layouts": {
+      "flow": {
+        "mod_flow::api::Body": "32ff134ff413ed8d",
+        "mod_flow::api::Composition": "5556f7c47911e19b",
+        "mod_flow::api::Interface": "eecc8b2cc7785473",
+        "mod_flow::api::Optics": "b6bbbb4b534e0432",
+        "mod_flow::api::Sample": "239085b05d9d804b",
+        "mod_flow::api::Step": "1315070c12c55e39"
+      }
+    },
+    "members_checked": 72
+  },
+  "Visuals": {
+    "bytes": 115827,
+    "sha256": "0a8fa4e9f4ad9e29092a7bbabf93398a81f406fb915d973b495bb8974a6c7077",
+    "entries": 21,
+    "layouts": null,
+    "members_checked": 20
+  },
+  "runtime": "0632bb989214233e82dcd837950a521c15d97d02",
+  "installed_source": {
+    "id": "flow",
+    "version": "0.2.0-alpha.29",
+    "sha256": "e8b717f61330ec5d270b35a8bd825133adc98f8e24745e6752e1aed8d4e6b65d"
+  },
+  "distribution": "Unmodified Horizon native launcher",
+  "builds": [
+    "client",
+    "dedicated server"
+  ]
+}
