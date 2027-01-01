@@ -546,6 +546,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         let through=((body+floor_light)*light+warm*0.61)*cove[2].xyz;
         col=mix(through,mirror,silver/opacity);
     }
+    var return_path=0.0;
     if under {
         // Snell's window. Outside the critical angle the underside reflects
         // the submerged bank. Inside it the real world behind the free
@@ -557,8 +558,16 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         let rs=(cosine-0.7505*out_cos)/(cosine+0.7505*out_cos);
         let rp=(out_cos-0.7505*cosine)/(out_cos+0.7505*cosine);
         let total=mix(1.0,0.5*(rs*rs+rp*rp),critical);
-        let floor_depth=water_depth(point);
-        let distance_to_bed=min(16.0,floor_depth/max(0.15,-ray.y));
+        // Clamp the search for a bed texel to our local field. The
+        // reflected light still crosses the entire column. The outer
+        // swell has its own surveyed floor beyond the local height map.
+        var floor_depth=sea.z;
+        if !offshore {
+            floor_depth=water_depth(point);
+        }
+        let reflected_length=min(96.0,floor_depth/max(0.04,-ray.y));
+        let distance_to_bed=min(16.0,reflected_length);
+        return_path=reflected_length*total;
         let strike=point+ray*distance_to_bed;
         let bounce=submerged(strike.xz,point.y,coast);
         let fog=mix(coast,silty,0.33);
@@ -644,7 +653,9 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         // In the near field preserve the window and the reflected floor.
         let medium=cove[4];
         if medium.w>0.0 {
-            let distance=max(0.0,span-1.0);
+            // Include the reflected leg at grazing angles. Inside the
+            // window only the small Fresnel fraction travels that leg.
+            let distance=max(0.0,span-1.0)+return_path;
             let path=distance*medium.w;
             let veil=1.0-exp(-distance*absorption*0.26-vec3<f32>(path*path*3.0));
             col=mix(col,medium.rgb,veil);

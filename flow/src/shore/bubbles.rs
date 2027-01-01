@@ -76,6 +76,8 @@ fn carry(
 #[derive(Clone, Copy)]
 pub(super) struct Grain {
     pub before: [f32; 3],
+    /// Offshore surface at birth and the fraction of its heave felt at depth.
+    pub swell: Option<[f32; 2]>,
     pub p: [f32; 3],
     pub seed: f32,
     pub age: f32,
@@ -90,21 +92,32 @@ pub(super) struct Sediment {
 }
 
 impl Sediment {
-    pub fn receive(&mut self, frame: &Picture, local: [f32; 3]) -> bool {
+    pub fn receive(&mut self, frame: &Picture, local: [f32; 3], offshore: Option<Sample>) -> bool {
         if self.capacity == 0 || self.origin != Some(frame.origin) || frame.distant {
             return false;
         }
         let [x, y, z] = local;
-        let Some(i) = cell_at(x, z) else { return false };
-        let c = frame.cells[i];
+        let (c, sea) = match (cell_at(x, z), offshore, frame.sea) {
+            (Some(i), _, _) => (frame.cells[i], None),
+            (None, Some(s), Some(sea)) => (s, Some(sea)),
+            _ => return false,
+        };
         if c.depth <= 0. || c.frost >= 0.6 || !(c.height - c.depth..=c.height).contains(&y) {
             return false;
         }
         if self.grains.len() < self.capacity {
             let seed =
                 hash(x.to_bits() ^ y.to_bits().rotate_left(13) ^ z.to_bits().rotate_left(23));
+            // Deep-water orbital displacement falls as exp(-k * depth).
+            // Use the dominant incoming frequency and the actual drawn
+            // swell so restarting or pausing never starts a second clock.
+            let swell = sea.map(|sea| {
+                let k = 1.61 * 1.61 / sea.gravity;
+                [c.height, (-k * (c.height - y)).exp()]
+            });
             self.grains.push(Grain {
                 before: local,
+                swell,
                 p: local,
                 seed,
                 age: 0.,
@@ -134,6 +147,11 @@ impl Sediment {
             if grain.age >= 2.5 {
                 return false;
             }
+            let settling = 0.012 + 0.031 * grain.seed;
+            if grain.swell.is_some() {
+                grain.p[1] -= dt * settling;
+                return frame.sea.is_some();
+            }
             let Some(i) = cell_at(grain.p[0], grain.p[2]) else {
                 return false;
             };
@@ -147,7 +165,7 @@ impl Sediment {
             };
             // Slight settling in still water. A breaking crest resuspends
             // fines, with individual drift kept below the gas rise speed.
-            grain.p[1] += dt * (0.085 * c.foam - 0.012 - 0.031 * grain.seed);
+            grain.p[1] += dt * (0.085 * c.foam - settling);
             let next = frame.cells[j];
             (next.height - next.depth..=next.height).contains(&grain.p[1])
         });
@@ -367,13 +385,13 @@ mod tests {
         let mut s = Sediment::default();
         let mut p = tank();
         let start = [4.9, -0.4, 4.5];
-        assert!(!s.receive(&p, start));
+        assert!(!s.receive(&p, start, None));
         s.observe(&p, 1);
-        assert!(!s.receive(&p, [4.9, 0.2, 4.5]));
-        assert!(!s.receive(&p, [4.9, -3.1, 4.5]));
-        assert!(!s.receive(&p, [-1., -0.1, 4.5]));
-        assert!(s.receive(&p, start));
-        assert!(s.receive(&p, start));
+        assert!(!s.receive(&p, [4.9, 0.2, 4.5], None));
+        assert!(!s.receive(&p, [4.9, -3.1, 4.5], None));
+        assert!(!s.receive(&p, [-1., -0.1, 4.5], None));
+        assert!(s.receive(&p, start, None));
+        assert!(s.receive(&p, start, None));
         assert_eq!(s.grains.len(), 1);
         let source = 4 * W + 4;
         p.cells[source].velocity = [3., 0.];
@@ -392,9 +410,46 @@ mod tests {
         p.origin[0] += 1;
         s.observe(&p, 1);
         assert!(s.grains.is_empty());
-        assert!(s.receive(&p, start));
+        assert!(s.receive(&p, start, None));
         s.observe(&p, 0);
-        assert!(!s.receive(&p, start) && s.grains.is_empty());
+        assert!(!s.receive(&p, start, None) && s.grains.is_empty());
+    }
+
+    #[test]
+    fn offshore_grains_feel_the_swell_less_at_depth_and_leave_with_the_survey() {
+        let mut s = Sediment::default();
+        let mut p = tank();
+        p.sea = Some(crate::forcing::Sea {
+            amplitude: 0.9,
+            level: 0.,
+            surge: 0.,
+            gravity: 9.81,
+            limit: 3.15,
+        });
+        s.observe(&p, 2);
+        let sea = Some(Sample {
+            height: -0.5,
+            depth: 7.5,
+            ..Default::default()
+        });
+        let at = |y| [5.5, y, 46.5];
+        assert!(!s.receive(&p, at(-1.), None));
+        assert!(!s.receive(&p, at(-0.2), sea));
+        assert!(!s.receive(&p, at(-8.1), sea));
+        assert!(s.receive(&p, at(-1.), sea));
+        assert!(s.receive(&p, at(-7.), sea));
+        let [rest, near] = s.grains[0].swell.unwrap();
+        let [_, deep] = s.grains[1].swell.unwrap();
+        assert_eq!(rest, -0.5);
+        assert!(near > 0.8 && near < 1. && deep < near * 0.25);
+        p.step += 3;
+        s.observe(&p, 2);
+        assert!(s.grains[0].p[1] < -1.);
+        p.sea = None;
+        p.step += 3;
+        s.observe(&p, 2);
+        assert!(s.grains.is_empty());
+        assert!(!s.receive(&p, at(-1.), sea));
     }
 
     #[test]

@@ -376,6 +376,7 @@ def transect(c, output, result):
                     group["poses"][-1]["inlet"] = scan_inlet(path)
                 elif name == "under":
                     group["poses"][-1]["ceiling"] = scan_ceiling(path)
+                    group["poses"][-1]["violet_pixels"] = violet_pixels(path)
                 require(status(c) == frozen, "style changed water during transect")
     finally:
         c.call("camera", "off")

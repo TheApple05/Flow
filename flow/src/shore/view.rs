@@ -713,8 +713,8 @@ pub(crate) fn waterline(
     })
 }
 
-/// Accept only the stock, stationary underwater motes inside the lower
-/// managed sheet. Keep other water, custom pipelines and stale views alone.
+/// Accept only stationary underwater motes in the managed sheet and its
+/// connected swell. Keep other water, custom pipelines and stale views alone.
 pub fn suspended_at(position: [f64; 3]) -> bool {
     if !crate::surface::water_effects().is_some_and(|e| e.underwater && e.sediment) {
         return false;
@@ -730,7 +730,8 @@ pub fn suspended_at(position: [f64; 3]) -> bool {
         return false;
     };
     let local = std::array::from_fn(|k| (position[k] - f64::from(f.now.origin[k])) as f32);
-    mesh.sediment.receive(&f.now, local)
+    let sea = mesh.sea.column(local[0], local[2]);
+    mesh.sediment.receive(&f.now, local, sea)
 }
 
 pub fn fog(e: &mut RenderFogEvent<'_>) -> bool {
@@ -1592,11 +1593,19 @@ impl Mesh {
         }
         let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
         for grain in &self.sediment.grains {
-            let [x, y, z] = mix3(grain.before, grain.p, alpha);
-            let Some(i) = crate::surf::cell_at(x, z) else {
-                continue;
+            let [x, mut y, z] = mix3(grain.before, grain.p, alpha);
+            let c = if let Some([rest, response]) = grain.swell {
+                let Some(sea) = self.sea.column(x, z) else {
+                    continue;
+                };
+                y += (sea.height - rest) * response;
+                sea
+            } else {
+                let Some(i) = crate::surf::cell_at(x, z) else {
+                    continue;
+                };
+                self.cell[i]
             };
-            let c = self.cell[i];
             if c.depth <= 0. || !(c.height - c.depth..=c.height).contains(&y) {
                 continue;
             }

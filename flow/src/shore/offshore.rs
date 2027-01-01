@@ -196,6 +196,19 @@ impl Patch {
         plane_at(self.quad(x as usize, offset as usize / self.spacing), x, z)
     }
 
+    /// Sample only connected, drawn water. The survey stores the depth
+    /// below the still datum. A trough reduces that wet interval.
+    pub fn column(&self, x: f32, z: f32) -> Option<super::Sample> {
+        let height = self.height(x, z)?;
+        let bed = *self.bottom.get((z as usize - H) * W + x as usize)?;
+        let depth = f32::from(bed) + height;
+        (bed >= 3 && depth > 0.).then_some(super::Sample {
+            height,
+            depth,
+            ..Default::default()
+        })
+    }
+
     pub fn draw(
         &mut self,
         f: &Frame,
@@ -432,6 +445,23 @@ mod tests {
                 assert!(k.normal.is_finite() && k.decay.is_finite());
             }
         }
+    }
+
+    #[test]
+    fn grain_water_tracks_the_trough_and_the_end_of_drawn_water() {
+        let mut a = Patch {
+            spacing: 2,
+            grid: vec![[-0.7; W + 1]; 3],
+            bottom: vec![5; W * LENGTH],
+            ..Default::default()
+        };
+        a.active[4] = 4;
+        let c = a.column(4.25, 43.75).unwrap();
+        assert!((c.height - c.depth + 5.).abs() < 1e-5);
+        assert!(a.column(4.25, 44.).is_none());
+        assert!(a.column(5.25, 42.).is_none());
+        a.clear();
+        assert!(a.column(4.25, 42.).is_none());
     }
 
     #[test]
