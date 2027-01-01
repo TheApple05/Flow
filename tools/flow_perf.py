@@ -13,6 +13,9 @@ from pathlib import Path
 from flow_basin import Client, require, setup, sides, volume
 
 ACTIVE = ("flow", "simulation", "geometry")
+# A native baseline uses the identical camera and controls. Never install
+# the candidate's portable package over a baseline instance.
+COVE_ACTIVE = (*ACTIVE, "baseline")
 
 
 def working_set(process):
@@ -94,7 +97,7 @@ def cove(c, mode, quality):
     if mode == "disabled":
         c.command("flow disable")
         c.command("flowstyle off")
-    elif mode in ACTIVE:
+    elif mode in COVE_ACTIVE:
         from flow_take import settings
 
         style = "off" if mode == "simulation" else "smooth"
@@ -114,7 +117,7 @@ def cove(c, mode, quality):
         from flow_review import feedback
 
         feedback(c, "surf", "paused")
-    if mode in ACTIVE:
+    if mode in COVE_ACTIVE:
         start = status(c)
         require(start["impacts"] > 0, "no working curtain")
         return start
@@ -314,7 +317,7 @@ def trial(args, mode, run):
             if os.name == "nt":
                 result["memory"] = working_set(proc)
             if args.showcase:
-                if mode in ACTIVE:
+                if mode in COVE_ACTIVE:
                     from flow_cove_run import discharge, status
 
                     after = result["after"] = status(c)
@@ -377,7 +380,7 @@ def main():
     p.add_argument(
         "--baseline",
         type=lambda s: Path(s).resolve(),
-        help="include the earlier native Flow client in every gate rotation",
+        help="include an earlier native Flow client in every rotation",
     )
     p.add_argument(
         "--single", choices=["disabled", "stock", *ACTIVE], help="test one condition"
@@ -399,7 +402,21 @@ def main():
     if (args.control or args.baseline) and (args.empty or args.single):
         p.error("use --control and --baseline only with a full rotation")
     if args.baseline and args.showcase:
-        p.error("the earlier client supports the gate only")
+        if args.wasm:
+            p.error("a Cove baseline requires two native clients on one runtime")
+
+        def revisions(exe):
+            path = exe.parent / "native-mods.json"
+            manifest = json.loads(path.read_text(encoding="utf8"))
+            mods = manifest.get("mods", [])
+            if len(mods) != 1 or mods[0].get("id") != "flow":
+                p.error("both Cove clients must contain Flow alone")
+            return manifest["horizon"], mods[0]["sha256"]
+
+        runtime, candidate = revisions(args.mod)
+        earlier, baseline = revisions(args.baseline)
+        if runtime != earlier or baseline == candidate:
+            p.error("use distinct Flow builds on the same Horizon runtime")
     if not 1 <= args.seconds <= 45 or args.count < 1 or args.start < 1:
         p.error("use positive run numbers and 1 to 45 seconds per scene")
     args.root.mkdir(exist_ok=True)
