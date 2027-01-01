@@ -36,6 +36,90 @@ def status(c):
     return numbers
 
 
+def discharge(a, b):
+    """The generated spring must supply every wet step, even at capacity."""
+    steps = b["step"] - a["step"]
+    require(steps > 0, "stalled simulation")
+    require(b["feed"] - a["feed"] == 885 * steps, "interrupted spring")
+    require(b["air"] + b["shelves"] <= 1024, "water sample budget")
+    return steps
+
+
+def shelf(c, report, frames=None):
+    """Reproduce the former cliff stall on a fresh or restored disposable Cove."""
+    from flow_review import feedback
+    from flow_take import settings
+
+    def view(name, pos, point):
+        c.command("tp @s " + " ".join(map(str, pos)))
+        c.call("wait", 4)
+        c.call("look-at", *point)
+        c.call("wait", 10)
+        if frames:
+            c.call("screenshot", frames / (name + ".png"))
+
+    def sample(key, ticks):
+        c.call("wait", ticks)
+        report[key] = row = status(c)
+        report["supplied_steps"] += discharge(rows[-1], row)
+        rows.append(row)
+        return row
+
+    box = (-5, 124, -10, 5, 125, -2)
+    corners = " ".join(map(str, box))
+    c.call("wait-for", "loaded", "--timeout", 60)
+    c.command("gamemode spectator @s")
+    c.command("time set noon")
+    c.command("weather clear 12000")
+    c.command("flowstyle smooth")
+    c.command("flowstyle quality auto")
+    c.command("flowstyle effect optics true")
+    c.call("wait", 12)
+    report["style"] = settings(c)
+    require(report["style"] == ("smooth", "auto", True), "unexpected optics")
+    require(not c.blocks(box), "test area was already occupied")
+    if frames:
+        frames.mkdir()
+        c.call("key", "f1", "tap")
+    report["arrival"] = status(c)
+    rows = [report["arrival"]]
+    report["supplied_steps"] = 0
+    try:
+        a = sample("open", 132)
+        require(a["impacts"] > rows[0]["impacts"], "dry waterfall")
+        view("approach", (2.8, 65.1, 10.9), (0, 68, -9.6))
+        view("cliff", (8.5, 123.5, 0.5), (0, 125, -8))
+        c.command(f"fill {corners} stone keep")
+        b = sample("raised", 120)
+        cells = c.blocks(box)
+        require(len(cells) == 198 and set(cells.values()) == {"stone"}, "shelf shape")
+        require(b["impact_y_cm"] - a["impact_y_cm"] > 5600, "missed raised shelf")
+        report["gauge"] = feedback(c, "sample 0 126 -6", "Flow gauge")
+        require("surface=126." in report["gauge"], "no elevated water")
+        view("pool", (4.8, 126.2, -0.2), (0.5, 126.12, -6.5))
+        c.command("flowstyle effect optics false")
+        c.call("wait", 10)
+        require(settings(c)[2] is False, "optics did not switch off")
+        if frames:
+            c.call("screenshot", frames / "geometry.png")
+        c.command("flowstyle effect optics true")
+        view("diverted", (8.5, 65, 18.5), (0.5, 67.5, -9.5))
+        sample("overflow", 145)
+        high = sample("sustained", 175)
+        require(high["impacts"] > b["impacts"], "diverted water stopped")
+        c.command(f"fill {corners} air replace stone")
+        low = sample("released", 155)
+        require(not c.blocks(box), "shelf was not removed")
+        require(low["impact_y_cm"] < 600, "water did not reach the lower pool")
+        view("restored", (2.8, 65.1, 10.9), (0, 68, -9.6))
+        last = sample("running", 150)
+        require(last["impacts"] > low["impacts"], "waterfall did not recover")
+    finally:
+        c.command("flowstyle effect optics true")
+        if frames:
+            c.call("key", "f1", "tap")
+
+
 def exercise(c, report):
     report["start"] = status(c)
     c.call("wait", 120)
@@ -149,14 +233,21 @@ def main():
     parser.add_argument("--ctl", required=True)
     parser.add_argument("--socket", required=True)
     parser.add_argument("--out", type=Path, required=True)
-    parser.add_argument(
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument(
         "--gates", action="store_true", help="test both showcase gates on a fresh copy"
     )
+    modes.add_argument("--shelf", action="store_true", help="sustained spring test")
+    parser.add_argument("--frames", type=Path, help="new folder for shelf views")
     parser.add_argument(
         "--observer-socket", help="second operator for the showcase gate test"
     )
     parser.add_argument("--disposable", action="store_true", required=True)
     args = parser.parse_args()
+    if args.frames and not args.shelf:
+        parser.error("--frames needs --shelf")
+    if args.observer_socket and not args.gates:
+        parser.error("--observer-socket needs --gates")
     c = Client(args.ctl, args.socket)
     report = {}
     with args.out.open("x", encoding="utf8") as log:
@@ -169,6 +260,8 @@ def main():
                     else None
                 )
                 report["gates"] = gates(c, g)
+            elif args.shelf:
+                shelf(c, report, args.frames)
             else:
                 exercise(c, report)
             report["ok"] = True
