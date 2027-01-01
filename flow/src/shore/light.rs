@@ -91,7 +91,7 @@ pub struct Field {
     last: Option<i64>,
     biome: [f32; 3],
     pub(super) weather: f32,
-    pub(super) sites: Vec<super::drift::Site>,
+    pub(super) sites: Vec<crate::surface::drift::Site>,
 }
 impl Field {
     pub fn resolve(&mut self, h: &dyn ClientHost) {
@@ -232,12 +232,12 @@ impl Field {
                         .backend()
                         .block_metadata_name(p.block.block())
                         .ok()
-                        .map_or(0, super::drift::foliage);
+                        .map_or(0, crate::surface::drift::foliage);
                     (tint, leaf)
                 });
                 if let Some(i) = at {
                     self.sites[i] =
-                        super::drift::Site::observe(leaf, &p.biome, (p.height - y) as f32);
+                        crate::surface::drift::Site::observe(leaf, &p.biome, (p.height - y) as f32);
                 }
                 [
                     (p.height - y) as f32,

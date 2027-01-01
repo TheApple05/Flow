@@ -5,6 +5,7 @@ use super::codec::Bead;
 use super::codec::{Picture, Sample, picture};
 use crate::menu::Moment as Instant;
 use crate::surf::{FREE, H, LANES, N, W};
+use crate::surface::drift::{self, plane_at};
 use mod_api::*;
 use std::sync::{LazyLock, Mutex};
 
@@ -39,6 +40,7 @@ struct Client {
     frame: Option<Frame>,
     pipeline: Option<RenderPipelineRef>,
     light: super::light::Field,
+    drift_pipeline: Option<RenderPipelineRef>,
     replacement: Option<RenderPipelineRef>,
     optics: Option<crate::api::Optics>,
     mesh: Mesh,
@@ -204,6 +206,7 @@ pub fn resolve(host: &dyn ClientHost) {
     if let Ok(mut c) = CLIENT.lock() {
         c.pipeline = host.render_assets().render_pipeline(&id).ok();
         c.light.resolve(host);
+        c.drift_pipeline = drift::resolve(host);
         c.replacement = None;
         c.optics = None;
     }
@@ -229,14 +232,10 @@ pub fn status() -> String {
     } else {
         "pending"
     };
-    let drift = &c.mesh.drift;
+    let (drift, held, rings) = c.mesh.drift.counts();
     format!(
-        "{stream} step={} quads={} drift={} held={} rings={}",
-        f.now.step,
-        c.submitted,
-        drift.items.len(),
-        drift.items.iter().filter(|p| p.held).count(),
-        drift.rings.len()
+        "{stream} step={} quads={} drift={drift} held={held} rings={rings}",
+        f.now.step, c.submitted
     )
 }
 
@@ -313,8 +312,23 @@ pub fn extend(h: &mut dyn ClientHost) {
         return;
     }
     light.update(h, &frame.now, quality);
+    let grid = drift::Grid {
+        origin: frame.now.origin,
+        step: frame.now.step,
+        width: W,
+        sample: |i: usize| {
+            let c = frame.now.cells[i];
+            drift::Sample {
+                height: c.height,
+                depth: c.depth,
+                velocity: c.velocity,
+                foam: c.foam,
+                frost: c.frost,
+            }
+        },
+    };
     mesh.drift
-        .observe(&frame.now, &light.sites, quality, density, light.weather);
+        .observe(grid, &light.sites, quality, density, light.weather);
     if !OPTICS.listened(h) {
         return;
     }
@@ -398,25 +412,6 @@ fn blend_plane<const N: usize, const D: usize>(
 
 // Use the two triangles submitted for the last frame, including the
 // horizontal lean of a crest. A point outside the patch has no owner.
-fn plane_at(v: [[f32; 3]; 4], x: f32, z: f32) -> Option<f32> {
-    let a = v[0];
-    let cross =
-        |u: [f32; 3], w: [f32; 3]| (u[0] - a[0]) * (w[2] - a[2]) - (u[2] - a[2]) * (w[0] - a[0]);
-    let p = [x, 0., z];
-    for [b, c] in [[v[1], v[2]], [v[2], v[3]]] {
-        let det = cross(b, c);
-        if det.abs() < 1e-6 {
-            continue;
-        }
-        let u = cross(p, c) / det;
-        let w = cross(b, p) / det;
-        if u >= -0.0001 && w >= -0.0001 && u + w <= 1.0001 {
-            return Some(a[1] + u * (b[1] - a[1]) + w * (c[1] - a[1]));
-        }
-    }
-    None
-}
-
 fn sample_at(p: &Picture, camera: [f64; 3], top: Option<f32>) -> Option<(Sample, [f32; 3], bool)> {
     if p.distant {
         return None;
@@ -575,7 +570,7 @@ struct Mesh {
     observation: Option<([i32; 3], u64)>,
     alpha: f32,
     bubbles: super::bubbles::Cloud,
-    drift: super::drift::Drift,
+    drift: drift::Drift,
     banks: banks::Banks,
     sheet: usize,
     frustum: Option<Frustum>,
@@ -1112,96 +1107,9 @@ impl Mesh {
         self.ledges(frame, mat, alpha, wet_edges);
         self.fall(frame, mat, alpha);
         self.air(frame, mat, alpha);
-        self.draw_drift(mat, alpha);
         if wet_edges {
             self.banks
                 .draw(&self.cell, &self.rims, mat, &mut self.quads);
-        }
-    }
-
-    fn draw_drift(&mut self, mat: Material, alpha: f32) {
-        if !mat.optics || self.drift.items.is_empty() && self.drift.rings.is_empty() {
-            return;
-        }
-        let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
-        let card = |[x, z]: [f32; 2],
-                    rise: f32,
-                    r: f32,
-                    angle: f32,
-                    variant: f32,
-                    tone: f32,
-                    fade: f32| {
-            let i = crate::surf::cell_at(x, z)?;
-            let c = self.cell[i];
-            if c.depth <= 0. || c.frost > 0.45 {
-                return None;
-            }
-            let d =
-                ((eye[0] - x).powi(2) + (eye[1] - c.height - rise).powi(2) + (eye[2] - z).powi(2))
-                    .sqrt();
-            if !(0.09..32.).contains(&d) || r / d < 0.0016 {
-                return None;
-            }
-            let plane = self.rims[i].map(|v| v.point);
-            let y = plane_at(plane, x, z)?;
-            let (sn, cs) = angle.sin_cos();
-            let mut corners = [[0.; 3]; 4];
-            let mut k = 0;
-            for [u, v] in [[-r, -r], [-r, r], [r, r], [r, -r]] {
-                let a = x + u * cs - v * sn;
-                let b = z + u * sn + v * cs;
-                let top = if rise > 0. {
-                    y + rise + u * (0.57 * sn) + v * 0.29
-                } else {
-                    let j = crate::surf::cell_at(a, b)?;
-                    let next = self.cell[j];
-                    if next.depth <= 0.
-                        || !c.touches(&next)
-                        || (next.height - c.height).abs() > 0.42
-                    {
-                        return None;
-                    }
-                    plane_at(self.rims[j].map(|m| m.point), a, b)?
-                };
-                corners[k] = [a, top + 0.014, b];
-                k += 1;
-            }
-            if self.frustum.as_ref().is_some_and(|f| f.excludes(&corners)) {
-                return None;
-            }
-            let opacity = fade * (1. - (d - 23.).max(0.) / 9.);
-            Some(mat.quad(
-                corners,
-                [[8., 0.], [8., 1.], [9., 1.], [9., 0.]],
-                7,
-                [variant / 5., tone, 0., opacity],
-            ))
-        };
-        if !self.drift.rings.is_empty() && crate::surface::effect("ripples") {
-            for w in &self.drift.rings {
-                let f = (w.age + self.drift.dt * alpha) / 0.72;
-                if f < 1.
-                    && let Some(quad) = card(w.p, 0., 0.04 + f * w.size, 0., 5., f, 1. - f)
-                {
-                    self.quads.push(quad);
-                }
-            }
-        }
-        for d in &self.drift.items {
-            let mut pos = std::array::from_fn(|k| lerp(d.old[k], d.p[k], alpha));
-            let rise = lerp(d.prev_rise, d.rise, alpha);
-            let angle = d.angle + d.spin * alpha;
-            if rise > 0. {
-                let sway = 0.19 * rise.min(1.);
-                pos[0] += sway * (3.17 * angle).sin();
-                pos[1] += sway * (2.36 * angle).cos();
-            }
-            let kind = d.form as usize;
-            let r = [0.148, 0.092, 0.214, 0.056, 0.138][kind] * (0.84 + 0.32 * d.tone);
-            let fade = ((d.age + alpha * self.drift.dt) * 2.5).min(1.) * (d.life - d.age).min(1.);
-            if let Some(quad) = card(pos, rise, r, angle, kind as f32, d.tone, fade) {
-                self.quads.push(quad);
-            }
         }
     }
 
@@ -1680,6 +1588,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         frame,
         pipeline,
         light,
+        drift_pipeline,
         optics,
         replacement,
         mesh,
@@ -1790,6 +1699,23 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         }
         if start < n && e.draw.pipeline_quads(handle, &mesh.quads[start..n]).is_ok() {
             *submitted += n - start;
+        }
+        if enabled && !f.now.distant {
+            let look = drift::Look {
+                alpha: mesh.alpha,
+                voxel: style == 3,
+                rings: effects & 32 != 0,
+                sun,
+                storm,
+            };
+            mesh.drift.draw(e, *drift_pipeline, look, |x, z| {
+                let index = crate::surf::cell_at(x, z)?;
+                let c = mesh.cell[index];
+                if c.depth <= 0. || c.frost > 0.45 {
+                    return None;
+                }
+                plane_at(mesh.rims[index].map(|v| v.point), x, z)
+            });
         }
     }
 }

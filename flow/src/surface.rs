@@ -1,5 +1,6 @@
 //! Visuals read only the local client's loaded chunks. Works without a Flow server.
 pub(crate) mod controls;
+pub(crate) mod drift;
 mod inland;
 mod motion;
 use mod_api::*;
@@ -202,8 +203,9 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
             } else {
                 "unavailable"
             };
+            let (leaves, snags, rings) = client.scene.drift.counts();
             return format!(
-                "Flow · {} · quality {} ({} block radius) · shader {} · shore {} · disabled effects {}",
+                "Flow · {} · quality {} ({} block radius) · shader {} · shore {} · stream={leaves} snags={snags} circles={rings} · disabled effects {}",
                 STYLES[options.style as usize],
                 QUALITIES[options.quality as usize],
                 client.scene.side / 2,
@@ -554,6 +556,7 @@ struct Ripple {
 #[derive(Default)]
 struct WaterScene {
     banks: inland::Field,
+    drift: drift::Drift,
     shore: Option<crate::terrain::Area>,
     sun: f32,
     eye: [f64; 3],
@@ -590,6 +593,7 @@ struct Client {
     bubble: Option<ParticleKey>,
     pipeline: Option<RenderPipelineRef>,
     inland: Option<RenderPipelineRef>,
+    drift_pipeline: Option<RenderPipelineRef>,
     scene: WaterScene,
 }
 
@@ -675,6 +679,7 @@ pub fn invalidate(x: i32, z: i32) {
 
 pub fn pipelines(e: &mut RegisterRenderPipelinesEvent<'_>) {
     inland::register(e);
+    drift::register(e);
     let id = Identifier::parse(ID).expect("valid Flow pipeline id");
     e.pipelines.push(
         RenderPipeline::new(
@@ -694,6 +699,7 @@ pub fn resolve(host: &dyn ClientHost) {
     if let Ok(mut client) = CLIENT.lock() {
         client.pipeline = pipeline;
         client.inland = inland;
+        client.drift_pipeline = drift::resolve(host);
         client.scene.banks.invalidate();
     }
 }
@@ -1161,6 +1167,7 @@ pub fn tick(host: &mut dyn ClientHost) {
     {
         scene.scan(host, level, origin, radius, detailed);
     }
+    scene.drift();
     let spray = scene.movement(pos, vehicle.is_some());
     let particles = options.enabled("spray") && graphics.particles != 2;
     let emit = |host: &mut dyn ClientHost, [x, y, z]: [f64; 3], seed: f64| {
@@ -1526,6 +1533,88 @@ impl WaterScene {
         }
     }
 
+    fn drift(&mut self) {
+        if self.water.is_empty()
+            || self.water.len() != self.banks.sites.len()
+            || !self.options.enabled("optics")
+        {
+            self.drift = Default::default();
+            return;
+        }
+        let origin = [self.origin[0], 0, self.origin[1]];
+        let grid = drift::Grid {
+            width: self.side,
+            origin,
+            step: self.clock.max(0) as u64,
+            sample: |i: usize| {
+                let Some(w) = self.water[i] else {
+                    return drift::Sample::default();
+                };
+                let (x, z) = self.columns[i];
+                if self
+                    .shore
+                    .is_some_and(|area| area.excludes([x, w.y.floor() as i32, z]))
+                {
+                    return drift::Sample::default();
+                }
+                drift::Sample {
+                    height: w.y as f32,
+                    // OceanFloor can return an overhanging tree. The separate
+                    // no-leaves query confirmed a wet block at this site.
+                    depth: w.optics.depth.max(1. / 9.),
+                    velocity: w.motion.current,
+                    foam: self.waves[i].foam,
+                    frost: 0.,
+                }
+            },
+        };
+        self.drift.observe(
+            grid,
+            &self.banks.sites,
+            self.options.quality,
+            self.options.drift,
+            self.storm,
+        );
+    }
+
+    fn draw_drift(
+        &mut self,
+        e: &mut RenderLevelStageEvent<'_>,
+        pipeline: Option<RenderPipelineRef>,
+        alpha: f32,
+    ) {
+        if self.dirty || !self.options.enabled("optics") {
+            return;
+        }
+        let look = drift::Look {
+            alpha,
+            voxel: self.style == 3,
+            rings: self.options.enabled("ripples"),
+            sun: self.sun,
+            storm: self.storm,
+        };
+        let [ox, oz] = self.origin;
+        self.drift.draw(e, pipeline, look, |x, z| {
+            let index = slot(
+                self.origin,
+                self.side,
+                ox + x.floor() as i32,
+                oz + z.floor() as i32,
+            )?;
+            // Patches retain column order. Read the four positions from
+            // the exact quad just submitted, including the latest wake.
+            let key = self.patches.binary_search_by_key(&index, |p| p.cell).ok()?;
+            let corners = self.highlights.get(key)?.corners.map(|v| {
+                [
+                    (v[0] - f64::from(ox)) as f32,
+                    v[1] as f32,
+                    (v[2] - f64::from(oz)) as f32,
+                ]
+            });
+            drift::plane_at(corners, x, z)
+        });
+    }
+
     fn rings(&mut self, partial: f32) {
         self.crests.clear();
         let angular_steps = match self.style {
@@ -1740,6 +1829,7 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
         scene,
         pipeline,
         inland,
+        drift_pipeline,
         ..
     } = &mut *client;
     scene.eye = e.view.camera;
@@ -1785,6 +1875,7 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
             }) {
                 let _ = e.draw.pipeline_quads(handle, &scene.highlights[..count]);
             }
+            scene.draw_drift(e, *drift_pipeline, partial);
         }
     }
 }

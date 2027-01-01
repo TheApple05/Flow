@@ -44,7 +44,7 @@ def compose(out):
     out.mkdir(parents=True, exist_ok=True)
     for path in [*sorted(base.glob("*.wgsl")), gauge]:
         name = path.stem
-        depth = name not in {"surface", "inland"}
+        depth = name not in {"surface", "inland", "drift"}
         header = section("PRELUDE_TYPES")
         if depth:
             header += section("SURFACE_PRELUDE") + section("SCENE_DEPTH_PRELUDE")

@@ -33,6 +33,7 @@ pub(super) struct Field {
     data: Vec<u8>,
     staging: Vec<u8>,
     foliage: Vec<(i32, i32)>,
+    pub(super) sites: Vec<super::drift::Site>,
     dirty: bool,
     header: Vec<u8>,
 }
@@ -61,6 +62,7 @@ fn bank(terrain: [f32; 4], leaves: Option<[f32; 2]>, water: Option<Water>) -> [[
 impl Field {
     pub(super) fn clear(&mut self) {
         self.data.clear();
+        self.sites.clear();
         self.dirty = false;
     }
     pub(super) fn scan(
@@ -103,6 +105,9 @@ impl Field {
                     .map_or(color([97, 103, 95]), |[r, g, b, _]| color([r, g, b]))
             })
         };
+        self.sites.clear();
+        self.sites.reserve(columns.len());
+        let mut foliage = HashMap::new();
         self.staging.clear();
         self.staging.reserve(columns.len() * 32);
         for (i, c) in columns.iter().enumerate() {
@@ -115,6 +120,29 @@ impl Field {
                 (Some(t), Some(r)) if t.height > r.height => Some([t.height as f32, rgb(t.block)]),
                 _ => None,
             };
+            let site = match (water[i], c, top) {
+                (Some(_), Some(surface), Some(cover)) => {
+                    let leaf = if leaves.is_some() {
+                        *foliage.entry(cover.block).or_insert_with(|| {
+                            host.block_states()
+                                .backend()
+                                .block_metadata_name(cover.block.block())
+                                .ok()
+                                .map_or(0, super::drift::foliage)
+                        })
+                    } else {
+                        0
+                    };
+                    let y = if leaves.is_some() {
+                        cover.height as f32
+                    } else {
+                        -2048.
+                    };
+                    super::drift::Site::observe(leaf, &surface.biome, y)
+                }
+                _ => Default::default(),
+            };
+            self.sites.push(site);
             let terrain = c.as_ref().map_or([-2048., 0., 0., 0.], |v| {
                 [
                     v.height as f32,
