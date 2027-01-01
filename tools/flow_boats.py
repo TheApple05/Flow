@@ -125,7 +125,9 @@ def broadside(entity):
 
 
 def wave(c, gap):
-    # Keep the source fixed after aiming. Server ticks set the spacing.
+    # Keep the charge and server cadence fixed. On a mounted boat the
+    # client can still correct its position between water steps. Sample
+    # the entity on the server before each pulse and hit the same rail.
     c.command("tick freeze")
     c.call("wait", 5)
     ticks = []
@@ -136,12 +138,19 @@ def wave(c, gap):
         pulse = broadside(berth)
         idle = status(c)
         require(idle["step"] == start["step"], f"water advanced under /tick freeze: {start['step']} to {idle['step']}")
-        for _ in range(4):
-            for u, v, radius in pulse:
+        charges = []
+        for n in range(4):
+            target = berth if n == 0 else motion(c)
+            brush = pulse if n == 0 else broadside(target)
+            for u, v, radius in brush:
                 feedback(c, f"brush {u} 63 {v} {radius} add 4096", "Updated add")
             c.command(f"tick step {gap}")
             c.call("wait", gap + 6)
             ticks.append(status(c))
+            charges.append({"berth": target, "pulse": brush, "trim": hull(c),
+                            "edits": ticks[-1]["edits"] - start["edits"]})
+            require(charges[-1]["edits"] == (n + 1) * 13 * 4096,
+                    "a wave missed the wet cells at the hull")
         observed = [r["step"] - start["step"] for r in ticks]
         require(
             observed == [gap * n for n in range(1, 5)],
@@ -150,7 +159,7 @@ def wave(c, gap):
         added = ticks[-1]["edits"] - start["edits"]
         require(added == 4 * 13 * 4096, "water brush missed part of the pool")
         result = {"gap": gap, "idle_steps": idle["step"] - start["step"],
-                  "steps": observed, "added": added, "after": hull(c), "berth": berth, "pulse": pulse}
+                  "steps": observed, "added": added, "after": hull(c), "berth": berth, "pulse": pulse, "charges": charges}
         if gap == 1:
             trace = result["trace"] = []
             for tick in range(0, 21, 2):

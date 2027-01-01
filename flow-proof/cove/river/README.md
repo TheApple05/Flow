@@ -368,3 +368,13 @@ The [stock installation](install29.json) comes from [000ab92](https://github.com
 | ![Smooth from the pool](smooth29.png) | ![Realistic from the pool](realistic29.png) | ![Voxel from the pool](voxel29.png) |
 
 The [dedicated harness](https://github.com/TheApple05/Flow/blob/0eecdb15db2a223bae7ee258664d69864a215b61/tools/flow_loopback.py) also exposed a setup error in a separate swimming test. Both players held forward while standing on the floor. The server recorded 13 steps and zero strokes. [The revised test](../../../tools/flow_waders.py) keeps the submerged walk and adds an explicit kick before checking strokes. The gate results above do not establish that the kick works.
+
+## A drifting boat and a stock host
+
+The [Flow Visuals guest](visuals29.json) joined an unmodified host. The guest used Smooth, Realistic, Voxel, Off and [Smooth again](client29.png). The stock reservoir started at 800 eighths behind a barrier. Once open, the test recorded 128 occupied water cells, including 25 downstream. This case covers local visuals on a stock simulation.
+
+The [chest boat replay](capsize29.json) used the full mod on a dedicated server. The draft rose from 176 to 215 mm under cargo, then to 258 mm with a passenger. After four 13-block charges spaced six steps apart the hold carried 3,072 units. A separate reader found those units in the save. After restart, bailing returned them to the pool. The unoccupied [chest boat rose](afloat29.png) from Y 60 to 62.68 in 142 ticks.
+
+The fast case **failed**. It supplied another 212,992 units across four consecutive steps. The boat moved from X 0.464 to 1.639. At yaw zero the targeted rail moved from column −1 to column 1, outside the test disk centred at X −2 with radius two. The boat sank to Y 60 with the passenger aboard. The largest sampled heel was 874 per thousand of the threshold. The later empty boat was upright. This leaves inversion, passenger ejection by Flow, boarding prevention and righting unproven.
+
+The [next trial](../../../tools/flow_boats.py) remeasures the occupied rail for every charge, records the sampled position, load and heel, and keeps the same number of water units, pulse timing and capsize rule. A diagnostic brush that can follow a hull tests stability under a controlled load. It does not show how likely a natural wave is to overturn a boat.
