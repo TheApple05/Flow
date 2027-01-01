@@ -188,3 +188,28 @@ The same floor swap on the portable alpha.11 build passed all eleven checks. The
 In the [earlier estuary](after-estuary.png), the edge at lower left hid the bed. In the [new estuary](estuary41.png), the floor remains visible across that edge. The [view out to sea](crest41.png) shows a lighter strip beyond the rock. There is still an abrupt change in the reflections. At the [base of the curtain](curtain41.png), foam catches on the steps but some edges look square and too bright. The [low camera](waterline41.png) looks up at the surface from below. It does not establish a convincing split view.
 
 The [fifteen-camera run](coast41.json) covered 983 steps. The spring delivered 885 units per step. No command added or removed water. The rain counter rose before the Voxel views, so these are independent observations. The [comparison](../../../tools/flow_coast_views.py) now requests longer clear weather. Use `--matched` for the separate held-packet test.
+
+## When a boat hits the bottom
+
+The [two-player trace](broadside43.json) from alpha.8 explains why we have kept capsize open. After a real server restart, four rapid charges supplied 212,992 units. In six independent entity reads over twenty steps the chest boat stayed at Y 60 with zero velocity. The helm rolled between −14° and +15°. The observer still had the boat at each of eleven readings. Recovering a dry center is useful, but does not explain this failure.
+
+On [Horizon 0632bb9](https://github.com/horizon-rust/horizon/blob/0632bb989214233e82dcd837950a521c15d97d02/crates/horizon-client/src/game/entities/boats/mod.rs#L392-L449), a fully submerged boat under still water receives gravity of −0.04 and a buoyancy term of about +0.00062 before damping. Flow capped the lift impulse at +0.034. That could not raise an unoccupied boat off the floor. A [guest-driven boat](https://github.com/horizon-rust/horizon/blob/0632bb989214233e82dcd837950a521c15d97d02/crates/horizon-client/src/game/entities/boats/mod.rs#L714-L731) also loses the server's cached velocity. A server reading of zero alone does not establish how far the rider moved.
+
+The [updated test](../../../tools/flow_boats.py) places the empty hull at the measured bottom berth after checking the cargo and bailing. It must rise under its own buoyancy before the next boarding test. The new impulse fades with vertical speed and switches smoothly back to the original near-surface response. The dedicated replay must separately verify the actual height, inversion, ejection and empty-hand recovery.
+
+## A walk with and without resistance
+
+[Official SDK checks](../unit-fa40636.txt) · [Packages](../packages-fa40636.json) · [Launcher installations](../launcher-fa40636.json) · [Four walks](walk-comparison44.json) · [Exit and armor](footsteps44.json)
+
+On alpha.14 the client and dedicated build of Horizon 0632bb9 recorded the same Flow source digest. The SDK suite passed 235 tests with one excluded profile. The following play checks used the integrated server.
+
+| Resistance | Forward distance in blocks | Elapsed ticks |
+| --- | ---: | ---: |
+| On | 4.579 | 70 |
+| Off | 5.102 | 71 |
+| Off | 5.047 | 71 |
+| On | 4.634 | 71 |
+
+The mean forward speed with drag was 91.42% of the mean without it. No server push was observed. The earlier stalled walk did not recur. In a separate run, the walker emerged, took 13 strides, shed five drops and left a print. The last carried water returned to the pool ledger. On dry ground both movement coefficients fell to zero. In water, iron armor increased the measured displaced volume from about 253 to 299 liters. Switching the effects off cleared carried water. All 2,379,776 units remained accounted for. Repeat with a remote swimmer before declaring multiplayer prediction verified.
+
+In the [ordinary water control](plain43.json) the wider bare area eliminated the six stray leaves. With a canopy it reached 26, as did the [detailed shore](drift43.json). Both showed three at reduced density and none with drifting detail off or on Potato. These earlier runs use the alpha.8 package.

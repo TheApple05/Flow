@@ -1,0 +1,89 @@
+{
+  "ordinary_water": true,
+  "before": {
+    "stored": 3551232,
+    "unit": "1/4096 block"
+  },
+  "bare": {
+    "drift": 0,
+    "held": 0,
+    "rings": 0
+  },
+  "canopy": [
+    {
+      "drift": 26,
+      "held": 0,
+      "rings": 0
+    },
+    {
+      "drift": 26,
+      "held": 0,
+      "rings": 1
+    },
+    {
+      "drift": 26,
+      "held": 0,
+      "rings": 0
+    },
+    {
+      "drift": 26,
+      "held": 0,
+      "rings": 11
+    },
+    {
+      "drift": 26,
+      "held": 0,
+      "rings": 0
+    },
+    {
+      "drift": 26,
+      "held": 0,
+      "rings": 2
+    },
+    {
+      "drift": 26,
+      "held": 0,
+      "rings": 8
+    },
+    {
+      "drift": 26,
+      "held": 0,
+      "rings": 0
+    },
+    {
+      "drift": 26,
+      "held": 0,
+      "rings": 0
+    },
+    {
+      "drift": 26,
+      "held": 0,
+      "rings": 0
+    }
+  ],
+  "recentered": {
+    "drift": 26,
+    "held": 0,
+    "rings": 0
+  },
+  "off": {
+    "drift": 0,
+    "held": 0,
+    "rings": 0
+  },
+  "reduced": {
+    "drift": 3,
+    "held": 0,
+    "rings": 0
+  },
+  "potato": {
+    "drift": 0,
+    "held": 0,
+    "rings": 0
+  },
+  "after": {
+    "stored": 3551232,
+    "unit": "1/4096 block"
+  },
+  "ok": true
+}

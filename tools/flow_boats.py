@@ -74,6 +74,7 @@ def wave(c, gap):
     ticks = []
     try:
         start = status(c)
+        berth = motion(c)
         c.call("wait", 12)
         idle = status(c)
         require(idle["step"] == start["step"], f"water advanced under /tick freeze: {start['step']} to {idle['step']}")
@@ -90,7 +91,7 @@ def wave(c, gap):
         added = ticks[-1]["edits"] - start["edits"]
         require(added == 4 * 13 * 4096, "water brush missed part of the pool")
         result = {"gap": gap, "idle_steps": idle["step"] - start["step"],
-                  "steps": observed, "added": added, "after": hull(c)}
+                  "steps": observed, "added": added, "after": hull(c), "berth": berth}
         if gap == 1:
             trace = result["trace"] = []
             for tick in range(0, 21, 2):
@@ -186,7 +187,22 @@ def recovery(c, g, out, folder):
     b = out["bailed"] = hull(c)
     require(b["water"] == 0, "water still aboard")
     require(status(c)["stored"] == out["disk"]["stored"], "bailing changed the balance")
+    # Reproduce the observed resting berth by the bottom step. First
+    # verify the unoccupied boat can resurface without a passenger, a
+    # teleport to the surface or an empty-hand interaction.
+    c.command(f"tp {BOAT} 1.94 60 10.71 0 0")
+    sunk = out["floor"] = motion(g)
+    require(sunk["Pos"][1] < 61, f"missed the submerged fixture {sunk}")
+    c.call("wait", 142)
+    afloat = out["afloat"] = motion(g)
+    photo(g, folder, "afloat")
+    require(afloat["Pos"][1] > 62.0, f"submerged hull stayed down {afloat}")
+    require(status(c)["stored"] == out["disk"]["stored"], "resurfacing changed the balance")
+
+    # Position the recovered hull for the same brush as the first load.
     c.command(f"tp {BOAT} 0.5 62.85 11 0 0")
+    c.call("wait", 7)
+    out["before_boarding"] = motion(g)
     c.command(f"ride @s mount {BOAT}")
     c.command("flow shoreeffect capsize true")
     c.call("wait", 14)

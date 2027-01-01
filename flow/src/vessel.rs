@@ -224,7 +224,16 @@ impl Trim {
             }
         }
         let buoyancy = if self.inverted { 0.12 } else { draft };
-        out.lift = ((mean - c.height - buoyancy) * 0.095 - vy * 0.18).clamp(-0.026, 0.034);
+        let depth = mean - c.height;
+        let heave = (depth - buoyancy) * 0.095 - vy * 0.18;
+        // Under a source block Horizon applies -0.04 gravity but only
+        // 0.01 of the normal buoyant response. Cover the missing support
+        // once the gunwale is immersed. Fade out before a crest launches
+        // the hull. The cap also bounds acceleration under flowing water.
+        let immersion = ((depth - 0.45) / 0.11).clamp(0., 1.);
+        let recovery = (0.055 - 0.30 * vy).clamp(-0.026, 0.055);
+        out.lift = heave.clamp(-0.026, 0.034);
+        out.lift += (recovery - out.lift) * immersion;
         if sinking && !self.inverted {
             out.lift -= 0.064 * (loaded - 0.62) / 0.38;
         }
@@ -367,6 +376,44 @@ mod tests {
         let sink = t.step(ride([0.85; 4], FLOOD | SINK, level));
         assert!(dry.lift > 0. && sink.lift < 0.);
         assert_eq!(t.step(ride([0.85; 4], 0, level)).bail, level);
+    }
+    #[test]
+    fn a_submerged_boat_clears_the_floor_and_returns_to_a_stable_draft() {
+        // Integrate the vertical part of the stock floatBoat profile.
+        // This is a model of an unoccupied boat, not the client steering path.
+        fn settle(water: i32, switches: u8, inverted: bool, flowing: bool) -> f32 {
+            let mut t = Trim {
+                inverted,
+                ..Trim::default()
+            };
+            let (mut depth, mut speed) = (2.89, 0.);
+            for _ in 0..240 {
+                let mut c = ride([depth; 4], switches, water);
+                c.velocity[1] = speed;
+                let r = t.step(c);
+                speed += r.lift.clamp(-0.055, 0.055);
+                if depth > 0.5625 && flowing {
+                    speed -= 0.0007;
+                } else {
+                    let submerged = if depth > 0.5625 { 0.01 } else { depth / 0.5625 };
+                    speed = (speed - 0.04 + submerged * (0.04 / 0.65)) * 0.75;
+                }
+                depth = (depth - speed).min(2.89);
+                if depth >= 2.89 {
+                    speed = 0.;
+                }
+                assert!(depth > 0., "flight from a still pool");
+            }
+            depth
+        }
+        for flowing in [false, true] {
+            let empty = settle(0, ROCK, false, flowing);
+            let loaded = settle(CAPACITY, FLOOD, false, flowing);
+            assert!((0.15..0.38).contains(&empty));
+            assert!(loaded > empty && loaded < 0.47);
+            assert!(settle(0, CAPSIZE, true, flowing) < empty);
+            assert_eq!(settle(CAPACITY, FLOOD | SINK, false, flowing), 2.89);
+        }
     }
     #[test]
     fn crossing_currents_steer_a_moving_hull_without_capsizing_in_calm_water() {
