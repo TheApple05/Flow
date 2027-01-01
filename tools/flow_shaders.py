@@ -47,7 +47,9 @@ def compose(out):
         depth = name not in {"surface", "inland", "drift"}
         header = section("PRELUDE_TYPES")
         if depth:
-            header += section("SURFACE_PRELUDE") + section("SCENE_DEPTH_PRELUDE")
+            header += section("SURFACE_PRELUDE")
+        if depth or name == "inland":
+            header += section("SCENE_DEPTH_PRELUDE")
         if name == "lagoon":
             header += f"@group(2) @binding({binding}) var<storage, read> cove: array<vec4<f32>>;\n"
         if name == "inland":

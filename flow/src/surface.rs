@@ -184,7 +184,13 @@ pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
 fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> String {
     let mut options = settings(client, host);
     let message = match cmd.literals.as_slice() {
-        [_, s] if s == "terrain" => return crate::terrain::report(),
+        [_, s] if s == "terrain" => {
+            let [inland, simple] = client.scene.submitted;
+            return format!(
+                "{} inland={inland} simple={simple}",
+                crate::terrain::report()
+            );
+        }
         [_, s] if s == "export" || s == "import" => {
             return controls::share(client, host, s == "export");
         }
@@ -581,6 +587,7 @@ struct WaterScene {
     foam: Vec<[f64; 3]>,
     ripples: Vec<Ripple>,
     highlights: Vec<PipelineQuad>,
+    submitted: [usize; 2],
     material_eye: Option<[f64; 3]>,
     caustics: Vec<PipelineQuad>,
     crests: Vec<WorldQuad>,
@@ -1843,6 +1850,7 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
         ..
     } = &mut *client;
     scene.eye = e.view.camera;
+    scene.submitted = [0; 2];
     if scene.style == 0
         || (scene.ripples.is_empty() && (scene.patches.is_empty() || pipeline.is_none()))
     {
@@ -1872,18 +1880,22 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
             let sky = [
                 scene.sun,
                 scene.storm,
-                f32::from(scene.options.enabled("refraction")),
+                // Keep these per-view switches out of the per-corner UVs.
+                f32::from(
+                    u8::from(scene.options.enabled("refraction"))
+                        + 2 * u8::from(scene.options.enabled("depth"))
+                        + 4 * u8::from(scene.options.enabled("transparency")),
+                ),
                 f32::from(scene.options.enabled("ripples")),
             ];
             let enhanced = inland
                 .filter(|_| scene.options.enabled("optics"))
                 .and_then(|new| scene.banks.prepare(e, new, scene.origin, scene.side, sky));
-            if enhanced.is_none_or(|new| {
-                e.draw
-                    .pipeline_quads(new, &scene.highlights[..count])
-                    .is_err()
-            }) {
-                let _ = e.draw.pipeline_quads(handle, &scene.highlights[..count]);
+            let batch = &scene.highlights[..count];
+            if enhanced.is_some_and(|new| e.draw.pipeline_quads(new, batch).is_ok()) {
+                scene.submitted[0] = count;
+            } else if e.draw.pipeline_quads(handle, batch).is_ok() {
+                scene.submitted[1] = count;
             }
             scene.draw_drift(e, *drift_pipeline, partial);
         }

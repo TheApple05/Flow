@@ -71,6 +71,25 @@ fn submerged(p:vec2<f32>,level:f32,base:vec3<f32>)->vec3<f32> {
 fn bed_clearance(p:vec3<f32>)->f32 {
     return clamp(p.y-riverbed(p.xz).x,0.12,10.0);
 }
+// A wetting surface rises at the wall, tipping its normal toward the
+// pool. Check only the two nearest faces of this block. An internal seam
+// between two open water columns cannot bend the reflection.
+fn rim_slope(p:vec3<f32>, detail:f32) -> vec2<f32> {
+    let f=fract(p.xz);
+    let d=min(f,1.0-f);
+    let ds=select(vec2<f32>(-1.0),vec2<f32>(1.0),f>vec2<f32>(0.5));
+    var slope=vec2<f32>(0.0);
+    for(var k=0;k<2;k++) {
+        if d[k]>=0.115 {continue;}
+        var next=floor(p.xz)+0.5;
+        next[k]+=ds[k];
+        let wall=riverbed(next).x;
+        let contact=smoothstep(-0.055,0.06,wall-p.y);
+        let lip=1.0-d[k]*(1.0/0.115);
+        slope[k]=-ds[k]*0.58*lip*lip*contact;
+    }
+    return slope*detail;
+}
 fn water_depth(p:vec3<f32>)->f32 {
     let cell=vec3<f32>(floor(p.x-0.5)+0.5,p.y,floor(p.z-0.5)+0.5);
     let f=fract(p.xz-0.5);
@@ -325,6 +344,10 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         // Preserve vertical walls, curls and perched curtains.
         let free=smoothstep(0.45,0.91,geom.y)*(1.0-smoothstep(2.0,4.0,point.y));
         face=mix(geom,soft,free);
+        if free*detail>0.04 {
+            let slope=rim_slope(point,free*detail);
+            face+=vec3<f32>(slope.x,0.0,slope.y);
+        }
     }
     let normal=normalize(face+vec3<f32>(ripples.x,0.0,ripples.y)*perturb);
     let ray=reflect(-eye,normal);

@@ -11,6 +11,27 @@ fn bank_color(t:f32) -> vec3<f32> {
     let rgb=vec3<f32>(vec3<u32>(n>>16u,(n>>8u)&255u,n&255u))/255.0;
     return rgb*rgb;
 }
+// A wetting surface rises at the wall, tipping its normal toward the
+// pool. Check only the two nearest faces of this block. An internal seam
+// between two open water columns cannot bend the reflection.
+fn rim_slope(p:vec3<f32>, detail:f32) -> vec2<f32> {
+    let f=fract(p.xz);
+    let d=min(f,1.0-f);
+    let ds=select(vec2<f32>(-1.0),vec2<f32>(1.0),f>vec2<f32>(0.5));
+    var slope=vec2<f32>(0.0);
+    for(var k=0;k<2;k++) {
+        if d[k]>=0.115 {continue;}
+        var next=floor(p.xz)+0.5;
+        next[k]+=ds[k];
+        let idx=bank_cell(next);
+        if idx<0 || banks[idx+1].z>0.0 {continue;}
+        let wall=banks[idx].x;
+        let contact=smoothstep(-0.055,0.06,wall-p.y);
+        let lip=1.0-d[k]*(1.0/0.115);
+        slope[k]=-ds[k]*0.58*lip*lip*contact;
+    }
+    return slope*detail;
+}
 fn river_mirror(pos:vec3<f32>, ray:vec3<f32>, daylight:vec3<f32>, sky:vec3<f32>) -> vec3<f32> {
     var dist=0.61;
     for(var n=0;n<9;n=n+1) {
@@ -46,7 +67,14 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let plane=cross(dpdx(input.position),dpdy(input.position));
     let geom=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
     let up=select(geom,-geom,geom.y<0.0);
-    let eye=normalize(frame.eye-input.position);
+    let dir=frame.eye-input.position;
+    let eye=normalize(dir);
+    let opaque=pipeline_scene_distance(input);
+    let path=max(0.0,opaque-length(dir));
+    let options=u32(banks[1].z);
+    let refraction=(options&1u)!=0u;
+    let depth_fade=(options&2u)!=0u;
+    let transparent=(options&4u)!=0u;
     let thunder=clamp(banks[1].y,0.0,1.0);
     let angle=banks[1].x*6.2831853;
     let sun=normalize(vec3<f32>(cos(angle),sin(angle),-0.115));
@@ -71,28 +99,52 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let ripple=sin(dot(p,vec2<f32>(-510.0,357.0))+1.6*bow+t*5.22);
     let micro=vec2<f32>(0.7*shear+0.53*ripple+cos(drift),0.78*bow+0.49*ripple+sin(wind));
     let agitation=roughness*(0.014+0.022*open+0.035*thunder)+0.11*impact;
-    let normal=normalize(up+vec3<f32>(micro.x,0.0,micro.y)*agitation*detail*banks[1].w);
+    var slope=micro*agitation*detail*banks[1].w;
+    if !voxel && detail>0.04 && up.y>0.68 {
+        slope+=rim_slope(position,detail);
+    }
+    let normal=normalize(up+vec3<f32>(slope.x,0.0,slope.y));
     let cosine=clamp(abs(dot(normal,eye)),0.0,1.0);
     let reflected=reflect(-eye,normal);
     let fresnel=0.022+0.978*pow(1.0-cosine,5.0);
     let zenith=mix(vec3<f32>(0.009,0.021,0.06),vec3<f32>(0.085,0.32,0.65),lit);
     let horizon=mix(vec3<f32>(0.047,0.079,0.13),vec3<f32>(0.67,0.84,0.91),lit)
         +dusk*vec3<f32>(0.79,0.23,0.071)*max(0.0,dot(reflected,sun));
-    let sky=mix(horizon,zenith,smoothstep(-0.06,0.89,reflected.y));
+    let dome=mix(horizon,zenith,smoothstep(-0.06,0.89,reflected.y));
+    // The moving cover uses world coordinates, so panning the survey
+    // window does not slide the reflected sky across a still pond.
+    let cloud=uv+reflected.xz*80.0/max(0.06,reflected.y)-vec2<f32>(0.49*t,0.0);
+    let tile=floor(cloud/8.0);
+    let cover=cos(dot(tile,vec2<f32>(1.0,2.0))*0.19634954)
+             +0.69*sin(dot(tile,vec2<f32>(-3.0,1.0))*0.19634954);
+    let clouds=smoothstep(0.5,1.22,cover)*lit*detail*smoothstep(0.035,0.32,reflected.y);
+    let sky=mix(dome,vec3<f32>(0.91,0.95,1.0),0.48*clouds);
     let weather=mix(vec3<f32>(1.0),vec3<f32>(0.35,0.43,0.52),thunder);
     let daylight=mix(vec3<f32>(0.061,0.093,0.17),vec3<f32>(1.0),lit)*weather;
     let glare=pow(max(0.0,dot(reflected,sun)),select(154.0,289.0,real))*(1.0-thunder)*shadow;
     let mirror=river_mirror(position,reflected,daylight,weather*sky)
         +glare*vec3<f32>(1.61,1.31,0.76)*(0.71+detail);
     let refracted=refract(-eye,normal,0.751);
-    let next=bank_cell(position.xz+refracted.xz*min(depth,6.0)*banks[1].z);
-    let destination=banks[select(home,next,next>=0)];
-    let through=exp(-min(depth,24.0)*vec3<f32>(0.46,0.141,0.086))*(1.0-turbidity);
-    let dark=mix(vec3<f32>(0.034,0.28,0.23),vec3<f32>(0.002,0.029,0.096),smoothstep(2.0,15.0,depth));
+    // A shallow ray often meets the side of a step before reaching
+    // the bottom of its column. Use the actual opaque hit as an upper
+    // bound and limit the path through a clear water column by Snell's law.
+    let column=depth/max(0.15,-refracted.y);
+    let distance_in_water=select(0.0,min(path,min(column,32.0)),depth_fade);
+    let next=bank_cell(position.xz+refracted.xz*min(distance_in_water,8.0));
+    let destination=banks[select(home,next,refraction && next>=0)];
+    let through=exp(-distance_in_water*vec3<f32>(0.58,0.169,0.089))*(1.0-turbidity);
+    let dark=mix(vec3<f32>(0.025,0.32,0.29),vec3<f32>(0.002,0.029,0.096),smoothstep(2.0,15.0,distance_in_water));
     let blue=mix(dark,input.color.rgb,0.39+0.48*turbidity);
     let glow=vec3<f32>(1.0,0.52,0.17)*bottom.w*bottom.w;
     let water=(blue+bank_color(destination.y)*through*0.42)*(daylight*(0.23+0.75*bottom.z)+glow);
-    let silver=clamp(0.055+fresnel+0.079*thunder,0.0,1.0);
+    // Reflected light arrives before transmission. Dividing its weight
+    // by the final opacity keeps the bank and horizon visible at grazing
+    // angles even when the bed remains visible looking down.
+    let scattered=1.0-dot(through,vec3<f32>(0.28,0.53,0.19));
+    let haze=clamp(0.17+0.79*scattered+0.09*thunder,0.0,1.0);
+    let opacity=mix(haze,1.0,fresnel);
+    let glint=clamp(0.35*glare,0.0,1.0);
+    let silver=clamp((fresnel+glint)/opacity,0.0,1.0);
     var color=mix(water,mirror,silver);
     if eye.y<0.0 {
         let total=1.0-smoothstep(0.62,0.72,cosine);
@@ -102,12 +154,15 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let lace=0.17*shear+0.11*bow+0.12*ripple+0.078*sin(wind*11.0+3.12*bow);
     let foam=select(0.0,smoothstep(0.52,1.06,0.94*impact+0.68*crest+lace*detail*max(roughness,impact)),foam_enabled);
     color=mix(color,vec3<f32>(0.76,0.91,0.95)*(daylight+glow),foam);
-    let alpha=clamp(0.36+0.46*open+0.42*silver+0.44*foam+0.36*turbidity,0.0,1.0);
+    let alpha=select(1.0,clamp(opacity+0.52*foam+glint,0.0,1.0),transparent);
     // The low-cost fallback receives three discrete rings of alpha. The
     // bank buffer lets us replace them with a continuous per-pixel blend.
     let edges=min(position.xz, vec2<f32>(banks[0].w)-position.xz);
     let margin=min(edges.x,edges.y);
     let ring=clamp(floor(margin),1.0,3.0)/3.0;
     let weight=smoothstep(1.0,4.0,margin);
-    return vec4<f32>(color,alpha*min(1.0,input.color.a/ring)*weight);
+    // The base tint already includes its own alpha. Remove just that
+    // factor, then apply the true optical opacity once in this pass.
+    let tint=select(1.0,clamp((153.0+60.0*turbidity+42.0*min(1.0,depth*0.12))/255.0,0.6,1.0),transparent);
+    return vec4<f32>(color,alpha*min(1.0,input.color.a/(ring*tint))*weight);
 }

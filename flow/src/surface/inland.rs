@@ -18,6 +18,9 @@ pub(super) fn register(e: &mut RegisterRenderPipelinesEvent<'_>) {
             PipelineBlend::Translucent,
             WorldDepth::Tested,
         )
+        // Sample the opaque bed at this pixel. Leave depth untouched so
+        // the original translucency and submerged entities remain visible.
+        .reads_scene_depth()
         .reads_buffer("banks", SIZE)
         .optional(),
     );
