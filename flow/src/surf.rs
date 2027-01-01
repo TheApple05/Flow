@@ -8,7 +8,6 @@ pub const H: usize = 40;
 pub const N: usize = W * H;
 pub const UNIT: i32 = 4096;
 pub const DT: f32 = 0.05;
-const G: f32 = 9.81;
 pub const MAX_AIR: usize = 1024;
 const MAX_DEPTH: i32 = 32 * UNIT;
 pub const MAX_BED: i32 = 10;
@@ -99,6 +98,7 @@ pub struct Ledger {
 }
 #[derive(Clone)]
 pub struct Pool {
+    pub tuning: crate::forcing::Tuning,
     pub cell: Vec<Column>,
     pub air: Vec<Drop>,
     pub flow: Ledger,
@@ -124,6 +124,7 @@ impl Pool {
     pub fn new(cell: Vec<Column>) -> Self {
         assert_eq!(cell.len(), N);
         Self {
+            tuning: Default::default(),
             flow: Ledger {
                 start: cell
                     .iter()
@@ -233,16 +234,23 @@ impl Pool {
 
     // All accelerations see the SAME water surface. Using the rise just
     // produced by another face here creates a growing checkerboard wave.
-    fn predict(&mut self, i: usize, j: usize, dir: usize) {
+    fn predict(&mut self, i: usize, j: usize, dir: usize, breeze: f32) {
         let a = self.cell[i];
         let b = self.cell[j];
         let sill = a.bed.max(b.bed) as f32;
         let da = (a.altitude() - sill).max(0.);
         let db = (b.altitude() - sill).max(0.);
         let wet = da.max(db).min(8.);
-        let resistance = 1.004 + 0.021 / (1. + wet * 4.) + 0.008 * a.q[dir].abs() / wet.max(0.25);
-        self.cell[i].q[dir] =
-            ((a.q[dir] + DT * G * wet * (da - db)) / resistance).clamp(-wet * 5., wet * 5.);
+        let drag = 0.004 + 0.021 / (1. + wet * 4.) + 0.008 * a.q[dir].abs() / wet.max(0.25);
+        let resistance = 1. + self.tuning.viscosity as f32 * 0.01 * drag;
+        let wind = if a.film.roof == 0 && b.film.roof == 0 {
+            breeze * breeze.abs() * 0.0018 * wet.min(1.)
+        } else {
+            0.
+        };
+        self.cell[i].q[dir] = ((a.q[dir] + DT * (self.tuning.gravity() * wet * (da - db) + wind))
+            / resistance)
+            .clamp(-wet * 5., wet * 5.);
     }
     // Advect a single donor's composition in the same transaction as water.
     // Never take a neighbor's whole column on the strength of a dry face.
@@ -263,12 +271,14 @@ impl Pool {
         self.cell[i].q[dir] = q.clamp(-max_q, max_q);
     }
     fn edges(&mut self) {
+        let wind = self.tuning.wind(self.step, self.rain);
+        self.force();
         for i in 0..N {
             if i % W != W - 1 {
-                self.predict(i, i + 1, 0);
+                self.predict(i, i + 1, 0, wind[0]);
             }
             if i < N - W {
-                self.predict(i, i + W, 1);
+                self.predict(i, i + W, 1, wind[1]);
             }
         }
         // Alternating sweep order avoids systematic left/right bias.
@@ -285,17 +295,24 @@ impl Pool {
         if !self.ocean {
             return;
         }
-        let t = self.step as f32 * DT;
+        let t = (self.step % 720000) as f32 * DT;
+        let tide = (self.step % 12000) as f32 * std::f32::consts::TAU / 12000.;
+        let sea = tide.sin() * self.tuning.tidecm as f32 * 0.01;
+        let wind_speed = wind[0].hypot(wind[1]);
+        let limit = self.tuning.wavecm as f32 * 0.01;
+        let surge = (-wind[1] * wind_speed * 0.0042).clamp(-0.92, 1.18);
         for x in 0..W {
             let c = &mut self.cell[N - W + x];
             if c.bed >= 2 {
                 continue;
             }
             let px = x as f32;
-            let target = self.swell
+            let wave = self.swell
+                * (1. + wind_speed * 0.072)
                 * ((t * 1.61 + px * 0.074).sin() * 0.78
                     + (t * 2.55 - px * 0.186).sin() * 0.31
                     + (t * 0.83 + px * 0.16).sin() * 0.27);
+            let target = sea + (wave + surge).clamp(-limit, limit);
             let difference = ((target - c.altitude()) * UNIT as f32 * 0.55).round() as i32;
             if difference > 0 {
                 let n = difference.min(UNIT);
@@ -318,7 +335,7 @@ impl Pool {
         ((x ^ (x >> 16)) >> 8) as f32 / 16777216.
     }
     pub fn disturb(&mut self, index: usize, speed: f32, direction: [f32; 2]) {
-        let amp = speed.clamp(0., 4.);
+        let amp = (speed * self.tuning.impact as f32 * 0.01).clamp(0., 4.);
         let c = &mut self.cell[index];
         if c.mass == 0 {
             return;
@@ -412,18 +429,46 @@ impl Pool {
     }
     fn fall(&mut self) {
         if let Some([x, y, z]) = self.feed {
-            for lane in 0..LANES {
-                if self.air.len() >= MAX_AIR {
-                    break;
+            let rate = self.tuning.discharge as i32;
+            let period = match rate {
+                1..=4 => 6,
+                5..=14 => 3,
+                _ => 1,
+            };
+            if !self.step.is_multiple_of(period) {
+                return;
+            }
+            let supply = rate * period as i32;
+            let wide = rate >= 355;
+            let outer = if wide { supply * 90 / 885 } else { 0 };
+            let middle = if wide {
+                supply * 235 / 885
+            } else if rate >= 85 {
+                supply / 4
+            } else {
+                0
+            };
+            let weights = [outer, middle, supply - 2 * (outer + middle), middle, outer];
+            let drive = (rate as f32 / 885.).sqrt().clamp(0.11, 1.7);
+            let count = weights.iter().filter(|&&n| n > 0).count();
+            if self.air.len() + count > MAX_AIR {
+                return;
+            }
+            for (lane, n) in weights.into_iter().enumerate() {
+                if n == 0 {
+                    continue;
                 }
                 let u = lane as f32 - 2.;
-                let pos = [x as f32 + 0.5 + u * 1.13, y as f32, z as f32 + 0.5];
-                let v = [
-                    u * 0.162 + 0.07 * (self.step as f32 * 0.043 + u).sin(),
-                    -1.,
-                    1.48 + 0.18 * (self.step as f32 * 0.053 + u * 0.7).sin(),
+                let pos = [
+                    x as f32 + 0.5 + u * 1.13 * drive.min(1.17),
+                    y as f32,
+                    z as f32 + 0.5,
                 ];
-                let n = if lane == 0 || lane == 4 { 90 } else { 235 };
+                let v = [
+                    drive * (u * 0.162 + 0.07 * ((self.step % 720000) as f32 * 0.043 + u).sin()),
+                    -1.,
+                    drive * (1.48 + 0.18 * ((self.step % 720000) as f32 * 0.053 + u * 0.7).sin()),
+                ];
                 self.flow.supplied += i64::from(n);
                 self.air.push(Drop {
                     mix: Blend::spring(),
@@ -440,10 +485,19 @@ impl Pool {
 
     // Substep long ballistic trajectories so a drop cannot tunnel through a shelf.
     fn fly(&mut self, mut solid: impl FnMut([i32; 3]) -> bool) {
+        let wind = self.tuning.wind(self.step, self.rain);
         let mut count = self.air.len();
         while count > 0 {
             count -= 1;
             let mut d = self.air[count];
+            // Smaller drops turn into the wind more quickly. Preserve the
+            // calm-air trajectory when the patch has no crosswind.
+            if wind != [0.; 2] {
+                let response = DT * (0.04 + 0.82 / (d.mass as f32).sqrt());
+                for (axis, w) in [(0, wind[0]), (2, wind[1])] {
+                    d.v[axis] += (w - d.v[axis]) * response;
+                }
+            }
             d.age = (d.age + 1).min(255);
             let speed = d.v.into_iter().map(f32::abs).fold(0., f32::max);
             let steps = (speed * DT * 2.).ceil().clamp(1., 18.) as u32;
@@ -451,7 +505,7 @@ impl Pool {
             let mut landed = None;
             for _ in 0..steps {
                 let before = d.pos;
-                d.v[1] -= G * dt;
+                d.v[1] -= self.tuning.gravity() * dt;
                 for k in 0..3 {
                     d.pos[k] += d.v[k] * dt;
                 }
@@ -581,7 +635,7 @@ impl Pool {
             };
             let slope = cell.altitude() - self.cell[j].altitude();
             let collision = self.cell[j].bed as f32 >= cell.altitude();
-            let shallow = speed / (G * depth).sqrt();
+            let shallow = speed / (self.tuning.gravity() * depth).sqrt();
             if (shallow > 0.52 && slope > 0.115) || collision {
                 self.cell[i].foam = (cell.foam + 0.065 * speed).min(1.);
                 if self.hash(i) < (0.06 * speed).min(0.3) {
@@ -731,6 +785,65 @@ mod tests {
         assert_eq!(p.flow.landed, 1);
         assert!(p.cell[44..46].iter().any(|c| c.mass > UNIT));
         assert_eq!(p.error(), 0);
+    }
+    #[test]
+    fn discharge_controls_real_volume_and_the_number_of_threads() {
+        for (rate, lanes) in [
+            (1, 1),
+            (14, 1),
+            (84, 1),
+            (85, 3),
+            (354, 3),
+            (355, 5),
+            (885, 5),
+            (4096, 5),
+        ] {
+            let mut p = tank(3);
+            p.feed = Some([16, 112, 1]);
+            p.tuning.discharge = rate;
+            for _ in 0..30 {
+                p.tick();
+            }
+            let mouths = p
+                .air
+                .iter()
+                .filter(|d| d.lane != FREE && d.age == 1)
+                .count();
+            assert_eq!(mouths, lanes);
+            assert_eq!(p.flow.supplied, i64::from(rate) * 30);
+            assert_eq!(p.error(), 0);
+            assert!(p.air.iter().all(|d| d.fresh == d.mass && d.mass <= UNIT));
+        }
+    }
+    #[test]
+    fn wind_bends_a_thin_fall_and_gravity_changes_arrival_time() {
+        let path = |gravity, windx| {
+            let mut p = tank(3);
+            p.tuning.discharge = 54;
+            p.tuning.gravity = gravity;
+            p.tuning.windx = windx;
+            p.feed = Some([16, 112, 1]);
+            for _ in 0..190 {
+                p.tick();
+                if p.flow.impacts > 0 {
+                    assert_eq!(p.error(), 0);
+                    println!(
+                        "gravity={gravity} windx={windx} arrival={} impact={:.4?} supplied={} stored={}",
+                        p.step,
+                        p.impact,
+                        p.flow.supplied,
+                        p.stored()
+                    );
+                    return (p.impact[0], p.step);
+                }
+            }
+            panic!("jet never landed")
+        };
+        let still = path(100, 0);
+        let east = path(100, 70);
+        let west = path(100, -70);
+        assert!(east.0 > still.0 + 2. && west.0 < still.0 - 2.);
+        assert!(path(150, 0).1 < still.1 && path(40, 0).1 > still.1);
     }
     #[test]
     fn redirected_rainfall_and_surf_balance_while_water_is_airborne() {

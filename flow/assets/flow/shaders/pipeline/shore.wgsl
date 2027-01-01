@@ -112,8 +112,9 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         // speed. The footprint of a transverse eddy stretches as it falls.
         let height=max(3.0,info.z*176.0);
         let down=max(0.0,height-p.y*4.0);
-        let speed=sqrt(1.0+19.62*down);
-        let along=(speed-1.0)*(1.0/9.81)-t;
+        let gravity=9.81*clamp(1.5*info.x,0.4,1.5);
+        let speed=sqrt(1.0+2.0*gravity*down);
+        let along=(speed-1.0)/gravity-t;
         let u=smoothstep(0.0,1.0,down/height);
         let side=p.x-2.5;
         let density=cove_noise(vec2<f32>(p.x*1.38,along*4.2));
@@ -141,7 +142,7 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let col=mix(body*light,mist,white)*shade + 0.44*glint*light;
         let coverage=0.39*thickness+0.44*broken+0.17*fold;
         let mask=smoothstep(0.08+0.36*edge+0.065*u,0.42+0.39*edge,coverage);
-        let opacity=clamp((0.48*core+0.28*white+0.24*thickness)*mask,0.0,0.97);
+        let opacity=clamp((0.48*core+0.28*white+0.24*thickness)*mask*(0.48+info.y),0.0,0.97);
         if opacity<0.022 { discard; }
         return PipelineSurface(vec4<f32>(col,opacity),input.position);
     }

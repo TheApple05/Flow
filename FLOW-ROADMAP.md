@@ -109,6 +109,8 @@ Finish the interactions together in Cascade Cove. Repeat them in the connected s
 
 ### Motion and environment
 
+The [isolated drop and impulse checks](flow-proof/cove/forcing.md) measured landings under gravity and crosswind, volume at eight supply rates, wave propagation and restart behavior. The [showcase controls](FLOW-SHOWCASE.md#change-a-waterfall) are available on the development branch. Repeat the comparisons in play and on both clients.
+
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |
 | [05 Character](Flow.md#05-a-place-has-a-history) | Open | Recognize creek, lake, swamp, river, fall and ocean from movement alone. Watch a gust pass, a sheltered surface settle completely and a muddy river clear. |

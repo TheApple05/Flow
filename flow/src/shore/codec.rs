@@ -7,8 +7,9 @@ use crate::surf::{
 };
 use std::collections::BTreeSet;
 
-const SAVE: &[u8] = b"FCS\x03";
-const WIRE: &[u8] = b"FCV\x04";
+const SAVE: &[u8] = b"FCS\x04";
+const WIRE: &[u8] = b"FCV\x05";
+const PULL: [i16; 8] = [40, 55, 70, 85, 100, 115, 130, 150];
 const TILE: usize = 4;
 pub(super) const SWATCHES: usize = (W / TILE) * (H / TILE);
 pub(super) const TEMPERATURES: usize = SWATCHES / 4;
@@ -71,7 +72,7 @@ macro_rules! put {
 
 pub(super) fn save(s: &Shore) -> Vec<u8> {
     let p = &s.pool;
-    let mut out = Vec::with_capacity(65536);
+    let mut out = Vec::with_capacity(256 + N * 94 + p.air.len() * 71 + p.held.len() * 46);
     out.extend_from_slice(SAVE);
     for x in s.origin {
         put!(out, x);
@@ -163,16 +164,22 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
             put!(out, x);
         }
     }
+    for n in p.tuning.words() {
+        put!(out, n);
+    }
     out
 }
 
 pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     let legacy = bytes.starts_with(b"FCS\x01");
-    let chemistry = bytes.starts_with(SAVE);
+    let tuned = bytes.starts_with(SAVE);
+    let chemistry = tuned || bytes.starts_with(b"FCS\x03");
     let magic: &[u8] = if legacy {
         b"FCS\x01"
-    } else if chemistry {
+    } else if tuned {
         SAVE
+    } else if chemistry {
+        b"FCS\x03"
     } else {
         b"FCS\x02"
     };
@@ -293,6 +300,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
         held.push((i, n, f, Blend::default()));
     }
     let pool = Pool {
+        tuning: Default::default(),
         cell,
         air,
         flow,
@@ -365,6 +373,13 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
             c.mix.mud = mud;
         }
     }
+    if tuned {
+        let mut w = [0; crate::forcing::WORDS];
+        for n in &mut w {
+            *n = r.i16()?;
+        }
+        s.pool.tuning = crate::forcing::Tuning::read(w)?;
+    }
     (r.0.is_empty() && s.pool.error() == 0).then_some(s)
 }
 
@@ -397,6 +412,8 @@ pub(super) struct Picture {
     pub celsius: [f32; TEMPERATURES],
     pub air: Vec<Bead>,
     pub mouth: Option<[f32; 3]>,
+    pub gravity: f32,
+    pub discharge: u8,
     pub impact: Option<[f32; 3]>,
 }
 
@@ -405,7 +422,8 @@ pub(super) struct Picture {
 // Never use this display estimate for transfers or the conservation ledger.
 fn motion(d: &Drop) -> u16 {
     if d.lane != FREE {
-        return u16::from(d.lane) << 8 | d.age.min(255) as u16;
+        let diameter = ((d.mass as f32 / 235.).sqrt() * 8.).round().clamp(1., 15.) as u16;
+        return diameter << 11 | u16::from(d.lane) << 8 | d.age.min(255);
     }
     let [x, y, z] = d.v;
     let side = |v: f32| (v.round() + 8.).clamp(0., 15.) as u16;
@@ -460,10 +478,22 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
         put!(out, x);
     }
     put!(out, p.step, p.feed.is_some() as u8);
-    if let Some(feed) = p.feed {
-        for x in feed {
-            put!(out, x as u8);
-        }
+    if let Some([x, y, z]) = p.feed {
+        // X and Z span only 32 and 40 columns. Use the spare bits for
+        // approximate gravity and flow without dropping any flight samples.
+        let g = PULL
+            .iter()
+            .enumerate()
+            .min_by_key(|(_, v)| v.abs_diff(p.tuning.gravity))
+            .unwrap()
+            .0 as u8;
+        let rate = match p.tuning.discharge {
+            1..=14 => 0,
+            15..=84 => 1,
+            85..=354 => 2,
+            _ => 3,
+        };
+        put!(out, x as u8 | g << 5, y as u8, z as u8 | rate << 6);
     }
     let hit = p.feed.is_some() && p.flow.impacts > 0;
     put!(out, hit as u8);
@@ -533,21 +563,37 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
 
 pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     let old = bytes.starts_with(b"FCV\x02");
-    let colored = bytes.starts_with(WIRE);
+    let jets = bytes.starts_with(WIRE);
+    let colored = jets || bytes.starts_with(b"FCV\x04");
     let prefix: &[u8] = if old {
         b"FCV\x02"
-    } else if colored {
+    } else if jets {
         WIRE
+    } else if colored {
+        b"FCV\x04"
     } else {
         b"FCV\x03"
     };
     let mut r = Read(bytes.strip_prefix(prefix)?);
     let origin = r.position()?;
     let step = r.u64()?;
+    let mut gravity = 1.;
+    let mut discharge = 3;
     let mouth = if r.bit()? {
-        let x = r.count8(W - 1)?;
+        let x = r.u8()?;
         let y = r.count8(176)?;
-        let z = r.count8(H - 1)?;
+        let z = r.u8()?;
+        let (x, z) = if jets {
+            gravity = PULL[(x >> 5) as usize] as f32 * 0.01;
+            discharge = z >> 6;
+            (x & 31, z & 63)
+        } else {
+            (x, z)
+        };
+        if x as usize >= W || z as usize >= H {
+            return None;
+        }
+        let (x, z) = (x as f32, z as f32);
         Some([x + 0.5, y, z + 0.5])
     } else {
         None
@@ -619,11 +665,12 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
                 ],
             )
         } else {
-            let lane = (v >> 8) as u8;
+            let lane = (v >> 8) as u8 & if jets { 7 } else { 255 };
+            let width = if jets { (v >> 11) as u8 } else { 8 };
             if lane as usize >= LANES && !(old && lane == FREE) {
                 return None;
             }
-            (v & 255, lane, 0, [0.; 3])
+            (v & 255, lane, if lane == FREE { 0 } else { width }, [0.; 3])
         };
         air.push(Bead {
             pos,
@@ -654,6 +701,8 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         celsius,
         air,
         mouth,
+        gravity,
+        discharge,
         impact,
     })
 }
@@ -693,6 +742,11 @@ mod tests {
         s.pool.cell[12].mix.mud = 0.32;
         s.pool.cell[12].mix.pollution = 0.5;
         let mut old = save(&s);
+        old.truncate(old.len() - crate::forcing::WORDS * 2);
+        old[3] = 3;
+        let v3 = restore(&old).unwrap();
+        assert_eq!(v3.pool.cell[12].mix.pollution, 0.5);
+        assert_eq!(v3.pool.tuning, Default::default());
         let records = N + s.pool.air.len() + s.pool.held.len();
         old.truncate(old.len() - records * 9 * 4);
         old[3] = 2;
@@ -714,13 +768,15 @@ mod tests {
         assert_eq!(next.pool.cell[0].film.vapor, 5);
         assert_eq!(next.pool.cell[12].mix.pollution, 0.5);
         let mut corrupted = save(&s);
-        let end = corrupted.len();
-        corrupted[end - 4..].copy_from_slice(&f32::NAN.to_le_bytes());
+        let end = corrupted.len() - crate::forcing::WORDS * 2;
+        corrupted[end - 4..end].copy_from_slice(&f32::NAN.to_le_bytes());
         assert!(restore(&corrupted).is_none());
     }
     #[test]
     fn save_keeps_the_next_step_identical_mid_flight() {
         let mut a = running();
+        a.pool.tuning.set("discharge", 741).unwrap();
+        a.pool.tuning.start("vortex", W * 18, 7, 124, 50).unwrap();
         a.pool.flow.rain += 15;
         a.pool.cell[3].film.groundwater = 7;
         a.pool.cell[4].film.snow = 8;
@@ -761,6 +817,29 @@ mod tests {
         assert!((pic.cells[1].frost - 2. / 3.).abs() < 0.001);
     }
     #[test]
+    fn thin_and_powerful_falls_use_the_same_packet_shape() {
+        let mut s = running();
+        s.pool.tuning.gravity = 130;
+        s.pool.tuning.discharge = 12;
+        let a = snapshot(&s);
+        let thin = picture(&a).unwrap();
+        assert_eq!(thin.discharge, 0);
+        assert!((thin.gravity - 1.3).abs() < 1e-5);
+        assert_eq!(thin.mouth, Some([16.5, 112., 1.5]));
+        s.pool.tuning.discharge = 2801;
+        let b = snapshot(&s);
+        let thick = picture(&b).unwrap();
+        assert_eq!(thick.discharge, 3);
+        assert_eq!(a.len(), b.len());
+        assert!(
+            thick
+                .air
+                .iter()
+                .filter(|d| d.lane != FREE)
+                .all(|d| (1..=15).contains(&d.jet))
+        );
+    }
+    #[test]
     fn glass_thin_films_cannot_hide_a_deep_pool_in_the_color_plane() {
         let mut state = running();
         for row in 0..TILE {
@@ -780,6 +859,18 @@ mod tests {
         let colors = image.color;
         assert_eq!(colors[0], [0., 1. / 15., 0., 10. / 15.]);
         assert_eq!(image.celsius[0], 15.);
+        // Historical packets have no diameter class or rate bands.
+        bytes[25] &= 31;
+        bytes[27] &= 63;
+        let base = 35 + N * 7 + N / 2 + 2;
+        for j in 0..state.pool.air.len() {
+            let b = &mut bytes[base + j * 8 + 7];
+            if *b & 128 == 0 {
+                *b &= 7;
+            }
+        }
+        bytes[3] = 4;
+        assert_eq!(picture(&bytes).unwrap().color, colors);
         bytes.truncate(bytes.len() - COLOR_BYTES);
         bytes[3] = 3;
         let old = picture(&bytes).unwrap();

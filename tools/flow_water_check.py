@@ -24,7 +24,7 @@ def read(data):
         return range(n)
 
     magic, *origin = take("4s3i")
-    require(magic in (b"FCS\x01", b"FCS\x02", b"FCS\x03"), "unrecognized shore save")
+    require(magic in (b"FCS\x01", b"FCS\x02", b"FCS\x03", b"FCS\x04"), "unrecognized shore save")
     enabled, effects, step, ocean, waves, _rain, _evap, fall = take("BHQB3fB")
     mouth = take("3i") if fall else None
     impact = take("3f")
@@ -47,7 +47,7 @@ def read(data):
     dirty = [take("H")[0] for _ in count(1280)]
     films = [take("8B7H") for _ in columns] if magic != b"FCS\x01" else []
     chemistry = {}
-    if magic == b"FCS\x03":
+    if magic in (b"FCS\x03", b"FCS\x04"):
         samples = [take("9f") for _ in range(len(columns) + len(parcels) + len(held))]
         for i, row in enumerate(samples):
             require(
@@ -74,6 +74,12 @@ def read(data):
                 )
             ):
                 chemistry[name] = sum(n * s[i] for n, s in wet) / sum(n for n, _ in wet)
+    controls = {}
+    if magic == b"FCS\x04":
+        names = "discharge gravity viscosity tension windx windz tidecm wavecm weather impact frequency intensity kind center radius percent duration left"
+        controls = dict(zip(names.split(), take("18h"), strict=True))
+        require(1 <= controls["discharge"] <= 4096, "waterfall rate")
+        require(0 <= controls["left"] <= controls["duration"] <= 1200, "pulse timer")
     stores = {
         key: sum(row[idx] for row in films)
         for idx, key in enumerate(
@@ -117,6 +123,7 @@ def read(data):
         "ground": ground,
         "contact": stores,
         "chemistry": chemistry,
+        "physics": controls,
         "airborne": air,
         "held": retained,
         "air": len(parcels),

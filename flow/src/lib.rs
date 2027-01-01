@@ -11,6 +11,7 @@ mod composition;
 mod cycle;
 mod film;
 mod forces;
+mod forcing;
 mod frost;
 mod hydraulics;
 mod integrations;
@@ -314,6 +315,10 @@ impl FlowMod {
                     | "waves"
                     | "splash"
                     | "shoreeffect"
+                    | "physics"
+                    | "tune"
+                    | "event"
+                    | "calm"
                     | "phases"
             )
         {
@@ -625,6 +630,10 @@ impl Hooks for FlowMod {
             "flow surf",
             "flow phases",
             "flow shoreeffect <name:word> <enabled:boolean>",
+            "flow physics",
+            "flow tune <name:word> <value:integer>",
+            "flow event <type:word> <pos:block_pos> <radius:integer> <strength:integer> <duration:integer>",
+            "flow calm",
             "flow unshore",
             "flow fall <pos:block_pos>",
             "flow dryfall",

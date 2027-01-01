@@ -91,14 +91,14 @@ impl Contact {
             _ => 2,
         }
     }
-    fn spread(&mut self, k: usize) {
+    fn spread(&mut self, k: usize, threshold: u8) {
         let v = self.corners[k];
         let n = if self.corners[k ^ 1] < self.corners[k ^ 2] {
             k ^ 1
         } else {
             k ^ 2
         };
-        if v.saturating_sub(self.corners[n]) > self.tension() {
+        if v.saturating_sub(self.corners[n]) > threshold {
             self.corners[k] -= 1;
             self.corners[n] += 1;
         }
@@ -128,7 +128,15 @@ fn corner(c: &mut Column, k: usize) {
     c.wet = 1.;
 }
 
-fn cycle(c: &mut Column, k: usize, ground: bool, snow: bool, freeze: bool, slow: bool) {
+fn cycle(
+    c: &mut Column,
+    k: usize,
+    ground: bool,
+    snow: bool,
+    freeze: bool,
+    slow: bool,
+    threshold: u8,
+) {
     if c.mass > 0 && c.film.corners[k] > 0 {
         let n = i32::from(std::mem::take(&mut c.film.corners[k]));
         c.receive(n, n, 0., crate::composition::Blend::rain());
@@ -178,7 +186,7 @@ fn cycle(c: &mut Column, k: usize, ground: bool, snow: bool, freeze: bool, slow:
         c.film.soil -= 1;
         c.film.groundwater += 1;
     }
-    c.film.spread(k);
+    c.film.spread(k, threshold);
     if c.film.corners[k] > 0 || c.film.soil > 0 {
         c.wet = c.wet.max(0.66);
     }
@@ -214,7 +222,15 @@ pub fn advance(p: &mut Pool, effects: u16) {
             }
             p.flow.rain += 1;
         }
-        cycle(c, k, ground, snow, freeze, slow);
+        cycle(
+            c,
+            k,
+            ground,
+            snow,
+            freeze,
+            slow,
+            p.tuning.adhesion(contact.tension()),
+        );
         if contact.vapor > 0 && tick.is_multiple_of(13) {
             if contact.roof != 0 && contact.roof != 255 && c.film.pendant < 256 {
                 c.film.vapor -= 1;
@@ -253,7 +269,8 @@ pub fn advance(p: &mut Pool, effects: u16) {
             emit(p, i, [x + 0.52, y, z + 0.48], 3, [0., -0.28, 0.]);
         }
         let film = p.cell[i].film;
-        if film.groundwater == 0 && film.corners.iter().all(|&a| a <= film.tension()) {
+        let tension = p.tuning.adhesion(film.tension());
+        if film.groundwater == 0 && film.corners.iter().all(|&a| a <= tension) {
             continue;
         }
         let j = around(i)
@@ -266,7 +283,7 @@ pub fn advance(p: &mut Pool, effects: u16) {
         }
         let high = (0..4).max_by_key(|&a| film.corners[a]).unwrap();
         let level = film.corners[high];
-        if level <= film.tension() {
+        if level <= tension {
             continue;
         }
         if head >= 0.5 && p.air.len() < MAX_AIR {
@@ -282,7 +299,7 @@ pub fn advance(p: &mut Pool, effects: u16) {
                 u16::from(n),
                 [dx * 0.12, -0.05, dz * 0.12],
             );
-        } else if level > film.tension() + 4 {
+        } else if level > tension + 4 {
             // A bead grows into a shallow puddle. It now participates in
             // ordinary pressure and face flux like any larger body.
             p.cell[i].film.corners[high] -= level;

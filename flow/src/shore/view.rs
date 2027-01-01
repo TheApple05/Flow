@@ -84,7 +84,7 @@ fn acoustics(p: &Picture) {
     {
         let hit = p.impact.unwrap_or(last.pos);
         let h = (mouth[1] - hit[1]).max(0.);
-        let power = (h / 100.).sqrt().min(1.);
+        let power = ((h / 100.).sqrt() * [0.08, 0.28, 0.62, 1.][p.discharge as usize]).min(1.);
         let at = world(hit);
         fall = Emitter { at, power };
         let air = p.air.iter().filter(|d| d.lane == FREE).count() as f32;
@@ -695,12 +695,15 @@ impl Mesh {
         }
         if let Some(p) = now.mouth {
             for lane in 0..LANES {
-                let pos = [p[0] + (lane as f32 - 2.) * 1.13, p[1], p[2]];
+                let Some(first) = self.tracks[lane * TRACK + 1] else {
+                    continue;
+                };
+                let pos = [first.pos[0], p[1], p[2]];
                 self.tracks[lane * TRACK] = Some(Bead {
                     pos,
                     age: 0,
                     lane: lane as u8,
-                    jet: 0,
+                    jet: first.jet,
                     speed: [0.; 3],
                 });
             }
@@ -731,11 +734,13 @@ impl Mesh {
                 pos[0] += 0.21 * spread * f;
                 pos[2] += 0.19 * spread * f;
             } else {
-                pos[0] += sign * (0.55 + 0.61 * spread + 0.41 * spread * f);
-                pos[2] += spread * f * 0.43;
+                let width = (d.jet as f32 / 8.).clamp(0.14, 1.46);
+                let pinch = 1. / (1. + 0.014 * age).sqrt();
+                pos[0] += sign * width * (0.55 * pinch + 0.56 * spread + 0.32 * spread * f);
+                pos[2] += spread * f * 0.43 * width;
             }
             if age == 0. {
-                pos[2] -= 0.83;
+                pos[2] -= 0.83 * (d.jet as f32 / 8.).min(1.);
             }
             pos
         };
@@ -743,7 +748,7 @@ impl Mesh {
         for lane in 0..LANES {
             let path = &self.tracks[lane * TRACK..(lane + 1) * TRACK];
             let end = path.iter().rposition(Option::is_some).unwrap_or(0);
-            if end == 0 {
+            if end == 0 || now.discharge == 0 {
                 continue;
             }
             let u = lane as f32;
@@ -760,7 +765,12 @@ impl Mesh {
                     v,
                     uv,
                     1,
-                    [1., 0., 0., now.mouth.map_or(1., |p| p[1] / 176.)],
+                    [
+                        1.,
+                        now.gravity / 1.5,
+                        b.jet as f32 / 15.,
+                        now.mouth.map_or(1., |p| p[1] / 176.),
+                    ],
                 ));
             };
             if let (Some(p), Some(b)) = (now.mouth, path[0]) {
@@ -788,12 +798,13 @@ impl Mesh {
                 }
             }
         }
-        if mat.effects & 2 == 0 {
-            return;
-        }
+        let spray = mat.effects & 2 != 0;
         // A bridge can catch the whole sheet above the height field.
         // Track the real collision there even without a pool underneath.
-        if let Some([x, y, z]) = plume.or(now.impact) {
+        if spray
+            && now.discharge >= 2
+            && let Some([x, y, z]) = plume.or(now.impact)
+        {
             // Keep the cloud at the actual impact, including when a dam
             // diverts it. The denser layers fade out toward either bank.
             let dx = mat.eye[0] - mat.origin[0] - f64::from(x);
@@ -833,22 +844,29 @@ impl Mesh {
             .as_ref()
             .map_or(0., |p| (now.step - p.step) as f32 * 0.05);
         for (i, d) in now.air.iter().enumerate() {
-            if d.lane != FREE || (d.jet < 2 && i % skip != 0) {
+            let trickle = d.lane != FREE && now.discharge == 0;
+            if !trickle && (d.lane != FREE || (d.jet < 2 && (!spray || i % skip != 0))) {
                 continue;
             }
             let dx = mat.eye[0] - mat.origin[0] - f64::from(d.pos[0]);
             let dz = mat.eye[2] - mat.origin[2] - f64::from(d.pos[2]);
             let norm = dx.hypot(dz).max(0.001);
-            let scale = [0.024, 0.068, 0.15, 0.218][d.jet as usize];
+            let jet = if trickle { 1 } else { d.jet.min(3) };
+            let scale = [0.024, 0.068, 0.15, 0.218][jet as usize];
             let a = (dz / norm) as f32 * scale;
             let b = (dx / norm) as f32 * scale;
             // All detached parcels between two observations move together
             // with the curtain. Reverse just the last fraction of a step.
             let dt = (lag * (1. - alpha)).min(0.10);
-            let [x, y, z] = std::array::from_fn(|k| d.pos[k] - d.speed[k] * dt);
-            let stretch = if d.jet >= 2 { 0.027 } else { 0.005 };
-            let dir = if d.speed[1] > 0. { 1. } else { -1. };
-            let [sx, sy, sz] = d.speed.map(|v| v * stretch * dir);
+            let speed = if trickle {
+                [0., -1. - now.gravity * 9.81 * d.age as f32 * 0.05, 0.]
+            } else {
+                d.speed
+            };
+            let [x, y, z] = std::array::from_fn(|k| d.pos[k] - speed[k] * dt);
+            let stretch = if jet >= 2 { 0.027 } else { 0.005 };
+            let dir = if speed[1] > 0. { 1. } else { -1. };
+            let [sx, sy, sz] = speed.map(|v| v * stretch * dir);
             let h = scale * 1.23 + sy;
             self.quads.push(mat.quad(
                 [
@@ -859,7 +877,7 @@ impl Mesh {
                 ],
                 [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
                 2,
-                [1., d.jet as f32 / 3., 1., 1.],
+                [1., jet as f32 / 3., 1., 1.],
             ));
         }
     }
@@ -999,6 +1017,8 @@ mod tests {
     #[test]
     fn diving_through_a_plume_shortens_visibility_only_within_water() {
         let mut p = Picture {
+            gravity: 1.,
+            discharge: 3,
             origin: [-16, 63, -12],
             step: 0,
             cells: vec![
@@ -1038,6 +1058,8 @@ mod tests {
     #[test]
     fn joined_surface_uses_signed_world_coordinates_and_previous_levels() {
         let make = |y: f32| Picture {
+            gravity: 1.,
+            discharge: 3,
             origin: [-16, 63, -12],
             step: 30,
             color: [[0.; 4]; super::super::codec::SWATCHES],

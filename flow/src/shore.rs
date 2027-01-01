@@ -68,7 +68,7 @@ impl Shore {
             bytes: 0,
             last_water,
             offset: 0,
-            effects: 15 | crate::cycle::RAIN,
+            effects: 15 | crate::cycle::RAIN | crate::surge::SURGE,
             hulls: Vec::new(),
             requests: 0,
             wake: 0,
@@ -348,6 +348,9 @@ impl Shore {
         if matches!(action, "surf" | "status") {
             return Ok(old.report());
         }
+        if action == "physics" {
+            return Ok(old.pool.tuning.describe());
+        }
         if action == "phases" {
             let mut sum = [0i64; 8];
             for cell in &old.pool.cell {
@@ -388,6 +391,32 @@ impl Shore {
         }
         let mut s = old.clone();
         match action {
+            "tune" => {
+                let Some(CommandArgumentValue::String(key)) = cmd.argument("name") else {
+                    return Err("Missing physics control");
+                };
+                let Some(CommandArgumentValue::Integer(value)) = cmd.argument("value") else {
+                    return Err("Missing tuning value");
+                };
+                if let Err(reason) = s.pool.tuning.set(key, *value) {
+                    return Ok(reason);
+                }
+            }
+            "event" => {
+                let Some(CommandArgumentValue::String(key)) = cmd.argument("type") else {
+                    return Err("Missing event type");
+                };
+                let n = |k: &str| match cmd.argument(k) {
+                    Some(CommandArgumentValue::Integer(v)) => Ok(*v),
+                    _ => Err("Missing event argument"),
+                };
+                let pos = crate::point(cmd, "pos").ok_or("Missing event center")?;
+                let i = s.local(pos).ok_or("Choose a location inside this shore")?;
+                s.pool
+                    .tuning
+                    .start(key, i, n("radius")?, n("strength")?, n("duration")?)?;
+            }
+            "calm" => s.pool.tuning.pulse = Default::default(),
             "disable" | "enable" => {
                 s.pause(h, action == "disable")?;
                 if !s.enabled {
@@ -403,6 +432,7 @@ impl Shore {
                 };
                 let bit = match name.as_str() {
                     "rain" => crate::cycle::RAIN,
+                    "blast" => crate::surge::SURGE,
                     "groundwater" => crate::cycle::GROUNDWATER,
                     "snowmelt" => crate::cycle::SNOWMELT,
                     "freeze" => crate::frost::FREEZE,
@@ -466,7 +496,11 @@ impl Shore {
         if !s.write(h) {
             return Err("Cannot save shore settings");
         }
-        let result = s.report();
+        let result = if matches!(action, "tune" | "event" | "calm") {
+            s.pool.tuning.describe()
+        } else {
+            s.report()
+        };
         *slot = Some(s);
         Ok(result)
     }

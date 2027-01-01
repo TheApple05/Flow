@@ -39,16 +39,25 @@ pub fn prime(sim: &mut Simulation, dimension: &str, event: &ExplosionPrimeEvent)
         || !event.center.iter().all(|v| v.is_finite())
         || !event.radius.is_finite()
         || event.radius <= 0.0
-        || sim.waiting
+        || sim.paused
         || sim.fault
     {
         return;
     }
     let p = event.center.map(|v| v.floor() as i32);
-    if sim
-        .region
-        .as_ref()
-        .is_some_and(|r| r.enabled && r.effects & SURGE != 0 && r.contains(p))
+    if let Some(shore) = &mut sim.shore
+        && shore.available()
+        && shore.effects & SURGE != 0
+        && let Some(i) = shore.local(p)
+    {
+        let height = (event.center[1] - f64::from(shore.origin[1])) as f32;
+        shore.pool.blast(i, height, event.radius);
+    }
+    if !sim.waiting
+        && sim
+            .region
+            .as_ref()
+            .is_some_and(|r| r.enabled && r.effects & SURGE != 0 && r.contains(p))
     {
         let strength = (event.radius * 2.0).ceil().min(f32::from(RANGE)) as u8;
         sim.surges.seed(p, strength);

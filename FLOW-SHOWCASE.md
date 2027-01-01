@@ -42,3 +42,18 @@ On a disposable copy with the development build, stand on the deck and look into
 The brush acts on a disk of radius 0–8 within the managed shore. For a single column use `/flow mix 0 63 11 celsius 10`. Water temperature accepts −5 to 100 °C. Use whole percentages for `minerals`, `dissolved`, `organic`, `pollution`, `still`, `algae`, `silt` and `mud`. These edits leave water volume unchanged.
 
 `/flow brush 0 63 11 2 add 128` pours up to 128 fresh units into each eligible column. Replace `add` with `remove` to withdraw water. Each supports 1–4,096 units per column and reports the actual signed transfer. Read `/flow surf` before and after. Edits persist, and restoring a backup is the way to recover the exact original state.
+
+## Change a waterfall
+
+Use a fresh showcase and run `/flow physics`. Leave the feed open. Compare `/flow tune discharge 4`, `/flow tune discharge 160` and `/flow tune discharge 885`. Give the water time to reach the pool at each setting. Set `/flow tune windx 70` to blow the fall sideways, then return it to 0. Use `/flow dryfall` to shut the feed and `/flow fall 0 175 -11` to reopen it.
+
+| Operator control | Range | Initial value |
+| --- | --- | --- |
+| `discharge` | 1–4,096 units per step | 885 |
+| `windx`, `windz` | −120 to 120 in tenths of a block per second | 0 |
+| `gravity`, `viscosity`, `tension` | 40–150%, 5–500%, 0–250% | 100% |
+| `tidecm`, `wavecm` | 0–150 and 0–650 hundredths of a block at the open sea | 16 and 315 |
+| `weather`, `impact`, `intensity` | 0–250% storm wind, 0–300% impact response, 0–250% event drive | 100% |
+| `frequency` | 0–24 opportunities per 24,000 shore steps in wet, stormy open water | 0 |
+
+Try `/flow event vortex 0 63 11 8 95 160` for an eight-block whirlpool at 95% strength for 160 ticks. Substitute `crest`, `surge`, `drawdown` or `blast` for other wave patterns. Use radius 1–32, strength 1–250 and duration 1–1,200. A new command replaces the previous forcing. `/flow calm` ends that event and lets existing waves decay. Natural events start disabled. `/flow shoreeffect blast false` disables the water response to submerged explosions. The normal effects of explosives remain. See the [measured tank tests](flow-proof/cove/forcing.md).
