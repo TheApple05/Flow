@@ -143,6 +143,14 @@ Use `/flowstyle terrain` in the development build to check the Overworld rendere
 - `/flowstyle volume <name> <percent>` sets `fall`, `surf`, `creek`, `spray`, `bubbles` or `rainfall` from 0 to 100.
 - For a clear view of the moving geometry, open **Water settings → Details → More details → Optics** or run `/flowstyle effect optics false`. A fixed light shows the shape of the water, including breaking fronts, sheets and detached drops. Set it to `true` to restore the saved effects. This is a local diagnostic. The server keeps running.
 
+### Ice in a selected region
+
+In the 0.2.0-alpha.5 development build, `/flow effect freeze true` enables both ice growth and thaw in the selected region. Only full, settled, exposed water can freeze along a bank. Protected spring cells stay open. In warmer weather an exposed cube can melt, and strong block light can thaw covered ice. Flow changes at most one block per second while the region is loaded. Use `/flow effect freeze false` to suspend both changes.
+
+- In `/flow status`, `ice` counts the eighths currently held in ice that Flow created. `frozen` and `thawed` count conversions during this session. Include `ice` when checking current storage. Adding the cumulative counters would double count water.
+- A successful melt returns eight units at that position. Ice present before adoption and blocks replaced by a player stay under Horizon rules. Other game mechanics can still melt them.
+- Saves with tracked ice use the newer regional format. Older saves contain no ice ownership. For a downgrade, restore the whole closed backup made with the earlier mod. The [test](tools/flow_thaw.py) freezes a pool and changes a cube by hand before the restart.
+
 ## Automatic physics and recovery
 
 For an update, record the instance name, Horizon build, package and world location. Stop both clients and the server. Keep the old package, its runtime and a complete, closed save together. Install the new release into a fresh instance. Try only a copy of the save. Revisit a known spring and a closed gate, compare `/flow status` and `/flow surf`, then stop and reopen. If a source disappears, water stops moving or a balance fails, keep that copy for diagnosis. Go back to the old instance with the original backup.
