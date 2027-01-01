@@ -214,10 +214,10 @@ def validate(result):
     require(result["underwater"] > 10, "missing underwater pass")
 
 
-def package(destination, relief=None):
+def package(destination, relief=None, climate=None):
     with tempfile.TemporaryDirectory(prefix="flow-cove-") as tmp:
         root = Path(tmp) / "CascadeCove"
-        flow_cove.create(root, relief)
+        flow_cove.create(root, relief, climate)
         result = inspect(World(root))
         print(json.dumps(result, indent=2))
         validate(result)
@@ -245,7 +245,10 @@ def main():
     mode.add_argument("--survey", type=Path)
     mode.add_argument("--package", type=Path)
     parser.add_argument("--relief", type=Path, help="use an audited stock terrain survey when packaging")
+    parser.add_argument("--climate", type=Path, help="use a matching stock sea-level climate grid")
     args = parser.parse_args()
+    if args.climate and not args.relief:
+        parser.error("--climate needs --relief")
     if args.relief and not args.package:
         parser.error("--relief needs --package")
     if args.survey:
@@ -253,7 +256,7 @@ def main():
         print(json.dumps(result, indent=2))
         validate(result)
     else:
-        package(args.package, args.relief)
+        package(args.package, args.relief, args.climate)
 
 
 if __name__ == "__main__":

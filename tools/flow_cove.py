@@ -439,7 +439,67 @@ def block_state(key):
     return n.Compound({"": n.String(full)})
 
 
-def section(blocks, y, biome):
+def load_climate(path, relief):
+    """Match the sea-level climate survey to its exact terrain survey."""
+    if relief is None:
+        raise ValueError("the sea climate needs its matching relief grid")
+    record = json.loads(path.with_name("climate.json").read_bytes())
+    heights = json.loads(relief.with_name("relief.json").read_bytes())
+    data = gzip.decompress(path.read_bytes())
+    names = record["palette"]
+    if (record["source"] != heights["sha256"] or record["y"] != SEA
+            or record["shape"] != [544, 512] or len(data) != 544 * 512
+            or hashlib.sha256(data).hexdigest() != record["sha256"]
+            or max(data) >= len(names) or len(set(names)) != len(names)
+            or not all(s.startswith("minecraft:") for s in names)):
+        raise ValueError("wrong climate survey or biome palette")
+    ids = np.frombuffer(data, dtype=np.uint8).reshape(544, 512)
+    return np.asarray(names, dtype=object)[ids]
+
+
+def coast_climate(world, left, back, stock):
+    """Replace chunk-wide water colors with geographic bands inside the new shore."""
+    length, _, width = world.shape
+    z, x = np.mgrid[back:back + length, left:left + width]
+    if (left, back, length, width) != (-240, -304, 512, 480):
+        raise ValueError("climate grid needs the extended headlands")
+    field = stock[16:-16, 16:-16].copy()
+    # Preserve the surveyed ocean at the perimeter, including the irregular
+    # islands and cold-water inlets. The temperature rises along the shelf.
+    swell = noise(x, z, 31, SEED + 88)
+    chop = noise(x, z, 9, SEED + 89)
+    warp = 0.16 * swell + 0.055 * chop
+    inlet = np.hypot((x + 12) / 173., (z - 17) / 134.) - warp
+    abyss = np.hypot((x + 5 + 8 * swell) / 37., (z - 94) / 56.) - warp
+    lagoon = np.hypot((x + 85 + 5 * swell) / 36., (z - 80) / 24.) + warp
+    # Look below the waves, so a protruding rock or a dock above the
+    # waterline cannot turn a patch of deep ocean into a turquoise pool.
+    shallow = ~np.isin(world[:, 64 + SEA - 14, :], [WATER, BLOCK["seagrass"]])
+    deep = world[:, 64 + SEA - 28, :] == WATER
+    field[inlet < 1.0] = "minecraft:ocean"
+    field[(inlet < .69) | ((inlet < .89) & shallow) | (lagoon < 1.38)] = "minecraft:lukewarm_ocean"
+    field[(abyss < 1.12) & deep] = "minecraft:deep_ocean"
+    field[(lagoon < 1.) & shallow] = "minecraft:warm_ocean"
+    # The upper valley and its springs are still spruce forest. Follow the
+    # shore contours across the former Z=0 biome boundary.
+    forest = np.hypot(x / 176., (z + 119) / 139.) + .75 * warp
+    dry = ~np.isin(world[:, 64 + SEA - 1, :], [AIR, WATER, BLOCK["seagrass"]])
+    field[((forest < 1.) & (dry | (z < -9 + 7 * swell))) |
+          ((inlet < .83) & dry & (z < 58 + 13 * swell))] = "minecraft:old_growth_spruce_taiga"
+    return field
+
+
+def column_biomes(plane):
+    # Native 26.4 uses one entry for each block, in the same order as block
+    # states. Reuse the XZ field up the column so a dive keeps the local tint.
+    names, indices = np.unique(plane, return_inverse=True)
+    result = n.Compound(palette=n.List[n.String]([n.String(k) for k in names]))
+    if len(names) > 1:
+        result["data"] = packing(np.tile(indices.ravel(), 16), (len(names) - 1).bit_length())
+    return result
+
+
+def section(blocks, y, biomes):
     ids, indices = np.unique(blocks.reshape(-1), return_inverse=True)
     names = [NAMES[i] for i in ids]
     if any(name.endswith("_leaves") for name in names):
@@ -452,11 +512,11 @@ def section(blocks, y, biome):
     return n.Compound(
         Y=n.Byte(y),
         block_states=states,
-        biomes=n.Compound(palette=n.List[n.String]([n.String("minecraft:" + biome)])),
+        biomes=biomes,
     )
 
 
-def encode(blocks, cx, cz):
+def encode(blocks, cx, cz, climate=None):
     # Horizon 26.4.1 stores block states as strings or id/properties compounds.
     # Rebuild light in the engine, including the cave mouths below the cliff.
     def tops(mask):
@@ -477,15 +537,20 @@ def encode(blocks, cx, cz):
         MOTION_BLOCKING_NO_LEAVES=tops(moving & ~np.isin(blocks, LEAF)),
         OCEAN_FLOOR=tops(floors),
     )
-    if cz >= 4 and -8 <= cx <= -4:
-        biome = "warm_ocean"
-    elif cz >= 4 and -2 <= cx <= 2:
-        biome = "deep_ocean"
+    if climate is None:
+        # Preserve the first two showcase recipes for matched comparisons.
+        if cz >= 4 and -8 <= cx <= -4:
+            biome = "warm_ocean"
+        elif cz >= 4 and -2 <= cx <= 2:
+            biome = "deep_ocean"
+        else:
+            biome = "old_growth_spruce_taiga" if cz < 0 else "lukewarm_ocean"
+        biomes = n.Compound(palette=n.List[n.String]([n.String("minecraft:" + biome)]))
     else:
-        biome = "old_growth_spruce_taiga" if cz < 0 else "lukewarm_ocean"
+        biomes = column_biomes(climate)
     sections = n.List[n.Compound](
         [
-            section(blocks[:, y * 16 : y * 16 + 16, :].transpose(1, 0, 2), y - 4, biome)
+            section(blocks[:, y * 16 : y * 16 + 16, :].transpose(1, 0, 2), y - 4, biomes)
             for y in range(24)
         ]
     )
@@ -613,12 +678,15 @@ def load_relief(path):
     return height
 
 
-def create(target, relief=None):
+def create(target, relief=None, climate=None):
     target.mkdir(exist_ok=False, parents=True)
     metadata(target)
     region = target / "dimensions" / "minecraft" / "overworld" / "region"
     region.mkdir(parents=True)
     world, left, back = landscape(load_relief(relief) if relief is not None else None)
+    colors = None
+    if climate is not None:
+        colors = coast_climate(world, left, back, load_climate(climate, relief))
     chunks = {}
     for z in range(0, world.shape[0], 16):
         for x in range(0, world.shape[2], 16):
@@ -626,7 +694,8 @@ def create(target, relief=None):
             key = (cx // 32, cz // 32)
             slot = (cx % 32) + 32 * (cz % 32)
             chunks.setdefault(key, {})[slot] = encode(
-                world[z : z + 16, :, x : x + 16], cx, cz
+                world[z : z + 16, :, x : x + 16], cx, cz,
+                colors[z:z + 16, x:x + 16] if colors is not None else None,
             )
     for (rx, rz), entries in chunks.items():
         data = bytearray(8192)
@@ -652,5 +721,6 @@ if __name__ == "__main__":
         "target", type=Path, help="new save folder in an isolated instance"
     )
     parser.add_argument("--relief", type=Path, help="stock survey relief.i16.gz")
+    parser.add_argument("--climate", type=Path, help="matching climate.u8.gz")
     args = parser.parse_args()
-    create(args.target, args.relief)
+    create(args.target, args.relief, args.climate)

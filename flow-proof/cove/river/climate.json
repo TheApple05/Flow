@@ -1,0 +1,20 @@
+{
+  "source": "cc03e94656dbd7da1d832c9885f6a688474cee323a6560e1336870a7339c4a7f",
+  "y": 63,
+  "shape": [
+    544,
+    512
+  ],
+  "palette": [
+    "minecraft:cold_ocean",
+    "minecraft:deep_cold_ocean",
+    "minecraft:deep_frozen_ocean",
+    "minecraft:forest",
+    "minecraft:frozen_ocean",
+    "minecraft:old_growth_spruce_taiga",
+    "minecraft:stony_shore",
+    "minecraft:taiga"
+  ],
+  "format": "One palette index per column, unsigned byte, rows Z then columns X",
+  "sha256": "c40bea1075887cf876e192298313ce9c869673df187d53df56494b46728547db"
+}

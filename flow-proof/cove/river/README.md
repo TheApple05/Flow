@@ -315,6 +315,17 @@ python tools/flow_showcase.py --package headlands.zip --relief flow-proof/cove/r
 python tools/flow_headlands.py --reference reference.zip --candidate headlands.zip --relief flow-proof/cove/river/relief.i16.gz --output comparison.json
 ```
 
+### A climate map for the bay
+
+The camera at Z 340 looks along rectangular strips of warm and deep ocean in both earlier maps. The next comparison keeps the extended headlands. It changes the biome stored at each column. Read the [indexed climate grid](climate.u8.gz) with its [palette and survey digest](climate.json). The grid samples Y 63 in the stock survey. Horizon stores [4,096 block biomes per section](https://github.com/horizon-rust/horizon/blob/0632bb989214233e82dcd837950a521c15d97d02/crates/horizon-core/src/paletted.rs). This map repeats a column's climate vertically, including below the sea.
+
+The [generator](../../../tools/flow_cove.py) uses the coastal shelf, warm lagoon, deep channel and spruce valley to place the interior boundaries. It retains the natural climate at the outer join. Biomes can affect weather and gameplay as well as color. Run the two commands below after creating `headlands.zip`. Compare against the same camera and mod version. Inspect the color transition on both sides of the bay and the boundary between full chunks and distant water. The latter can remain even if the map edges improve.
+
+```sh
+python tools/flow_showcase.py --package climate.zip --relief flow-proof/cove/river/relief.i16.gz --climate flow-proof/cove/river/climate.u8.gz
+python tools/flow_headlands.py --reference headlands.zip --candidate climate.zip --relief flow-proof/cove/river/relief.i16.gz --climate flow-proof/cove/river/climate.u8.gz --output climate-check.json
+```
+
 ## Banks, atmosphere and the waterline
 
 All these gameplay samples use [alpha.26](install-a57eccc.json). [254 SDK checks passed](../unit-c12e52f.txt) for the separate alpha.27 source. The standalone mesh benchmark was skipped.

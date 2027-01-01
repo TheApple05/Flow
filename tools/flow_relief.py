@@ -1,6 +1,6 @@
 """Measure the natural seabed and ground around Cascade Cove in stock Horizon.
 
-Only the elevation array and a small provenance record belong in the source
+Only the elevation and sea-level biome grids and their records belong in the source
 tree. All game state, generated chunks and player files stay in a fresh lab.
 Requires Python 3.11+, NumPy and nbtlib, like the Cove generator.
 """
@@ -95,25 +95,59 @@ def read_chunk(data, x, z):
     require((int(chunk["xPos"]), int(chunk["zPos"])) == (x, z), "wrong chunk")
     if str(chunk["status"]) != "minecraft:full":
         return None
-    return ground(chunk)
+    return chunk
 
 
-def sample(directory):
-    cells = np.full(SHAPE, -64, dtype=np.int16)
+def sample(directory, extract=ground, dtype=np.int16):
+    cells = np.empty(SHAPE, dtype=dtype)
     missing = []
     for rx in range(WEST // 32, (EAST - 1) // 32 + 1):
         for rz in range(NORTH // 32, (SOUTH - 1) // 32 + 1):
             data = (directory / f"r.{rx}.{rz}.mca").read_bytes()
             for z in range(max(NORTH, rz * 32), min(SOUTH, rz * 32 + 32)):
                 for x in range(max(WEST, rx * 32), min(EAST, rx * 32 + 32)):
-                    heights = read_chunk(data, x, z)
-                    if heights is None:
+                    chunk = read_chunk(data, x, z)
+                    if chunk is None:
                         missing.append([x, z])
                         continue
                     a, b = (z - NORTH) * 16, (x - WEST) * 16
-                    cells[a:a + 16, b:b + 16] = heights
+                    cells[a:a + 16, b:b + 16] = extract(chunk)
     require(not missing, f"{len(missing)} missing chunks including {missing[:10]}")
     return cells
+
+
+def sea_biomes(chunk):
+    """One 16 by 16 plane at sea level. 26.4 stores 4096 block biomes in YZX order."""
+    section = next(s for s in chunk["sections"] if int(s["Y"]) == 3)
+    field = section["biomes"]
+    names = np.asarray([str(s) for s in field["palette"]], dtype=object)
+    require(0 < len(names) <= 256, "invalid biome palette")
+    if len(names) == 1:
+        return np.full((16, 16), names[0], dtype=object)
+    bits = (len(names) - 1).bit_length()
+    # The top layer of section 3 is Y 63.
+    indices = unpack(field["data"], 4096, bits)
+    require(indices.max() < len(names), "invalid biome index")
+    return names[indices[-256:]].reshape(16, 16)
+
+
+def save_biomes(folder, directory):
+    """Keep one indexed climate plane paired with the public height survey."""
+    survey = json.loads((folder / "relief.json").read_bytes())
+    require(survey["stock"] == STOCK[BUILD] and survey["seed"] == SEED, "wrong stock survey")
+    grid = sample(directory, sea_biomes, object)
+    names, indices = np.unique(grid.ravel(), return_inverse=True)
+    require(len(names) <= 256 and all(n.startswith("minecraft:") for n in names),
+            "unknown surveyed biomes")
+    raw = indices.astype(np.uint8).tobytes()
+    climate = dict(
+        source=survey["sha256"], y=63, shape=SHAPE, palette=names.tolist(),
+        format="One palette index per column, unsigned byte, rows Z then columns X",
+        sha256=hashlib.sha256(raw).hexdigest(),
+    )
+    (folder / "climate.u8.gz").write_bytes(gzip.compress(raw, mtime=0))
+    (folder / "climate.json").write_text(json.dumps(climate, indent=2) + "\n", encoding="utf8")
+    print(dict(zip(names, np.bincount(indices).tolist())))
 
 
 def evidence(folder, data):
@@ -157,7 +191,9 @@ def survey(args):
                 c.call("screenshot", args.output / f"stock-{x}-{z}.png")
                 print("surveyed", x, z, flush=True)
     world = args.output / PLAYERS[0] / "saves/Natural"
-    evidence(args.output, sample(world / "dimensions/minecraft/overworld/region"))
+    region = world / "dimensions/minecraft/overworld/region"
+    evidence(args.output, sample(region))
+    save_biomes(args.output, region)
 
 
 if __name__ == "__main__":
