@@ -2,6 +2,12 @@
 
 [Roadmap](../../FLOW-ROADMAP.md) · [World generator](../../tools/flow_cove.py) · [Water check](../../tools/flow_cove_run.py) · [Measurements](isolated-splash.json)
 
+## Native packages
+
+Horizon built and checked [both 0.2.0-alpha.1 archives](packages.json) for 26.4.1 on `66610a2`. The gameplay archive contains 44 files. The optional client-only Visuals archive contains 12. All match revision [409f4ce](https://github.com/TheApple05/Flow/commit/409f4ce62b156ce3f17eb7f2707ceccd59b0f03b), including the gameplay [lockfile](../../flow/Cargo.lock) added after the [127 tests](unit-e6ca70e.txt). We checked the checksums of all 44 registry archives against that lockfile.
+
+Both archives also passed Horizon's `fits` metadata check against `b7fad5b`. Gameplay evidence applies only to the engine named in each run. Users must choose one archive and trust its native source before building.
+
 ## Pools above the shore
 
 A waterfall can land on a block, collect on top, leave through a gap or split over two edges. Remove the floor and the retained water falls. The [shelf solver](../../flow/src/ledge.rs) stores a separate layer up to one block deep on each of 144 loaded supports above the main shore. A high pool can share a horizontal location with a lower one. The lower pool keeps its composition, current and level. A body can stir the upper water and deflect a falling stream. A swept collision covers drops travelling farther than the body height in one tick.

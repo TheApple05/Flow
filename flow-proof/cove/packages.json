@@ -1,0 +1,54 @@
+{
+  "source": "409f4ce62b156ce3f17eb7f2707ceccd59b0f03b",
+  "code_tested_before_layout_probe": "e6ca70e98d389c78dfd5c22e1ce6dadba9565cae",
+  "game": "26.4.1",
+  "horizon": "66610a21ef0f07dd79a9c333f58d96a10c3b4186",
+  "format": "Native Horizon source archives",
+  "packages": [
+    {
+      "asset": "Flow.hmod",
+      "manifest_side": "both",
+      "source_files": 44,
+      "validated": true,
+      "id": "flow",
+      "kind": "native-mod",
+      "signed": false,
+      "sha256": "85c44e2162b3c347d3c021665f1bbce44050e19815cacc0ac08efa9f5d0dca62",
+      "size": 227725,
+      "version": "0.2.0-alpha.1",
+      "api": "native-1/66610a21ef0f07dd79a9c333f58d96a10c3b4186/4b21053b491513f3991272cca1898e39889de06c",
+      "public_layouts": {
+        "flow": {
+          "mod_flow::api::Body": "32ff134ff413ed8d",
+          "mod_flow::api::Composition": "5556f7c47911e19b",
+          "mod_flow::api::Interface": "eecc8b2cc7785473",
+          "mod_flow::api::Optics": "b6bbbb4b534e0432",
+          "mod_flow::api::Sample": "239085b05d9d804b",
+          "mod_flow::api::Step": "1315070c12c55e39"
+        }
+      }
+    },
+    {
+      "asset": "Flow-Visuals.zip",
+      "manifest_side": "client",
+      "source_files": 12,
+      "validated": true,
+      "id": "flow",
+      "kind": "native-mod",
+      "signed": false,
+      "sha256": "22ea7f3c036c061ff619dc9eb492b5e8ec70fafac103b34824e44752495d96b4",
+      "size": 62880,
+      "version": "0.2.0-alpha.1",
+      "api": "native-1/66610a21ef0f07dd79a9c333f58d96a10c3b4186/4b21053b491513f3991272cca1898e39889de06c"
+    }
+  ],
+  "dependency_lock": {
+    "sha256": "7585aaffccaa2a58c6ecee0714a24712efd8f173d1ff5bad80d4b6b9469eb650",
+    "registry_archives_checked": 44,
+    "sdk_crates": 6,
+    "local_project": "mod-flow"
+  },
+  "cli_fits": {
+    "b7fad5b4222906033b3a3621924169e9256b1eee": "compatible API use, gameplay not tested on this revision"
+  }
+}
