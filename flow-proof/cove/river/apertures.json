@@ -1,0 +1,79 @@
+{
+  "solid": {
+    "shape": "stone",
+    "input": 8,
+    "donor": 8,
+    "outlet": 0,
+    "server": 8
+  },
+  "slab_below_lip": {
+    "shape": "stone_slab[type=bottom,waterlogged=false]",
+    "input": 4,
+    "donor": 4,
+    "outlet": 0,
+    "server": 4
+  },
+  "slab_above_lip": {
+    "shape": "stone_slab[type=bottom,waterlogged=false]",
+    "input": 8,
+    "donor": 4,
+    "outlet": 4,
+    "server": 8
+  },
+  "wet_slab": {
+    "shape": "stone_slab[type=bottom,waterlogged=true]",
+    "input": 8,
+    "donor": 4,
+    "outlet": 4,
+    "server": 8
+  },
+  "fence": {
+    "shape": "oak_fence[east=false,north=false,south=false,waterlogged=false,west=false]",
+    "input": 8,
+    "donor": 4,
+    "outlet": 4,
+    "server": 8
+  },
+  "stairs_up": {
+    "shape": "stone_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]",
+    "input": 8,
+    "donor": 8,
+    "outlet": 0,
+    "server": 8
+  },
+  "stairs_across": {
+    "shape": "stone_stairs[facing=north,half=bottom,shape=straight,waterlogged=false]",
+    "input": 8,
+    "donor": 4,
+    "outlet": 4,
+    "server": 8
+  },
+  "plate_across": {
+    "shape": "oak_trapdoor[facing=east,half=bottom,open=true,powered=false,waterlogged=false]",
+    "input": 8,
+    "donor": 8,
+    "outlet": 0,
+    "server": 8
+  },
+  "plate_along": {
+    "shape": "oak_trapdoor[facing=north,half=bottom,open=true,powered=false,waterlogged=false]",
+    "input": 8,
+    "donor": 4,
+    "outlet": 4,
+    "server": 8
+  },
+  "trap_shut": {
+    "shape": "oak_trapdoor[facing=north,half=bottom,open=false,powered=false,waterlogged=false]",
+    "input": 8,
+    "donor": 8,
+    "outlet": 0,
+    "server": 8
+  },
+  "trap_open": {
+    "shape": "oak_trapdoor[facing=north,half=bottom,open=true,powered=false,waterlogged=false]",
+    "input": 8,
+    "donor": 0,
+    "outlet": 8,
+    "server": 8
+  }
+}

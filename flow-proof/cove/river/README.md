@@ -36,3 +36,32 @@ The two independent block reads matched after all eight gate changes, including 
 The table shows downstream eighths. On reconnect and restart the paired checks found distant simulation steps and a reunion. Both observers identified 109,724 units of freshwater in 63 cells of a raised tray after restart and zero after drainage. The server rejected the demoted guest's control attempt. The guest could still select Voxel locally and resumed control after promotion. See [the runner](../../../tools/flow_cove_server.py) for the separate tray and permission procedures.
 
 The first boat run halted because the headless clients had a hull packet and zero rendered frames. The [corrected launch path](https://github.com/TheApple05/Flow/commit/4ec21a06f159988119afbe3116a113f3e372ced1) renders both clients for the boat test. The paired gate test covers no boat motion.
+
+## Rain, ice and springs
+
+We ran [the weather and storage test](../../../tools/flow_seasons.py) on the same native client in a separate disposable Water world, seed 42. [Raw values](seasons.json) are in eighths of a block. Weather counters belong to each fixture. The water from one trial does not carry into the next.
+
+| Trial | What the player could verify |
+| --- | --- |
+| Bucket and displacement | An empty cell gained eight units from the bucket, then returned all eight. A blocked cell held eight in reserve and released eight when space reopened. |
+| Ice | The tank started warm with 72 liquid units. After cooling, we counted 40 liquid units and four ice blocks worth 32 more. This test stopped before thaw. |
+| Rain and drought | One of two soil columns had a roof. With flooding disabled, exposed soil absorbed four units and no water gathered above it. With flooding enabled and absorption turned off, six collected on top. The ten accepted units matched the two stores. Drought drew one from the four underground, leaving three. |
+| Seep and protected spring | The seep drew two from three stored underground. In a different tank the spring kept running after its reserve reached zero. Its last 16 steps added exactly 16. After removal we independently counted all 52 in the blocks. |
+
+These are short, controlled changes of weather and temperature. Long catchments, a full seasonal cycle and slow recharge in unloaded terrain need separate trials.
+
+## Block openings
+
+[Eleven trials](apertures.json) used a middle block between a donor and an outlet. [The test](../../../tools/flow_apertures.py) read each block state again after water moved. All barriers retained their shape, and the donor plus outlet matched the server total in every trial.
+
+| Barrier | Starting units | Units reaching the outlet |
+| --- | ---: | ---: |
+| Solid stone | 8 | 0 |
+| Lower slab filled to the lip | 4 | 0 |
+| Lower slab overtopped, dry or waterlogged | 8 | 4 in each case |
+| Fence | 8 | 4 |
+| East-facing stairs, then north-facing stairs | 8 | 0, then 4 |
+| Vertical trapdoor across the path, then along it | 8 | 0, then 4 |
+| Closed horizontal trapdoor, then open | 8 | 0, then 8 |
+
+The waterlogged slab retained its original water. Only free water in the two measured cells counted toward transport. This checks directional permeability of the selected shapes. It leaves water storage inside arbitrary partial blocks open.
