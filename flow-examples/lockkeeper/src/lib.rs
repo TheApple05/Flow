@@ -1,4 +1,4 @@
-//! A read-only gauge plus an explicit one-shot metered pump. No player
+//! A read-only gauge, a one-step hull and a metered pump. No player
 //! packet handler, no block edits and no direct access to Flow's state.
 use mod_api::*;
 pub mod api;
@@ -34,6 +34,31 @@ fn execute(h: &mut dyn ServerHost, cmd: &CommandInvocation, action: &str) -> Opt
     if !s.loaded || !water.permits_changes(h) {
         return Some("Lockkeeper read-only".into());
     }
+    if action == "ballast" {
+        let Some(CommandArgumentValue::Integer(percent)) = cmd.argument("percent") else {
+            return None;
+        };
+        if !(1..=100).contains(percent) {
+            return Some("Choose a hull occupancy of 1 to 100 percent".into());
+        }
+        // A short moving hull, one block wide by two blocks long. Read
+        // the local free surface for its draft. No block changes or taking
+        // water out of the pool. An actual vessel resubmits every step.
+        let [x, _, z] = source.map(f64::from);
+        let y = f64::from(s.height);
+        let displaced = water.displace(
+            h,
+            api::Body {
+                lo: [x - 0.5, y - 0.6, z],
+                hi: [x + 1.5, y + 0.35, z + 1.0],
+                occupancy: *percent as f32 * 0.01,
+                velocity: [1.5, 0., 0.],
+            },
+        );
+        return Some(format!(
+            "Lockkeeper displaced={displaced:.5} blocks occupancy={percent}"
+        ));
+    }
     let target = position(cmd, "target")?;
     let Some(CommandArgumentValue::Integer(amount)) = cmd.argument("amount") else {
         return None;
@@ -59,6 +84,10 @@ impl Hooks for Lockkeeper {
             .push(Command::op("lockkeeper gauge <source:block_pos>", 2));
         e.commands
             .push(Command::op("lockkeeper chemistry <source:block_pos>", 2));
+        e.commands.push(Command::op(
+            "lockkeeper ballast <source:block_pos> <percent:integer>",
+            2,
+        ));
         e.commands.push(Command::op(
             "lockkeeper pump <source:block_pos> <target:block_pos> <amount:integer>",
             2,

@@ -19,9 +19,21 @@ The helper copies the shared Rust contract, pins the package and SDK to this Flo
 | Contract | Example | Check |
 | --- | --- | --- |
 | 1 · Query | [Lockkeeper](lockkeeper/src/lib.rs) | Stand at the Cove shore. Compare `/lockkeeper gauge 0 63 8` with `/flow sample 0 63 8` at a similar step. The core command uses the same service. A dry column and an unavailable site are distinct. |
-| 2 · Interaction | [Lockkeeper](lockkeeper/src/lib.rs) | `/lockkeeper pump 0 63 8 3 63 9 256` is read-only by default. An operator can enable `/flow extensions true` on a disposable world. Repeat with a wet inlet. Read the accepted count. A closed transfer changes no external ledger entry. Turn writes off again with `/flow extensions false`. |
+| 2 · Interaction | [Lockkeeper](lockkeeper/src/lib.rs) | Try `/lockkeeper pump 0 63 11 3 63 11 256` and `/lockkeeper ballast 0 63 11 65`. Both require the owner to enable `/flow extensions true`. The pump reports accepted units. The hull reports the submerged volume of one step at 65% occupancy in cubic blocks. Turn writes off again with `/flow extensions false`. |
 | 3 · Presentation | [Tideglass](tideglass/src/lib.rs) | Changes fog, foam, clarity and reflections in a managed patch. Wade into the water and check the [optional depth-line shader](tideglass/assets/tideglass/shaders/pipeline/gauge.wgsl). Missing replacement pipelines fall back to Flow. No gameplay writes are needed. |
 | 4 · Simulation | [Estuary](estuary/src/lib.rs) | With extensions enabled, its own surface-film model receives elapsed step and rain, and returns viscosity, density, contact area and shear for a drifting patch. Disable extensions to remove this coupling. The sample owns no permanent water storage. |
+
+## Verify the four interfaces together
+
+Use an empty folder of native projects containing the extracted gameplay package and the three generated examples. Select it in `horizon-launcher native-build` on a separate client instance. Tideglass is client-only, so leave it out of a dedicated server export.
+
+Start a disposable copy of Cascade Cove and give the local operator access to Horizon's test controls. This test closes the water boundaries, moves water inside the pool and changes player mode and camera. It leaves extension writes off. Use a new world copy for the next trial.
+
+```text
+python tools/flow_addons.py --ctl PATH_TO_HORIZON_CTL --socket CONTROL_SOCKET --disposable --report addons.json --photo underwater.png
+```
+
+Compare `/estuary status` before and after the owner grants and revokes access. The step count tracks posted events. The proposal count measures the add-on's output. Some proposed cells can be dry or otherwise ineligible. Compare `/tideglass status` above and below the surface, then inspect the image. A rising counter proves that the handler received samples. Confirm shader selection separately in the image and renderer log.
 
 ## Server authority and units
 

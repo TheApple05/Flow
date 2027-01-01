@@ -84,6 +84,8 @@ The numbered links below cover all 41 [design decisions](Flow.md). Each row give
 
 Development builds include a [read-only supply preview and local exceptions](flow-proof/cove/supplies.md) and [two independently stored basins](flow-proof/cove/README.md#continuing-a-dam-beyond-the-player). The isolated graph and hydraulics suite passed 20 tests. The server also samples partial collision shapes inside a managed region. [The live block matrix](tools/flow_apertures.py) covers flow across and along stairs, sills, waterlogging, fence posts and a rotating trapdoor. The live [conversion scenario](tools/flow_review.py), remote chunk lifetime and a real old-world recovery are separate checks. Keep broad automatic physics off on existing builds.
 
+The [seasonal spring branch](https://github.com/TheApple05/Flow/blob/dc89242fbf521c7a6c82ffe2f99258cc99f35c42/flow-proof/cove/supplies.md#seasonal-springs) separates a protected dry flow from finite groundwater, saves the exposed soil and biome of each column, and adds independent flood and drought controls. Thirty isolated tests passed. Gameplay, migration and timing checks on this branch remain open. The first Cove package precedes these changes.
+
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |
 | [11 Persistent supplies](Flow.md#11-protect-the-supply-of-existing-flows) | [Partial](https://github.com/TheApple05/Flow/blob/cee345f7529326978790393586b3f8c2cbfe93bf/flow-proof/coverage.md#water-model) | Test a natural spring, stream, river, cave flow, waterfall and player fountain through drought, diversion, damming, release and reload. Remove one protection independently. Confirm a drained pond stays empty. |
@@ -182,6 +184,8 @@ Publish results per scene, hardware tier and package. List untested combinations
 ## M5 Standalone release
 
 Start building these interfaces during M1. Use the release candidate to demonstrate that all four API levels, the connected world and the independent mod work together.
+
+[The three optional examples](flow-examples/README.md#verify-the-four-interfaces-together) passed stock SDK type checks. The [live add-on test](tools/flow_addons.py) compares gauge samples, applies a metered pump and a moving hull, checks that revoking access stops the extra simulation and collects a client view from underwater. This test still needs a launcher build with all three installed.
 
 | Requirement | State | Evidence needed to close it |
 | --- | --- | --- |
