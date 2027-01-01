@@ -117,7 +117,7 @@ On the development build, wade into shallow water, swim into the current, then s
 
 Substitute `false` to disable one effect. Use `/flow surf` to read `coating`, `strides`, `strokes`, `drips` and `prints`. The first is the amount still on bodies. The others count events since the patch loaded. A teleported or departing swimmer releases the remaining water at the previous contact. Saving queues it there for the next load. Temporary motion history stays out of the save.
 
-If a mob stays in the pool while you prepare to release the shore, turn trails off and wait for the retained water to clear. This experiment wets the bank at block scale. It does not change the player's clothing texture.
+If a mob stays in the pool while you prepare to release the shore, turn trails off and wait for the retained water to clear. A block can show the latest heel and toe print for up to 128 water ticks. A flood, new bed or frost erases it. The print is cosmetic and the transfer of water persists. The player's clothing texture is unchanged.
 
 ## Set your own view and sound
 

@@ -14,6 +14,7 @@ pub const GEAR: u16 = 32768;
 #[derive(Default, Clone)]
 pub struct Trails {
     wet: BTreeMap<u32, Trail>,
+    marks: BTreeMap<usize, Print>,
     pub steps: u64,
     pub strokes: u64,
     pub drops: u64,
@@ -42,6 +43,65 @@ pub struct Contact {
     pub depth: f32,
     pub load: f32,
     pub grounded: bool,
+}
+
+/// A temporary wet sole on one exposed bank cell. The transferred water
+/// lives in the column, so expiring a print never changes any volume.
+#[derive(Clone, Copy, Debug)]
+struct Print {
+    born: u64,
+    bed: i32,
+    pose: u16,
+    scale: u8,
+}
+impl Print {
+    fn at(now: &Contact, tick: u64, bed: i32, [dx, dz]: [f32; 2], right: bool) -> Self {
+        let side = if right { 0.128 } else { -0.128 };
+        let local = |x: f32| (x.clamp(0., 1.) * 31.).round() as u16;
+        let u = local(now.pos[0].fract() - dz * side);
+        let v = local(now.pos[2].fract() + dx * side);
+        let yaw = (dz.atan2(dx) * 64. / std::f32::consts::TAU).round() as i16;
+        Self {
+            born: tick,
+            bed,
+            pose: u | (v << 5) | ((yaw as u16 & 63) << 10),
+            scale: ((now.area.sqrt() * 9.).round() as u8).clamp(3, 12),
+        }
+    }
+}
+
+impl Trails {
+    fn imprint(&mut self, index: usize, print: Print) {
+        // One contact per block is enough for a small voxel print. Replace
+        // the oldest fading contact before allocating beyond the limit.
+        if self.marks.len() >= 96 && !self.marks.contains_key(&index) {
+            if let Some((&old, _)) = self.marks.iter().min_by_key(|(_, m)| m.born) {
+                self.marks.remove(&old);
+            }
+        }
+        self.marks.insert(index, print);
+    }
+
+    pub fn age_marks(&mut self, now: u64, cells: &[Column]) {
+        self.marks.retain(|&i, p| {
+            let c = &cells[i];
+            now.wrapping_sub(p.born) < 128
+                && c.mass <= 8
+                && c.bed == p.bed
+                && c.film.ice == 0
+                && c.film.snow == 0
+        });
+    }
+
+    pub fn mark(&self, index: usize, now: u64, bed: i32) -> Option<(u16, u8, u8)> {
+        let p = self.marks.get(&index)?;
+        let age = now.wrapping_sub(p.born);
+        if age >= 128 || p.bed != bed {
+            return None;
+        }
+        let wet = ((128 - age).min(96) * 255 / 96) as u8;
+        Some((p.pose, p.scale, wet))
+    }
 }
 
 pub type Parcel = (usize, i32, i32, Blend);
@@ -214,7 +274,7 @@ impl Pool {
         } else if track.mass > 0 {
             // An actual transfer darkens this bank. Never create a print on
             // an unseen floor several blocks below a bridge or a flying mob.
-            if step.is_some()
+            if let Some(direction) = step
                 && now.grounded
                 && (now.pos[1] - self.cell[i].bed as f32).abs() < 0.18
                 && self.cell[i].bed < MAX_BED
@@ -223,6 +283,10 @@ impl Pool {
                 self.cell[i].receive(1, fresh, 0., track.mix);
                 self.cell[i].wet = 1.;
                 self.trails.prints += 1;
+                self.trails.imprint(
+                    i,
+                    Print::at(&now, self.step, self.cell[i].bed, direction, track.right),
+                );
             }
             if track.mass > 0
                 && (track.immersed || self.step.wrapping_sub(track.last_drip) >= 5)

@@ -14,6 +14,7 @@ const SAVE_BOATS: &[u8] = b"FCS\x06";
 const SAVE_MAP: &[u8] = b"FCS\x07";
 const WIRE_LEDGES: &[u8] = b"FCV\x06";
 const WIRE_SPILLS: &[u8] = b"FCV\x07";
+const WIRE_TRACKS: &[u8] = b"FCV\x08";
 const PULL: [i16; 8] = [40, 55, 70, 85, 100, 115, 130, 150];
 const TILE: usize = 4;
 pub(super) const SWATCHES: usize = (W / TILE) * (H / TILE);
@@ -570,6 +571,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Sample {
+    pub print: Option<(u16, u8)>,
     pub beads: [u8; 4],
     pub substrate: u8,
     pub frost: f32,
@@ -839,9 +841,25 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
         WIRE_LEDGES
     });
     write_source(s, &mut out);
-    for c in &p.cell {
+    for (i, c) in p.cell.iter().enumerate() {
+        if c.mass <= 8
+            && let Some((pose, scale, wet)) = p.trails.mark(i, p.step, c.bed)
+        {
+            // A damp print has no bulk velocity. Reuse the dry-film bytes
+            // for its centre and angle instead of adding a per-actor stream.
+            out[..4].copy_from_slice(WIRE_TRACKS);
+            put!(
+                out,
+                (c.bed * 512) as i16,
+                0u8,
+                wet,
+                128u8 | (scale << 3) | c.film.kind,
+                pose
+            );
+            continue;
+        }
         let y = (c.altitude() * 512.).round() as i16;
-        let d = if c.mass > 0 {
+        let d = if c.mass > 8 {
             (c.mass * 16 / UNIT).clamp(1, 255) as u8
         } else {
             0
@@ -850,7 +868,10 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
         if d == 0 {
             // A dry face has no bulk velocity or salinity. Use the same
             // three bytes for the material and four corner bead counts.
+            // The smallest isolated beads are below the depth precision of
+            // the mesh. Never expand them to a whole 1/16-block water face.
             let [a, b, e, f] = c.film.corners.map(|n| n.min(15));
+            let a = a.max(c.mass as u8);
             put!(
                 out,
                 y,
@@ -878,7 +899,9 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
             put!(out, (x * 128.).round() as i16);
         }
         let bits = if let Some(spill) = Spill::motion(p, d) {
-            out[..4].copy_from_slice(WIRE_SPILLS);
+            if !out.starts_with(WIRE_TRACKS) {
+                out[..4].copy_from_slice(WIRE_SPILLS);
+            }
             spill
         } else {
             motion(d)
@@ -970,12 +993,15 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         return ridge::decode(data);
     }
     let old = bytes.starts_with(b"FCV\x02");
-    let spills = bytes.starts_with(WIRE_SPILLS);
+    let tracks = bytes.starts_with(WIRE_TRACKS);
+    let spills = tracks || bytes.starts_with(WIRE_SPILLS);
     let shelves = spills || bytes.starts_with(WIRE_LEDGES);
     let jets = shelves || bytes.starts_with(WIRE);
     let colored = jets || bytes.starts_with(b"FCV\x04");
     let prefix: &[u8] = if old {
         b"FCV\x02"
+    } else if tracks {
+        WIRE_TRACKS
     } else if spills {
         WIRE_SPILLS
     } else if shelves {
@@ -1008,6 +1034,22 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
             return None;
         }
         if depth == 0. {
+            if tracks && mix & 128 != 0 {
+                let substrate = mix & 7;
+                let size = (mix >> 3) & 15;
+                if substrate > crate::film::HOT || !(3..=12).contains(&size) || height.fract() != 0.
+                {
+                    return None;
+                }
+                cells.push(Sample {
+                    height,
+                    wet: foam,
+                    substrate,
+                    print: Some((u16::from_le_bytes([a, b]), size)),
+                    ..Default::default()
+                });
+                continue;
+            }
             if mix > crate::film::HOT {
                 return None;
             }
@@ -1140,6 +1182,53 @@ impl Read<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_fading_print_fits_in_a_dry_column_and_cannot_hide_floodwater() {
+        use crate::waders::Contact;
+        let mut cells = vec![Column::default(); N];
+        cells[0].mass = UNIT;
+        let mut s = Shore::new([0, 150, 0], Pool::new(cells));
+        let len = snapshot(&s).len();
+        let body = |x, depth| Contact {
+            key: 123,
+            pos: [x, 0., 0.45],
+            velocity: [0.22, 0., 0.],
+            height: 1.68,
+            area: 0.42,
+            depth,
+            load: 0.,
+            grounded: true,
+        };
+        s.pool.wade(body(0.69, 1.));
+        s.pool.step += 1;
+        s.pool.wade(body(1.32, 0.));
+        let v = snapshot(&s);
+        assert!(v.starts_with(WIRE_TRACKS));
+        assert_eq!(v.len(), len + 8 * s.pool.air.len());
+        let first = picture(&v).unwrap().cells[1];
+        let (pose, size) = first.print.unwrap();
+        assert_eq!(pose >> 10, 0);
+        assert!((3..=12).contains(&size));
+        assert_eq!(first.depth, 0.);
+        assert_eq!(s.pool.error(), 0);
+        let mut bad = v;
+        bad[..4].copy_from_slice(WIRE_SPILLS);
+        assert!(picture(&bad).is_none());
+        s.pool.step += 100;
+        let next = picture(&snapshot(&s)).unwrap().cells[1];
+        assert!(next.wet > 0. && next.wet < first.wet);
+        s.pool.cell[1].mass = UNIT;
+        let flooded = picture(&snapshot(&s)).unwrap().cells[1];
+        assert_eq!(flooded.depth, 1.);
+        assert!(flooded.print.is_none());
+        s.pool.trails.age_marks(s.pool.step, &s.pool.cell);
+        s.pool.cell[1].mass = 1;
+        let drained = picture(&snapshot(&s)).unwrap().cells[1];
+        assert!(drained.print.is_none());
+        assert_eq!(drained.depth, 0.);
+        assert_eq!(drained.beads, [1, 0, 0, 0]);
+    }
 
     #[test]
     fn wet_coats_join_saved_displacement_without_saving_actor_handles() {

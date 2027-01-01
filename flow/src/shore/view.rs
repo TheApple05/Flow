@@ -688,6 +688,34 @@ impl Mesh {
         }
     }
 
+    fn footprint(&mut self, mat: Material, index: usize, c: Sample, pose: u16, scale: u8) {
+        let size = f32::from(scale) / 6.;
+        let inset = 0.208 * size;
+        let centre = |n: u16| (f32::from(n & 31) / 31.).clamp(inset, 1. - inset);
+        let x = (index % W) as f32 + centre(pose);
+        let z = (index / W) as f32 + centre(pose >> 5);
+        let yaw = f32::from(pose >> 10) * std::f32::consts::TAU / 64.;
+        let (sin, cos) = yaw.sin_cos();
+        let point = |u: f32, v: f32| {
+            [
+                x + size * (u * cos - v * sin),
+                c.height + 0.008,
+                z + size * (u * sin + v * cos),
+            ]
+        };
+        // Rounded shoes read poorly against pixels at this scale. Leave a
+        // narrow dry arch between a square heel and the wider forefoot.
+        for (lo, hi, w) in [(-0.173, -0.071, 0.069), (-0.030, 0.179, 0.095)] {
+            let v = [point(lo, -w), point(lo, w), point(hi, w), point(hi, -w)];
+            self.quads.push(mat.quad(
+                v,
+                v.map(|p| [p[0], p[2]]),
+                3,
+                [c.wet, c.substrate as f32 / 5., 0., 0.],
+            ));
+        }
+    }
+
     // Project onto the submerged block faces, including when the camera
     // is below the free surface. These optional tiles never take capacity
     // away from liquid boundaries or the moving spray.
@@ -892,6 +920,10 @@ impl Mesh {
             }
             if c.depth == 0. {
                 if wet_edges && (c.wet > 0.08 || c.beads != [0; 4]) && c.height < 10. {
+                    if let Some((pose, size)) = c.print {
+                        self.footprint(mat, i, c, pose, size);
+                        continue;
+                    }
                     let v = [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]]
                         .map(|[a, b]| [a as f32, c.height + 0.007, b as f32]);
                     let [a, b, d, e] = c.beads;
@@ -1792,6 +1824,31 @@ mod tests {
         };
         (f, mat)
     }
+    #[test]
+    fn heel_and_toe_stay_on_their_block_at_every_heading() {
+        let (_, mat) = water_scene();
+        let mut m = Mesh::default();
+        let c = Sample {
+            height: 1.,
+            wet: 0.9,
+            ..Default::default()
+        };
+        for dir in 0..64 {
+            for pos in [0, 31, 31 << 5, 1023] {
+                m.quads.clear();
+                m.footprint(mat, 2 * W + 1, c, (dir << 10) | pos, 12);
+                assert_eq!(m.quads.len(), 2);
+                for q in &m.quads {
+                    for p in q.corners {
+                        assert!((1.0..2.0).contains(&(p[0] - mat.origin[0])));
+                        assert!((2.0..3.0).contains(&(p[2] - mat.origin[2])));
+                        assert!((p[1] - mat.origin[1] - 1.008).abs() < 1e-5);
+                    }
+                }
+            }
+        }
+    }
+
     #[test]
     fn grouped_outflow_reaches_the_mesh_and_detaches_when_the_shelf_breaks() {
         use crate::surf::{Column, Pool, UNIT};

@@ -716,6 +716,7 @@ impl Pool {
     }
     pub fn tick_with(&mut self, mut solid: impl FnMut([i32; 3]) -> bool) {
         self.trails.finish(self.step, &mut self.held);
+        self.trails.age_marks(self.step, &self.cell);
         self.step = self.step.wrapping_add(1);
         self.release();
         self.edges();
