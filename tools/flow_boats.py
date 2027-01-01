@@ -4,6 +4,7 @@ Use --boats with flow_loopback.py and a disposable packaged Cove. This
 test requires a dedicated server and two local operators.
 """
 
+import math
 import re
 
 from flow_basin import require
@@ -23,7 +24,13 @@ def parse(line):
 
 
 def hull(c):
-    return parse(feedback(c, "hull 0 63 11", "Flow hull"))
+    try:
+        return parse(feedback(c, "hull 0 63 11", "Flow hull"))
+    except RuntimeError as exc:
+        if "No hull within" not in str(exc):
+            raise
+        x, y, z = (math.floor(v) for v in motion(c)["Pos"])
+        return parse(feedback(c, f"hull {x} {y} {z}", "Flow hull"))
 
 
 def view(c):
@@ -66,20 +73,72 @@ def motion(c):
     return row
 
 
+def broadside(entity):
+    """Aim the same radius-two pulse across both supports on one rail.
+
+    A mounted boat can travel several blocks while its client reconciles
+    motion, even with external currents off. Use the actual horizontal
+    position and yaw when the water clock stops. Match vessel::stations.
+    """
+    x, _, z = entity["Pos"]
+    yaw = math.radians(entity["Rotation"][0])
+    fx, fz = -math.sin(yaw), math.cos(yaw)
+
+    def stations(side):
+        return [
+            (math.floor(x + a * .79 * fx - side * .54 * fz),
+             math.floor(z + a * .79 * fz + side * .54 * fx))
+            for a in (-1, 1)
+        ]
+
+    wet, dry = stations(1), stations(-1)
+    choices = []
+    for u in range(math.floor(x) - 3, math.floor(x) + 4):
+        for v in range(math.floor(z) - 3, math.floor(z) + 4):
+            def hit(q):
+                return (q[0] - u) ** 2 + (q[1] - v) ** 2 <= 4
+
+            if all(map(hit, wet)):
+                distance = (u + .5 - x + 2 * fz) ** 2 + (v + .5 - z - 2 * fx) ** 2
+                offset = abs(u - math.floor(x)) + abs(v - math.floor(z))
+                choices.append((sum(map(hit, dry)), distance, offset, u, v))
+    overlap, _, _, u, v = min(choices)
+    if not overlap:
+        return [(u, v, 2)]
+
+    # At some sub-block offsets a disk covering both near stations
+    # necessarily touches the far rail with its tip. Move only those
+    # cells to the nearest free positions behind the crest. The paused
+    # water still receives exactly thirteen full columns in one tick.
+    disk = {
+        (u + a, v + b) for a in range(-2, 3) for b in range(-2, 3)
+        if a * a + b * b <= 4
+    } - set(dry)
+    behind = sorted(
+        (a * a + b * b, -a * fz + b * fx, u + a, v + b)
+        for a in range(-3, 4) for b in range(-3, 4)
+        if -a * fz + b * fx > 0 and (u + a, v + b) not in disk | set(dry)
+    )
+    disk.update((a, b) for _, _, a, b in behind[:13 - len(disk)])
+    require(len(disk) == 13 and set(wet) <= disk, f"rails share a column at {entity}")
+    return [(a, b, 0) for a, b in sorted(disk)]
+
+
 def wave(c, gap):
-    # Each stroke adds 13 blocks of water at the same cells, west of
-    # the boat. Server ticks determine spacing independently of client FPS.
+    # Keep the source fixed after aiming. Server ticks set the spacing.
     c.command("tick freeze")
     c.call("wait", 5)
     ticks = []
     try:
         start = status(c)
-        berth = motion(c)
         c.call("wait", 12)
+        berth = motion(c)
+        pulse = broadside(berth)
         idle = status(c)
         require(idle["step"] == start["step"], f"water advanced under /tick freeze: {start['step']} to {idle['step']}")
         for _ in range(4):
-            feedback(c, "brush -2 63 11 2 add 4096", "Updated add")
+            for u, v, radius in pulse:
+                feedback(c, f"brush {u} 63 {v} {radius} add 4096", "Updated add")
             c.command(f"tick step {gap}")
             c.call("wait", gap + 6)
             ticks.append(status(c))
@@ -91,7 +150,7 @@ def wave(c, gap):
         added = ticks[-1]["edits"] - start["edits"]
         require(added == 4 * 13 * 4096, "water brush missed part of the pool")
         result = {"gap": gap, "idle_steps": idle["step"] - start["step"],
-                  "steps": observed, "added": added, "after": hull(c), "berth": berth}
+                  "steps": observed, "added": added, "after": hull(c), "berth": berth, "pulse": pulse}
         if gap == 1:
             trace = result["trace"] = []
             for tick in range(0, 21, 2):
@@ -217,8 +276,9 @@ def recovery(c, g, out, folder):
         and inverted["riders"] == 0,
         "the same charge sent rapidly did not overturn and unload the boat",
     )
-    c.command("tp @s 0.5 63.3 13")
-    c.call("look-at", 0.5, 63.2, 11)
+    x, y, z = motion(g)["Pos"]
+    c.command(f"tp @s {x} {y + .55} {z + 2}")
+    c.call("look-at", x, y + .24, z)
     photo(g, folder, "inverted")
     both = out["inverted_views"] = [view(c), view(g)]
     require(
@@ -229,7 +289,8 @@ def recovery(c, g, out, folder):
     c.call("wait", 10)
     require(hull(g)["riders"] == 0, "inverted hull accepted a passenger")
     c.command("item replace entity @s weapon.mainhand with air")
-    c.call("look-at", 0.5, 63.2, 11)
+    x, y, z = motion(g)["Pos"]
+    c.call("look-at", x, y + .24, z)
     c.call("wait", 6)
     c.call("use-item")
     c.call("wait", 85)
