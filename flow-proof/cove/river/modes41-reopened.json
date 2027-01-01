@@ -1,0 +1,43 @@
+{
+  "policy": "Flow Custom. Keep existing effects and set each independently with /flow effect. 5 protected areas. Extensions=false. All protections including released sites flow_in=48 flow_out=0 other_in=0 other_out=48 formed=6 refill=48 net=0 (eighths). /flow kept 1",
+  "reopened": {
+    "flow_in": 48,
+    "flow_out": 0,
+    "other_in": 0,
+    "other_out": 48,
+    "formed": 6,
+    "refill": 48,
+    "net": 0
+  },
+  "before": {
+    "flow_in": 48,
+    "flow_out": 0,
+    "other_in": 0,
+    "other_out": 48,
+    "formed": 6,
+    "refill": 48,
+    "net": 0
+  },
+  "initial_eighths": 32,
+  "final_eighths": 32,
+  "after": {
+    "flow_in": 56,
+    "flow_out": 0,
+    "other_in": 0,
+    "other_out": 56,
+    "formed": 7,
+    "refill": 56,
+    "net": 0
+  },
+  "accounted": true,
+  "lifetime": {
+    "flow_in": 56,
+    "flow_out": 0,
+    "other_in": 0,
+    "other_out": 56,
+    "formed": 7,
+    "refill": 56,
+    "net": 0
+  },
+  "ok": true
+}

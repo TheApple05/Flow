@@ -162,3 +162,29 @@ In the [ordinary pool](bed41.json), the same 648 eighths covered [sandstone](san
 The [closed pool](twilight41.json) kept all 3,551,232 units from step 60 to 459. At [dawn](dawn41.png) eight patches carried low mist and [turning mist off](disabled41.png) removed them. No patches remained at noon. Heating the water produced seven [rising plumes](thermal41.png) and Potato suppressed them. Steam here describes the appearance at the surface. This check disables evaporation.
 
 **The nighttime disturbance failed.** The [splash](disturbed41.png) brightened visibly, yet the count of emitting cells went from 182 to 171 and then 214 [after five seconds](rest41.png). Neither fresh water nor the disabled effect showed emission. Alpha.11 kept exciting older foam. The [new response](https://github.com/TheApple05/Flow/commit/b4cd0348ced29b10a93c5d8ca8cc248f50a2d784) uses acceleration and new aeration, with a closed-pool regression using the real simulation and packet encoding. [Latz Laboratory](https://latzlab.ucsd.edu/bioluminescence/dinoflagellates/dinoflagellate-bioluminescence/) describes brief flashes triggered by mechanical stress. Flow approximates the combined light in a whole block. Its threshold and fade are game parameters. Repeat the nighttime run before accepting the change.
+
+## Keep the well running
+
+[Six modes](modes41.json) · [Reopened world](modes41-reopened.json) · [Reproduce](../../../tools/flow_modes.py)
+
+On the native alpha.11 client, the survey recognized a well, wheat and farmland, a soul-sand elevator, a powered piston and a fountain. Each attempt to adopt an uncertain build left the blocks unchanged. We kept all five under Horizon's normal rules and applied each mode to a separate basin in the same save.
+
+| What we changed | What we observed |
+| --- | --- |
+| Visual Only, then Vanilla Enhanced | Regional physics read disabled. The server refused a new regional spring in both modes. |
+| Balanced, Realistic and Simulation | The basin reported three distinct combinations of physical effects. |
+| Custom after Simulation | It preserved the last combination. All five protections were still present on reopening the save. |
+| Remove one source by command in every mode | The four-block well returned to 32 eighths each time. The server counted 48 eighths removed externally and 48 supplied by the well. |
+| Restart the game and remove one more | Both counters resumed from 48 and reached 56. Net water remained zero. |
+
+The crop, six bubble-column cells, extended piston and fountain water survived every switch. This tests the observed blocks. It does not test crop growth over a season, piston timing or the full range of builds in users' old saves.
+
+## Through the pool floor
+
+[Portable package and stock client digests](portable41-build.json) · [Portable observations](portable41.json) · [Native observations](bed41.json)
+
+The same floor swap on the portable alpha.11 build passed all eleven checks. The well and this pool are separate tests. This pool contained 648 eighths before and after leaving it behind. The change in average brightness from sandstone to black concrete was 107.24 near the camera and 98.53 farther back. Native measured 107.10 and 98.56. This is one completed portable run. The earlier WebAssembly time limit remains a release risk.
+
+In the [earlier estuary](after-estuary.png), the edge at lower left hid the bed. In the [new estuary](estuary41.png), the floor remains visible across that edge. The [view out to sea](crest41.png) shows a lighter strip beyond the rock. There is still an abrupt change in the reflections. At the [base of the curtain](curtain41.png), foam catches on the steps but some edges look square and too bright. The [low camera](waterline41.png) looks up at the surface from below. It does not establish a convincing split view.
+
+The [fifteen-camera run](coast41.json) covered 983 steps. The spring delivered 885 units per step. No command added or removed water. The rain counter rose before the Voxel views, so these are independent observations. The [comparison](../../../tools/flow_coast_views.py) now requests longer clear weather. Use `--matched` for the separate held-packet test.

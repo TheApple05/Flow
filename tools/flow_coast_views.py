@@ -20,7 +20,7 @@ from flow_water_check import read
 
 
 def views(c, output, result):
-    for command in ("gamemode spectator @s", "weather clear 800", "time set noon"):
+    for command in ("gamemode spectator @s", "weather clear 12000", "time set noon"):
         c.command(command)
     c.call("key", "f1", "tap")
     c.call("wait", 60)

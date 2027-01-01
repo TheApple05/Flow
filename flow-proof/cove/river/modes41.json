@@ -1,0 +1,321 @@
+{
+  "structures": {
+    "generator": 32,
+    "farm": 1,
+    "elevator": 6,
+    "redstone": 1,
+    "build": 29
+  },
+  "previews": {
+    "generator": "Flow preview \u2022 1 body, 32 eighths, possible feeds 0. generator. No changes. /flow inspect 1 \u2022 keep vanilla with /flow keep or review manually",
+    "farm": "Flow preview \u2022 1 body, 8 eighths, possible feeds 0. farm. No changes. /flow inspect 1 \u2022 keep vanilla with /flow keep or review manually",
+    "elevator": "Flow preview \u2022 0 bodies, 0 eighths, possible feeds 0. elevator, build. No changes. /flow inspect 1 \u2022 keep vanilla with /flow keep or review manually",
+    "redstone": "Flow preview \u2022 1 body, 8 eighths, possible feeds 0. redstone. No changes. /flow inspect 1 \u2022 keep vanilla with /flow keep or review manually",
+    "build": "Flow preview \u2022 1 body, 224 eighths, possible feeds 1. build. No changes. /flow inspect 1 \u2022 keep vanilla with /flow keep or review manually"
+  },
+  "modes": {
+    "visual": {
+      "warning": "Current Balanced. Client presentation over normal water and movement. Applies to the selected basin. A flood cannot be undone. /flow apply visual",
+      "policy": "Flow Visual. Client presentation over normal water and movement. 5 protected areas. Extensions=false. All protections including released sites flow_in=0 flow_out=0 other_in=0 other_out=0 formed=0 refill=0 net=0 (eighths). /flow kept 1",
+      "disabled": "Flow disabled units=0 supplied=0 springs=0 steps=0 returned=0 effects=15 auto=false pending=0 skipped=0 snow=0 groundwater=0 precipitation=0 slept=0 frozen=0 reserve=0 coast_in=0 coast_out=0 sealed=0 far=0 far_sleep=0 reunions=0 managed=0 ice=0 thawed=0",
+      "before": {
+        "flow_in": 0,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 0,
+        "formed": 0,
+        "refill": 0,
+        "net": 0
+      },
+      "initial_eighths": 32,
+      "final_eighths": 32,
+      "after": {
+        "flow_in": 8,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 8,
+        "formed": 1,
+        "refill": 8,
+        "net": 0
+      },
+      "accounted": true,
+      "builds": {
+        "generator": 32,
+        "farm": 1,
+        "elevator": 6,
+        "redstone": 1,
+        "build": 29
+      }
+    },
+    "enhanced": {
+      "warning": "Current Visual. Normal block levels and movement with wakes triggered by the server. Applies to the selected basin. A flood cannot be undone. /flow apply enhanced",
+      "policy": "Flow Enhanced. Normal block levels and movement with wakes triggered by the server. 5 protected areas. Extensions=false. All protections including released sites flow_in=8 flow_out=0 other_in=0 other_out=8 formed=1 refill=8 net=0 (eighths). /flow kept 1",
+      "disabled": "Flow disabled units=0 supplied=0 springs=0 steps=0 returned=0 effects=15 auto=false pending=0 skipped=0 snow=0 groundwater=0 precipitation=0 slept=0 frozen=0 reserve=0 coast_in=0 coast_out=0 sealed=0 far=0 far_sleep=0 reunions=0 managed=0 ice=0 thawed=0",
+      "before": {
+        "flow_in": 8,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 8,
+        "formed": 1,
+        "refill": 8,
+        "net": 0
+      },
+      "initial_eighths": 32,
+      "final_eighths": 32,
+      "after": {
+        "flow_in": 16,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 16,
+        "formed": 2,
+        "refill": 16,
+        "net": 0
+      },
+      "accounted": true,
+      "builds": {
+        "generator": 32,
+        "farm": 1,
+        "elevator": 6,
+        "redstone": 1,
+        "build": 29
+      }
+    },
+    "balanced": {
+      "warning": "Current Enhanced. Finite water, currents, hull movement and protected feeds. No capsize or survival penalties. Applies to the selected basin. A flood cannot be undone. /flow apply balanced",
+      "policy": "Flow Balanced. Finite water, currents, hull movement and protected feeds. No capsize or survival penalties. 5 protected areas. Extensions=false. All protections including released sites flow_in=16 flow_out=0 other_in=0 other_out=16 formed=2 refill=16 net=0 (eighths). /flow kept 1",
+      "basin": {
+        "units": 224,
+        "supplied": 0,
+        "springs": 0,
+        "steps": 4,
+        "returned": 0,
+        "effects": 207,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0,
+        "frozen": 0,
+        "reserve": 0,
+        "coast_in": 0,
+        "coast_out": 0,
+        "sealed": 0,
+        "far": 0,
+        "far_sleep": 0,
+        "reunions": 0,
+        "managed": 0,
+        "ice": 0,
+        "thawed": 0
+      },
+      "before": {
+        "flow_in": 16,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 16,
+        "formed": 2,
+        "refill": 16,
+        "net": 0
+      },
+      "initial_eighths": 32,
+      "final_eighths": 32,
+      "after": {
+        "flow_in": 24,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 24,
+        "formed": 3,
+        "refill": 24,
+        "net": 0
+      },
+      "accounted": true,
+      "builds": {
+        "generator": 32,
+        "farm": 1,
+        "elevator": 6,
+        "redstone": 1,
+        "build": 29
+      }
+    },
+    "realistic": {
+      "warning": "Current Balanced. Also rain, snow, groundwater, evaporation, freezing, surges and undertow. Applies to the selected basin. A flood cannot be undone. /flow apply realistic",
+      "policy": "Flow Realistic. Also rain, snow, groundwater, evaporation, freezing, surges and undertow. 5 protected areas. Extensions=false. All protections including released sites flow_in=24 flow_out=0 other_in=0 other_out=24 formed=3 refill=24 net=0 (eighths). /flow kept 1",
+      "basin": {
+        "units": 224,
+        "supplied": 0,
+        "springs": 0,
+        "steps": 24,
+        "returned": 0,
+        "effects": 30975,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0,
+        "frozen": 0,
+        "reserve": 0,
+        "coast_in": 0,
+        "coast_out": 0,
+        "sealed": 0,
+        "far": 0,
+        "far_sleep": 0,
+        "reunions": 0,
+        "managed": 0,
+        "ice": 0,
+        "thawed": 0
+      },
+      "before": {
+        "flow_in": 24,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 24,
+        "formed": 3,
+        "refill": 24,
+        "net": 0
+      },
+      "initial_eighths": 32,
+      "final_eighths": 32,
+      "after": {
+        "flow_in": 32,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 32,
+        "formed": 4,
+        "refill": 32,
+        "net": 0
+      },
+      "accounted": true,
+      "builds": {
+        "generator": 32,
+        "farm": 1,
+        "elevator": 6,
+        "redstone": 1,
+        "build": 29
+      }
+    },
+    "simulation": {
+      "warning": "Current Realistic. Realistic plus capsize, drowning and pressure hazards. Applies to the selected basin. A flood cannot be undone. /flow apply simulation",
+      "policy": "Flow Simulation. Realistic plus capsize, drowning and pressure hazards. 5 protected areas. Extensions=false. All protections including released sites flow_in=32 flow_out=0 other_in=0 other_out=32 formed=4 refill=32 net=0 (eighths). /flow kept 1",
+      "basin": {
+        "units": 224,
+        "supplied": 0,
+        "springs": 0,
+        "steps": 44,
+        "returned": 0,
+        "effects": 32767,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0,
+        "frozen": 0,
+        "reserve": 0,
+        "coast_in": 0,
+        "coast_out": 0,
+        "sealed": 0,
+        "far": 0,
+        "far_sleep": 0,
+        "reunions": 0,
+        "managed": 0,
+        "ice": 0,
+        "thawed": 0
+      },
+      "before": {
+        "flow_in": 32,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 32,
+        "formed": 4,
+        "refill": 32,
+        "net": 0
+      },
+      "initial_eighths": 32,
+      "final_eighths": 32,
+      "after": {
+        "flow_in": 40,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 40,
+        "formed": 5,
+        "refill": 40,
+        "net": 0
+      },
+      "accounted": true,
+      "builds": {
+        "generator": 32,
+        "farm": 1,
+        "elevator": 6,
+        "redstone": 1,
+        "build": 29
+      }
+    },
+    "custom": {
+      "warning": "Current Simulation. Keep existing effects and set each independently with /flow effect. Applies to the selected basin. A flood cannot be undone. /flow apply custom",
+      "policy": "Flow Custom. Keep existing effects and set each independently with /flow effect. 5 protected areas. Extensions=false. All protections including released sites flow_in=40 flow_out=0 other_in=0 other_out=40 formed=5 refill=40 net=0 (eighths). /flow kept 1",
+      "basin": {
+        "units": 224,
+        "supplied": 0,
+        "springs": 0,
+        "steps": 64,
+        "returned": 0,
+        "effects": 32767,
+        "pending": 0,
+        "skipped": 0,
+        "snow": 0,
+        "groundwater": 0,
+        "precipitation": 0,
+        "slept": 0,
+        "frozen": 0,
+        "reserve": 0,
+        "coast_in": 0,
+        "coast_out": 0,
+        "sealed": 0,
+        "far": 0,
+        "far_sleep": 0,
+        "reunions": 0,
+        "managed": 0,
+        "ice": 0,
+        "thawed": 0
+      },
+      "before": {
+        "flow_in": 40,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 40,
+        "formed": 5,
+        "refill": 40,
+        "net": 0
+      },
+      "initial_eighths": 32,
+      "final_eighths": 32,
+      "after": {
+        "flow_in": 48,
+        "flow_out": 0,
+        "other_in": 0,
+        "other_out": 48,
+        "formed": 6,
+        "refill": 48,
+        "net": 0
+      },
+      "accounted": true,
+      "builds": {
+        "generator": 32,
+        "farm": 1,
+        "elevator": 6,
+        "redstone": 1,
+        "build": 29
+      }
+    }
+  },
+  "checks": {
+    "nonphysical": true,
+    "distinct_presets": true,
+    "custom_keeps_settings": true,
+    "well": true,
+    "structures": true,
+    "six_draws": true
+  },
+  "ok": true
+}

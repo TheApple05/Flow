@@ -1,0 +1,118 @@
+{
+  "empty": {
+    "columns": 127,
+    "dry": 1597,
+    "candidates": 646,
+    "unknown": 0,
+    "reopened": 10,
+    "atlas": 1
+  },
+  "placed": {
+    "columns": 127,
+    "dry": 1609,
+    "candidates": 732,
+    "unknown": 0,
+    "reopened": 11,
+    "atlas": 1,
+    "style": "smooth",
+    "units": 208
+  },
+  "filled": {
+    "columns": 127,
+    "dry": 1649,
+    "candidates": 850,
+    "unknown": 0,
+    "reopened": 12,
+    "atlas": 1,
+    "style": "smooth",
+    "units": 648
+  },
+  "stock_view": {
+    "columns": 127,
+    "dry": 1667,
+    "candidates": 856,
+    "unknown": 0,
+    "reopened": 13,
+    "atlas": 1,
+    "style": "off",
+    "units": 648
+  },
+  "restored": {
+    "columns": 127,
+    "dry": 2695,
+    "candidates": 1043,
+    "unknown": 0,
+    "reopened": 13,
+    "atlas": 1,
+    "style": "smooth",
+    "units": 648
+  },
+  "away": {
+    "columns": 121,
+    "dry": 3748,
+    "candidates": 1310,
+    "unknown": 0,
+    "reopened": 20,
+    "atlas": 1
+  },
+  "returned": {
+    "columns": 152,
+    "dry": 4783,
+    "candidates": 1498,
+    "unknown": 0,
+    "reopened": 20,
+    "atlas": 1,
+    "style": "smooth",
+    "units": 648
+  },
+  "slate": {
+    "columns": 152,
+    "dry": 4793,
+    "candidates": 1510,
+    "unknown": 0,
+    "reopened": 20,
+    "atlas": 1,
+    "style": "smooth",
+    "units": 648
+  },
+  "sand": {
+    "columns": 152,
+    "dry": 4803,
+    "candidates": 1512,
+    "unknown": 0,
+    "reopened": 20,
+    "atlas": 1,
+    "style": "smooth",
+    "units": 648
+  },
+  "bed": {
+    "returned": {
+      "far": 151.89,
+      "near": 171.45
+    },
+    "slate": {
+      "far": 53.36,
+      "near": 64.21
+    },
+    "sand": {
+      "far": 151.89,
+      "near": 171.53
+    },
+    "near_delta": 107.24,
+    "far_delta": 98.53
+  },
+  "checks": {
+    "single": true,
+    "full": true,
+    "styles": true,
+    "indexed": true,
+    "skip": true,
+    "sprite": true,
+    "front_bed": true,
+    "back_bed": true,
+    "reopen": true,
+    "render": true,
+    "return": true
+  },
+  "ok": true
+}
