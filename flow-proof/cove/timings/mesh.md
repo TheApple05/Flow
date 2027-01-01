@@ -15,3 +15,15 @@ The optimized mesh builder took **36–48% less CPU time** on three fixed pairs 
 Build both revisions using the same SDK as the [test instructions](../../../FLOW-GUIDE.md#rebuild). Run each optimized test binary with `--ignored --nocapture --test-threads 1 profile_water_mesh`. Use the same five pairs, switching order between rounds. In the raw data candidate 0 is the earlier code. For each step calculate `100 × (after / before − 1)` per pair and average those five changes. Multiply the sample standard deviation of the changes by `2.776445 / √5` for the 95% half-width in percentage points.
 
 The [native frame and tick trials](README.md) still miss Flow's performance target. The first public Cove build predates this change.
+
+## Reuse of the shelf layout
+
+The [second comparison](shelf.json) isolates layout reuse between [alpha.5](https://github.com/TheApple05/Flow/commit/3c411640d69467a0be4adba2bd98896103130b21) and [alpha.6](https://github.com/TheApple05/Flow/commit/09454aa2f0fe93938654660012db2ab071ea6265). Five alternating pairs ran on one logical CPU with no competing build or renderer. Each timing averages 512 Smooth assemblies. A background backup service was permitted. Use this run to identify promising cases, especially given the wide intervals outside step 408.
+
+| Step | Original µs | Rebuild each frame | Rebuild every eighth frame | Already cached |
+| --- | ---: | ---: | ---: | ---: |
+| 225 | 219.86 | +4.60 ± 8.09% | +6.37 ± 13.35% | +2.91 ± 9.06% |
+| 408 | 269.63 | −11.40 ± 11.59% | −21.74 ± 4.12% | −23.23 ± 5.14% |
+| 480 | 245.13 | +3.80 ± 6.88% | −4.67 ± 20.68% | −5.75 ± 21.95% |
+
+Percentages compare paired CPU time using the same 95% calculation above. Only the step 408 reuse intervals exclude zero. Counts and digests matched across all ten runs at each step, including positions, UVs, colors and sheet boundaries in the three styles. The three cases total 97,657, 120,870 and 110,006 quads respectively across 51 poses per case. The test ends before validation, upload, scene depth reads and shading. It cannot establish a change in FPS.

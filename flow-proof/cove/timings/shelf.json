@@ -1,0 +1,522 @@
+{
+  "revisions": [
+    "3c411640d69467a0be4adba2bd98896103130b21",
+    "09454aa2f0fe93938654660012db2ab071ea6265"
+  ],
+  "iterations": 512,
+  "frames_between_rebuilds": [
+    1,
+    8,
+    0
+  ],
+  "geometry": {
+    "225": [
+      97657,
+      "9b57db392b546fca"
+    ],
+    "408": [
+      120870,
+      "d7569827f1264f3d"
+    ],
+    "480": [
+      110006,
+      "b413fe1efff5162c"
+    ]
+  },
+  "summary": [
+    {
+      "step": 225,
+      "refresh": 1,
+      "baseline_us": 219.86,
+      "after_us": 230.89,
+      "paired_pct": 4.6,
+      "half95": 8.09
+    },
+    {
+      "step": 225,
+      "refresh": 8,
+      "baseline_us": 219.86,
+      "after_us": 235.56,
+      "paired_pct": 6.37,
+      "half95": 13.35
+    },
+    {
+      "step": 225,
+      "refresh": 0,
+      "baseline_us": 219.86,
+      "after_us": 227.79,
+      "paired_pct": 2.91,
+      "half95": 9.06
+    },
+    {
+      "step": 408,
+      "refresh": 1,
+      "baseline_us": 269.63,
+      "after_us": 241.97,
+      "paired_pct": -11.4,
+      "half95": 11.59
+    },
+    {
+      "step": 408,
+      "refresh": 8,
+      "baseline_us": 269.63,
+      "after_us": 211.86,
+      "paired_pct": -21.74,
+      "half95": 4.12
+    },
+    {
+      "step": 408,
+      "refresh": 0,
+      "baseline_us": 269.63,
+      "after_us": 206.02,
+      "paired_pct": -23.23,
+      "half95": 5.14
+    },
+    {
+      "step": 480,
+      "refresh": 1,
+      "baseline_us": 245.13,
+      "after_us": 255.54,
+      "paired_pct": 3.8,
+      "half95": 6.88
+    },
+    {
+      "step": 480,
+      "refresh": 8,
+      "baseline_us": 245.13,
+      "after_us": 226.47,
+      "paired_pct": -4.67,
+      "half95": 20.68
+    },
+    {
+      "step": 480,
+      "refresh": 0,
+      "baseline_us": 245.13,
+      "after_us": 223.62,
+      "paired_pct": -5.75,
+      "half95": 21.95
+    }
+  ],
+  "observations": [
+    {
+      "pair": 0,
+      "candidate": 0,
+      "step": 225,
+      "refresh": null,
+      "mean_ns": 269676
+    },
+    {
+      "pair": 0,
+      "candidate": 0,
+      "step": 408,
+      "refresh": null,
+      "mean_ns": 348146
+    },
+    {
+      "pair": 0,
+      "candidate": 0,
+      "step": 480,
+      "refresh": null,
+      "mean_ns": 342820
+    },
+    {
+      "pair": 0,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 1,
+      "mean_ns": 303400
+    },
+    {
+      "pair": 0,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 8,
+      "mean_ns": 325396
+    },
+    {
+      "pair": 0,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 0,
+      "mean_ns": 311276
+    },
+    {
+      "pair": 0,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 1,
+      "mean_ns": 364749
+    },
+    {
+      "pair": 0,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 8,
+      "mean_ns": 288431
+    },
+    {
+      "pair": 0,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 0,
+      "mean_ns": 250957
+    },
+    {
+      "pair": 0,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 1,
+      "mean_ns": 373632
+    },
+    {
+      "pair": 0,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 8,
+      "mean_ns": 227290
+    },
+    {
+      "pair": 0,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 0,
+      "mean_ns": 221537
+    },
+    {
+      "pair": 1,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 1,
+      "mean_ns": 227020
+    },
+    {
+      "pair": 1,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 8,
+      "mean_ns": 236231
+    },
+    {
+      "pair": 1,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 0,
+      "mean_ns": 211617
+    },
+    {
+      "pair": 1,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 1,
+      "mean_ns": 210660
+    },
+    {
+      "pair": 1,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 8,
+      "mean_ns": 199587
+    },
+    {
+      "pair": 1,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 0,
+      "mean_ns": 208186
+    },
+    {
+      "pair": 1,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 1,
+      "mean_ns": 235574
+    },
+    {
+      "pair": 1,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 8,
+      "mean_ns": 228472
+    },
+    {
+      "pair": 1,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 0,
+      "mean_ns": 218671
+    },
+    {
+      "pair": 1,
+      "candidate": 0,
+      "step": 225,
+      "refresh": null,
+      "mean_ns": 205325
+    },
+    {
+      "pair": 1,
+      "candidate": 0,
+      "step": 408,
+      "refresh": null,
+      "mean_ns": 252658
+    },
+    {
+      "pair": 1,
+      "candidate": 0,
+      "step": 480,
+      "refresh": null,
+      "mean_ns": 215570
+    },
+    {
+      "pair": 2,
+      "candidate": 0,
+      "step": 225,
+      "refresh": null,
+      "mean_ns": 203588
+    },
+    {
+      "pair": 2,
+      "candidate": 0,
+      "step": 408,
+      "refresh": null,
+      "mean_ns": 244738
+    },
+    {
+      "pair": 2,
+      "candidate": 0,
+      "step": 480,
+      "refresh": null,
+      "mean_ns": 220128
+    },
+    {
+      "pair": 2,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 1,
+      "mean_ns": 208187
+    },
+    {
+      "pair": 2,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 8,
+      "mean_ns": 203512
+    },
+    {
+      "pair": 2,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 0,
+      "mean_ns": 203688
+    },
+    {
+      "pair": 2,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 1,
+      "mean_ns": 214326
+    },
+    {
+      "pair": 2,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 8,
+      "mean_ns": 190627
+    },
+    {
+      "pair": 2,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 0,
+      "mean_ns": 187317
+    },
+    {
+      "pair": 2,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 1,
+      "mean_ns": 219537
+    },
+    {
+      "pair": 2,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 8,
+      "mean_ns": 218547
+    },
+    {
+      "pair": 2,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 0,
+      "mean_ns": 217859
+    },
+    {
+      "pair": 3,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 1,
+      "mean_ns": 207266
+    },
+    {
+      "pair": 3,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 8,
+      "mean_ns": 208760
+    },
+    {
+      "pair": 3,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 0,
+      "mean_ns": 205178
+    },
+    {
+      "pair": 3,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 1,
+      "mean_ns": 210042
+    },
+    {
+      "pair": 3,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 8,
+      "mean_ns": 189711
+    },
+    {
+      "pair": 3,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 0,
+      "mean_ns": 190127
+    },
+    {
+      "pair": 3,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 1,
+      "mean_ns": 222086
+    },
+    {
+      "pair": 3,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 8,
+      "mean_ns": 225900
+    },
+    {
+      "pair": 3,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 0,
+      "mean_ns": 217301
+    },
+    {
+      "pair": 3,
+      "candidate": 0,
+      "step": 225,
+      "refresh": null,
+      "mean_ns": 209638
+    },
+    {
+      "pair": 3,
+      "candidate": 0,
+      "step": 408,
+      "refresh": null,
+      "mean_ns": 257939
+    },
+    {
+      "pair": 3,
+      "candidate": 0,
+      "step": 480,
+      "refresh": null,
+      "mean_ns": 229443
+    },
+    {
+      "pair": 4,
+      "candidate": 0,
+      "step": 225,
+      "refresh": null,
+      "mean_ns": 211083
+    },
+    {
+      "pair": 4,
+      "candidate": 0,
+      "step": 408,
+      "refresh": null,
+      "mean_ns": 244668
+    },
+    {
+      "pair": 4,
+      "candidate": 0,
+      "step": 480,
+      "refresh": null,
+      "mean_ns": 217685
+    },
+    {
+      "pair": 4,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 1,
+      "mean_ns": 208563
+    },
+    {
+      "pair": 4,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 8,
+      "mean_ns": 203885
+    },
+    {
+      "pair": 4,
+      "candidate": 1,
+      "step": 225,
+      "refresh": 0,
+      "mean_ns": 207203
+    },
+    {
+      "pair": 4,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 1,
+      "mean_ns": 210066
+    },
+    {
+      "pair": 4,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 8,
+      "mean_ns": 190922
+    },
+    {
+      "pair": 4,
+      "candidate": 1,
+      "step": 408,
+      "refresh": 0,
+      "mean_ns": 193531
+    },
+    {
+      "pair": 4,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 1,
+      "mean_ns": 226892
+    },
+    {
+      "pair": 4,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 8,
+      "mean_ns": 232160
+    },
+    {
+      "pair": 4,
+      "candidate": 1,
+      "step": 480,
+      "refresh": 0,
+      "mean_ns": 242756
+    }
+  ]
+}
