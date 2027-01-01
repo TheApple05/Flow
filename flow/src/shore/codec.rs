@@ -1663,11 +1663,30 @@ mod tests {
             force: 71,
             rock: false,
         });
-        let old = snapshot(&s);
+        // A complete observation also carries the 24-byte sea header.
+        // Strip only the new section, then check both packet generations.
+        s.pool.ocean = true;
+        let base = snapshot(&s);
         let data = observation(&s);
-        assert_eq!(data.len(), old.len() + 19);
-        assert_eq!(picture(&data).unwrap().landings, Some(s.pool.landings));
-        assert!(picture(&old).unwrap().landings.is_none());
+        assert_eq!(data.len(), 19 + 24 + base.len());
+        assert_eq!(&data[..4], WIRE_LANDINGS);
+        assert_eq!(data[4], 0b10001);
+        let old = &data[19..];
+        assert!(old.starts_with(WIRE_SEA));
+        assert_eq!(&old[24..], base);
+        let legacy = picture(old).unwrap();
+        let updated = picture(&data).unwrap();
+        assert!(legacy.sea.is_some() && updated.sea.is_some());
+        assert_eq!(updated.landings, Some(s.pool.landings));
+        assert!(legacy.landings.is_none());
+        s.pool.ocean = false;
+        let inland = observation(&s);
+        assert_eq!(inland.len(), 19 + base.len());
+        assert_eq!(&inland[..19], &data[..19]);
+        assert_eq!(&inland[19..], base);
+        let view = picture(&inland).unwrap();
+        assert!(view.sea.is_none());
+        assert_eq!(view.landings, updated.landings);
         for i in 0..19 {
             assert!(picture(&data[..i]).is_none());
         }

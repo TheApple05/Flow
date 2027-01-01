@@ -2989,34 +2989,34 @@ mod tests {
 
     #[test]
     fn channel_codes_match_rounding_at_every_encoding_boundary() {
+        // The Windows GNU runtime rounded the f32 just below 0.5 to
+        // one. Widen the input before computing the reference so a
+        // half-unit increment cannot erase that bit in the oracle.
+        let nearest = |v: f32, upper: u32| f64::from(v).round().clamp(0., f64::from(upper)) as u32;
+        assert_eq!(nearest(0.5f32.next_down(), 7), 0);
+        assert_eq!(nearest(0.5, 7), 1);
         for max in [7u32, 31, 255] {
             for n in 0..=max {
                 let half = n as f32 + 0.5;
                 for value in [half.next_down(), half, half.next_up(), n as f32, -half] {
-                    assert_eq!(
-                        quantize(value, max),
-                        value.round().clamp(0., max as f32) as u32
-                    );
+                    assert_eq!(quantize(value, max), nearest(value, max));
                 }
             }
             for value in [f32::NEG_INFINITY, -0., 0., f32::INFINITY, f32::NAN] {
-                assert_eq!(
-                    quantize(value, max),
-                    value.round().clamp(0., max as f32) as u32
-                );
+                assert_eq!(quantize(value, max), nearest(value, max));
             }
         }
         for n in 0..=65535 {
             let v = n as f32 / 65535.;
-            assert_eq!(shade(v), (v * 255.).round() as u32);
+            assert_eq!(shade(v), nearest(v * 255., 255));
             let air = [v, 1. - v, v * 0.25, v * 1.1];
             let velocity = [v * 12. - 6., 6. - v * 12.];
-            let old = u32::from_be_bytes(std::array::from_fn(|i| {
-                let foam = (air[i].clamp(0., 1.) * 31.).round() as u8;
+            let expected = u32::from_be_bytes(std::array::from_fn(|i| {
+                let foam = nearest(air[i].clamp(0., 1.) * 31., 31) as u8;
                 let extra = [v * 7., (1. - v) * 7., velocity[0] + 3., velocity[1] + 3.][i];
-                foam << 3 | extra.round().clamp(0., 7.) as u8
+                foam << 3 | nearest(extra, 7) as u8
             }));
-            assert_eq!(water_color(air, v, 1. - v, velocity), old);
+            assert_eq!(water_color(air, v, 1. - v, velocity), expected);
         }
     }
 
