@@ -1,6 +1,8 @@
 # Boat dynamics in Cascade Cove
 
-**Experimental.** This work needs a new package and gameplay checks. The 0.2.0-alpha.1 packages do not contain it. Test on a fresh copy. A saved boat or changed hull rule writes a newer shore format. An older package cannot read that format.
+**Experimental in 0.2.0-alpha.2.** This work still needs gameplay checks. The 0.2.0-alpha.1 packages do not contain it. Test on a fresh copy. A saved boat or changed hull rule writes a newer shore format. An older package cannot read that format.
+
+The combined branch includes [seasonal spring and rainfall budgets](supplies.md), [the shelf and tray repair](README.md#pools-above-the-shore), [underwater lighting](underwater.md) and hull poses. The merged code passed SDK type checks and 44 isolated water and hull tests. The independent save reader recognized a one-boat FCS6 save and three FCS5 saves with 99, 374 and 64 ledges. The last retained 109,647 units inside the test tray. Verify live boarding, immersion and restart on the same build before relying on these features.
 
 ## What to try
 
