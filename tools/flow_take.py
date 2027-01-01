@@ -11,10 +11,12 @@ import struct
 import time
 from pathlib import Path
 
-from flow_basin import Client, require
+from flow_basin import Client, require, volume
 from flow_cove_run import status
+from flow_cove_sites import DAM, GATE, SITE_VIEWS
 
 VIEWS = {
+    "dam": SITE_VIEWS["dam"],
     "curtain": ((8.5, 65, 18.5), (0.5, 67.5, -9.5)),
     "channel": ((2.8, 65.1, 10.9), (0.0, 68.0, -9.6)),
     "impact": ((1.7, 59.8, 0.4), (0.0, 61.5, -6.4)),
@@ -40,7 +42,9 @@ def record(c, opts, report):
         if optics != previous[2]:
             c.command("flowstyle effect optics " + str(optics).lower())
         actual = settings(c)
-        require(actual == (style, opts.quality, optics), "renderer settings did not apply")
+        require(
+            actual == (style, opts.quality, optics), "renderer settings did not apply"
+        )
         report["optics"] = optics
         return capture(c, opts, report)
     finally:
@@ -67,6 +71,48 @@ def settings(c):
     raise RuntimeError("cannot read Flow client settings")
 
 
+def reservoir(c, *, measured=True):
+    """Use client block states. A falling stock block has no finite amount."""
+    cells = c.blocks(DAM)
+    downstream = [
+        p
+        for p, name in cells.items()
+        if p[0] > GATE[0] and name.split("[")[0] == "water"
+    ]
+    panel = sum(
+        cells.get((GATE[0], y, z), "").startswith("spruce_planks")
+        for y in range(GATE[1], GATE[4] + 1)
+        for z in range(GATE[2], GATE[5] + 1)
+    )
+    result = {"panel": panel, "downstream_cells": len(downstream)}
+    if measured:
+        wet = volume(cells)
+        result.update(
+            eighths=sum(wet.values()),
+            downstream_eighths=sum(n for p, n in wet.items() if p[0] > GATE[0]),
+        )
+    return result
+
+
+def open_on_clock(c, opts, report, path, end):
+    """Hold on a complete frame so both runs open on the same export tick."""
+    c.call("export", "step", opts.fps)
+    while time.monotonic() < end:
+        s = c.call("export", "status")
+        require(s["active"] and Path(s["path"]).resolve() == path, "lost dam take")
+        if s["held"] and not s["queued"] and s["frames_submitted"] == opts.fps:
+            break
+        time.sleep(0.2)
+    else:
+        raise RuntimeError("export did not hold before the dam opened")
+    if opts.style == "stock":
+        c.command("fill " + " ".join(map(str, GATE)) + " air replace spruce_planks")
+    else:
+        c.command("flow show open")
+    report["open_after_frames"] = opts.fps
+    c.call("export", "step", opts.frames - opts.fps)
+
+
 def capture(c, opts, report):
     c.command("gamemode spectator @s")
     c.command("time set " + ("12200" if opts.light == "sunset" else opts.light))
@@ -90,7 +136,14 @@ def capture(c, opts, report):
         frames=opts.frames,
         fps=opts.fps,
     )
-    if opts.style != "stock":
+    dam = opts.view == "dam"
+    if dam:
+        report["closed"] = start_water = reservoir(c)
+        require(
+            start_water["eighths"] == 4488 and start_water["panel"] == 15,
+            "use a fresh closed Cove reservoir",
+        )
+    elif opts.style != "stock":
         report["before"] = status(c)
     require(not c.call("export", "status")["active"], "another take is open")
     since = c.call("events", "--limit", 1)["last"]
@@ -106,10 +159,13 @@ def capture(c, opts, report):
         opts.frames,
         "--format",
         "png",
+        *(["--hold"] if dam else []),
     )
     path = Path(job["path"]).resolve()
     try:
         end = time.monotonic() + max(90, opts.frames)
+        if dam:
+            open_on_clock(c, opts, report, path, end)
         while time.monotonic() < end:
             state = c.call("export", "status")
             if not state["active"]:
@@ -141,7 +197,26 @@ def capture(c, opts, report):
         len(list(path.glob("frame_*.png"))) == opts.frames, "unexpected frame count"
     )
     report["written"] = len(list(path.glob("frame_*.png")))
-    if opts.style != "stock":
+    if dam:
+        c.call("wait", 6)
+        report["open"] = finish = reservoir(c, measured=opts.style != "stock")
+        require(finish["panel"] == 0, "panel still closed")
+        if opts.style != "stock":
+            report["server"] = server = c.status()
+            require(
+                server["units"] == finish["eighths"] == 4488, "water budget mismatch"
+            )
+            require(
+                finish["downstream_eighths"] > start_water["downstream_eighths"],
+                "no downstream arrival",
+            )
+            c.command("flow show close")
+            c.call("wait", 18)
+            report["reclosed"] = closed = reservoir(c)
+            require(
+                closed["panel"] == 15 and closed["eighths"] == 4488, "unsafe closure"
+            )
+    elif opts.style != "stock":
         report["after"] = status(c)
         if opts.frames > opts.fps:
             require(
@@ -183,6 +258,11 @@ def main():
         1 <= opts.frames <= 480 and re.fullmatch("[a-zA-Z0-9_-]{1,40}", opts.name),
         "check clip name and length",
     )
+    if opts.view == "dam":
+        require(
+            opts.frames >= opts.fps * 3,
+            "allow one second before opening and at least two seconds of flow",
+        )
     with opts.report.open("x", encoding="utf8") as output:
         result = {}
         try:
