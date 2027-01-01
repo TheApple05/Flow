@@ -246,7 +246,7 @@ Keep a working stock path and an isolated experiment for every missing capabilit
 
 ### Source and runtime snapshot
 
-The [client and dedicated server](flow-proof/cove/recovery/README.md) use the official SDK `66610a21ef0f07dd79a9c333f58d96a10c3b4186`. All three candidates passed the [API compatibility check](flow-proof/cove/recovery/compatibility.md) for `b7fad5b4222906033b3a3621924169e9256b1eee`. Upstream history through [the updated vanilla test fixtures](https://github.com/horizon-rust/horizon/commit/b647058a64d120e2b6793a299c50863cb6d1c433) is present in the source tree. See [the release review](flow-proof/cove/review.md) for unverified checks.
+The [client and dedicated server](flow-proof/cove/recovery/README.md) use the official SDK `66610a21ef0f07dd79a9c333f58d96a10c3b4186`. All three candidates passed the [API compatibility check](flow-proof/cove/recovery/compatibility.md) for `b7fad5b4222906033b3a3621924169e9256b1eee`. Upstream history through [the region save fix](https://github.com/horizon-rust/horizon/commit/750e66cbfef683dda6eaa0fa164623598b666246) is present in the source tree. See [the release review](flow-proof/cove/review.md) for unverified checks.
 
 The table below records the **31 December 2026 planning baseline**. See the [live upstream integration record](flow-proof/cove/upstream.md) for subsequent changes and the [archive identities](flow-proof/cove/packages.json) for the exact runtime pin.
 
