@@ -1,0 +1,58 @@
+gate  preset auto  map generated
+6 seconds per window
+closed
+stock
+avg_fps      3549.654 sd 94.755 worst 3463.056 paired +0.00% [+0.00, +0.00]
+low_1pct_fps 1170.450 sd 48.038 worst 1097.383 paired +0.00% [+0.00, +0.00]
+p99_ms          0.573 sd  0.015 worst    0.597 paired +0.00% [+0.00, +0.00]
+max_ms          3.632 sd  2.188 worst    7.304 paired +0.00% [+0.00, +0.00]
+tick_p95_ms     0.640 sd  0.089 worst    0.800 paired +0.00% [+0.00, +0.00]
+disabled
+avg_fps      3090.989 sd 111.619 worst 2977.971 paired -12.93% [-15.29, -10.57] regression
+low_1pct_fps  905.909 sd 58.643 worst  809.331 paired -22.55% [-28.75, -16.34] regression
+p99_ms          0.659 sd  0.034 worst    0.715 paired +15.10% [+9.68, +20.53] regression
+max_ms          4.593 sd  2.171 worst    7.578 paired +54.99% [-75.20, +185.18]
+tick_p95_ms     2.220 sd  0.335 worst    2.600 paired +248.33% [+192.42, +304.25] regression
+flow
+avg_fps      2769.698 sd 208.057 worst 2546.633 paired -22.04% [-26.97, -17.12] regression
+low_1pct_fps  663.686 sd 123.758 worst  510.523 paired -43.14% [-57.25, -29.03] regression
+p99_ms          0.797 sd  0.139 worst    0.996 paired +39.41% [+6.88, +71.95] regression
+max_ms         11.026 sd  5.942 worst   17.027 paired +222.38% [+40.94, +403.83]
+tick_p95_ms     2.560 sd  0.662 worst    3.500 paired +310.83% [+145.29, +476.37] regression
+Phase means, milliseconds per frame (CPU and GPU overlap)
+stock cpu=0.2576 gpu=0.0662 prepare=0.0530 render=0.1960 tick=0.0039 update=0.0053
+disabled cpu=0.2995 gpu=0.0751 prepare=0.0874 render=0.1935 tick=0.0042 update=0.0150
+flow cpu=0.3375 gpu=0.0842 prepare=0.1080 render=0.2078 tick=0.0049 update=0.0174
+Paired FPS change and extra time per frame (microseconds, 95% CI)
+disabled -> flow: -10.47% [-15.60, -5.35] +38.78 us [+17.29, +60.28]
+opening
+stock
+resident_bytes   mean 475.4 MiB range 470.5–483.5 MiB
+peak_bytes       mean 579.6 MiB range 553.1–619.3 MiB
+avg_fps      3436.229 sd 285.972 worst 2994.236 paired +0.00% [+0.00, +0.00]
+low_1pct_fps 1024.840 sd 344.447 worst  414.495 paired +0.00% [+0.00, +0.00]
+p99_ms          0.772 sd  0.405 worst    1.496 paired +0.00% [+0.00, +0.00]
+max_ms          5.939 sd  7.978 worst   20.206 paired +0.00% [+0.00, +0.00]
+tick_p95_ms     0.720 sd  0.164 worst    1.000 paired +0.00% [+0.00, +0.00]
+disabled
+resident_bytes   mean 586.7 MiB range 576.8–595.3 MiB
+peak_bytes       mean 701.2 MiB range 692.4–711.1 MiB
+avg_fps      3032.192 sd 90.533 worst 2909.496 paired -11.28% [-20.85, -1.72] regression
+low_1pct_fps  839.392 sd 106.113 worst  666.117 paired -0.53% [-82.27, +81.21] inconclusive
+p99_ms          0.697 sd  0.057 worst    0.790 paired +4.08% [-38.96, +47.11] inconclusive
+max_ms          8.511 sd  8.635 worst   23.457 paired +232.75% [-246.04, +711.53]
+tick_p95_ms     2.120 sd  0.179 worst    2.400 paired +206.29% [+115.85, +296.72] regression
+flow
+resident_bytes   mean 580.4 MiB range 578.3–582.0 MiB
+peak_bytes       mean 699.4 MiB range 692.2–703.6 MiB
+avg_fps      2548.414 sd 143.444 worst 2448.385 paired -25.57% [-32.17, -18.96] regression
+low_1pct_fps  343.021 sd 17.493 worst  320.738 paired -59.87% [-90.86, -28.87] regression
+p99_ms          1.389 sd  0.239 worst    1.528 paired +103.14% [+21.72, +184.57] regression
+max_ms         11.050 sd  2.378 worst   15.180 paired +280.76% [+42.68, +518.84]
+tick_p95_ms     5.140 sd  1.542 worst    6.400 paired +659.52% [+259.50, +1059.55] regression
+Phase means, milliseconds per frame (CPU and GPU overlap)
+stock cpu=0.2676 gpu=0.0678 prepare=0.0554 render=0.2031 tick=0.0041 update=0.0055
+disabled cpu=0.3054 gpu=0.0770 prepare=0.0886 render=0.1980 tick=0.0043 update=0.0151
+flow cpu=0.3681 gpu=0.0902 prepare=0.1274 render=0.2109 tick=0.0059 update=0.0246
+Paired FPS change and extra time per frame (microseconds, 95% CI)
+disabled -> flow: -15.98% [-20.07, -11.88] +63.30 us [+44.29, +82.32]

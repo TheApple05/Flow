@@ -61,7 +61,15 @@ def launch(args, phase, executable, profile, *, prompt=None, record=None):
     )
 
     def confirm(c):
-        return confirm_copy(c, profile, prompt, record)
+        if confirm_copy(c, profile, prompt, record):
+            return True
+        # A stock build can enter the disabled save without a warning.
+        # Only allow that for removal, on the byte-checked disposable copy.
+        if phase == "stock" and c.call("state").get("player"):
+            if c.call("ui")["screen"] == "playing":
+                record["warning"] = None
+                return True
+        return False
 
     print(phase, flush=True)
     return instance(
@@ -267,8 +275,9 @@ def run(args, report):
         review.feedback(c, "kept 1", "Vanilla rules")
         review.feedback(c, "disable", "Flow disabled")
         c.call("wait", 40)
+    closed = snapshot(upgraded)
     clone(upgraded, removed)
-    removal = report["removal_prompt"] = {}
+    removal = report["removal_prompt"] = {"disabled_save": closed}
     with launch(
         args,
         "stock",
@@ -277,7 +286,14 @@ def run(args, report):
         prompt={f"flow, version {version} (code mod)", f"flow, version {version}"},
         record=removal,
     ) as c:
-        removal["verified_files"] = verify_backup(removed, upgraded)
+        if removal["warning"] is not None:
+            removal["verified_files"] = verify_backup(removed, upgraded)
+        else:
+            removal["verified_files"] = 0
+            require(
+                not list((removed / PLAYERS[0] / "backups").glob("*_Headwaters.zip")),
+                "unexpected automatic backup, inspect before reporting removal",
+            )
         c.call("wait", 100)
         require(fountain(c) == original, "fountain changed after removal")
         report["stock_cells"] = gated_stream(c)
@@ -286,6 +302,7 @@ def run(args, report):
             all(gate.get(p) == "bedrock" for p in basin.GATE),
             "damaged basin gate",
         )
+    require(snapshot(upgraded) == closed, "disabled backup changed")
     clone(backup, restored)
     with launch(args, "rollback", args.old, restored) as c:
         report["rolled_back"] = check_basin(c, initial)

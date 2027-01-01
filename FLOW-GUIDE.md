@@ -14,7 +14,7 @@ Flow changes water in the Overworld. In an ordinary world you choose where physi
 
 ## Install
 
-**Use the native download for 0.2.0-alpha.1.** The [portable worker interruption](https://github.com/TheApple05/Flow/blob/flow/flow-proof/cove/timings/README.md#portable-worker-stop) is under investigation. If Flow stops, exit and use a separate backup with the native package. Do not overwrite an existing save.
+**Use the native download for 0.2.0-alpha.1.** In [one of six active portable gate launches](flow-proof/cove/timings/README.md#portable-worker-stop), Horizon stopped the WebAssembly mod while a terrain worker read block states. If Flow stops, exit and use a separate backup with the native package. Do not overwrite an existing save.
 
 Choose **one** build per instance. [Flow.hmod](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow.hmod) is for Horizon's native launcher. [Flow-Portable.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow-Portable.zip) contains a different `Flow.hmod` for the stock WebAssembly loader. [Flow-Visuals.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow-Visuals.zip) is a separate client-only option for ordinary servers. All three use the same mod ID.
 
@@ -154,7 +154,7 @@ For an update, record the instance name, Horizon build, package and world locati
 - In automatic mode an operator can give an ocean inlet permission to supply water with `/flow coast <pos> true`. Use an existing deep, open, natural surface at sea level, outside the selected region. This checks the generated terrain and present water. It does not prove that a bay still connects to the sea. Sealing a gate cuts off the canal. Revoke the inlet with `/flow coast <pos> false` before altering the coast. This permission is saved by coordinate. Check `coast_in` and `coast_out` separately from regional counters.
 - Use `/flow disable` to hand active water back to Horizon. `/flow enable` restarts management. Sources can persist. Turn off the local style separately. A master switch cannot undo a flood, restore a consumed bucket or reverse normal water updates.
 - Check for stored displacement in every active basin. Open a return route and revisit the site before removing the mod. Never delete individual files in `horizon-mod-data` to clear a warning.
-- To remove Flow, disable it, save and exit. Return to an ordinary stock client and matching server without the mod. Open a **copy** first. Some stock builds load a disabled world directly, without a warning or a new backup. Restore the whole pre-upgrade backup to undo changes or downgrade safely. Newer settings and water records can be unreadable to older versions.
+- To remove Flow, disable it, save and exit. Return to an ordinary stock client and matching server without the mod. Open a **copy** first. In the [upgrade and removal test](flow-proof/cove/recovery/upgrade.md), Horizon offered a backup on upgrade. After removal the stock client opened the disabled world without a warning or a new backup. Restore the whole pre-upgrade backup to undo changes or downgrade safely. Newer settings and water records can be unreadable to older versions.
 
 Simple air and water are the reliable test case. Selected partial blocks have flow paths. Keep complex waterlogged builds protected until you have tested them on a disposable copy. The preview cannot identify every supply. See [remaining work](FLOW-ROADMAP.md).
 
