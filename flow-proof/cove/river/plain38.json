@@ -1,0 +1,12 @@
+{
+  "ordinary_water": true,
+  "before": {
+    "stored": 3551232,
+    "unit": "1/4096 block"
+  },
+  "bare": {
+    "drift": 6,
+    "held": 0,
+    "rings": 0
+  }
+}

@@ -124,3 +124,27 @@ The [low side view](inside-stone.png) was invalid on both versions. Both saved w
 The [winter test](../../../tools/flow_thaw.py) started with one decorative ice block and eight full water cells on the native .5 build. In the [snowy plains](freeze.json), five cells froze. The 24 remaining liquid units plus 40 frozen units accounted for the original 64 eighths. We replaced one of those ice blocks with stone, then placed decorative ice there. This removed eight units from Flow's care.
 
 [After reopening](thaw.json), the four naturally frozen blocks still held 32 units. Warm conditions alone left them intact while the freeze control was off. With it back on, 32 units thawed and the tank reached 56 liquid units. Both decorative blocks survived. A later reading confirmed that nothing thawed twice.
+
+## Water beyond the view distance
+
+The [native .4 client](https://github.com/TheApple05/Flow/tree/9427297b6d14be1af695c5f8a80eac7876c7be9b/flow) ran three fresh copies of the released world with seven chunks of normal terrain.
+
+| Route | Measured result | Failure |
+| --- | --- | --- |
+| [Loaded shelf](resident36.json) | The water struck a new shelf 63.26 blocks above the datum. Taking it out returned the impact to −0.18. All readings balanced. | The overhead survey was incomplete at step 1,173, before the second save. |
+| [Leave the shelf](away36.json) | The wave hit the same shelf at 63.26. | At step 225 the map was incomplete. The test stopped before departure. |
+| [Ridge](ridge36.json) | The client drew 632 quads at Z 236 and 648 at Z 259. Distant updates continued through step 781 on the client. | At Z 340 none of twelve observations showed a draw. A live water packet alone cannot show whether the mountain is visible. |
+
+![Cascade Cove at Z 259, with the waterfall still attached to the upper cliff](edge36.png)
+
+[Per-block collision updates](https://github.com/TheApple05/Flow/commit/22cd28dc01d7b37574ebb08e66f65f0c0f89f0cc) preserve the survey through known changes, keep unknown chunks pending and sample both sides of the notch at the top of the waterfall. The next [expedition](../../../tools/flow_expedition.py) records terrain heights and active tiles, with a screenshot even if coverage fails. The three-day comparison still needs a passing short round trip.
+
+## Passengers and leaves
+
+The [.8 native client and server](../launcher-1bff0fd.json) shared a mod digest on Horizon `0632bb9`. The [SDK suite](../unit-1bff0fd.txt) passed 219 tests. The separate profile was excluded. [Both package checks](../packages-1bff0fd.json) matched their sources.
+
+In the [two-player boat run](restart-boat.json), adding four stacks of iron blocks changed draft from 177 to 229 mm. Boarding increased it to 278 mm. Both clients loaded the replacement hull. With the server frozen, two reads returned step 535. The slow wave advanced 6, 12, 18 and 24 ticks from there. It added 212,992 units. The chest boat held 3,072 at shutdown and after reloading. Turning off flooding returned the water without changing the total.
+
+The second wave delivered the same volume over four steps. The passenger was off the boat 72 ticks later, but the hull reported 5° of roll and was upright. This fails the capsize check and leaves boarding prevention and manual recovery untested. [The revised route](../../../tools/flow_boats.py) samples the next 20 steps in pairs to locate the transition.
+
+In the [managed pool](drift38.json) there were zero local tracers before planting, 26 under the canopy and 26 after a splash. Reducing density to 10% left three. Disabling the effect or choosing Potato removed them all. Storage stayed at 3,551,232 units. The [ordinary test](plain38.json) counted six in the bare view. The camera sampled beyond the 32-column platform and the counter covers its entire field. [The isolated test](../../../tools/flow_drift.py) covers the whole field and clears pre-existing tracers before measuring.
