@@ -43,12 +43,27 @@ def watch(g):
     g.call("wait-for", "loaded", "--timeout", 48)
     g.call("look-at", 0.5, 63.2, 11)
     g.call("wait", 22)
+    g.call("key", "f1", "tap")
 
 
 def photo(g, folder, label):
     g.call("look-at", 0.5, 63.2, 11)
     g.call("wait", 7)
     g.call("screenshot", folder / (label + ".png"))
+
+
+def motion(c):
+    row = {}
+    for field in ("Pos", "Motion", "Rotation"):
+        marker = c.call("events", "--limit", 1)["last"]
+        c.command(f"data get entity {BOAT} {field}")
+        c.call("wait", 4)
+        for event in c.call("events", "--since", marker)["events"]:
+            text = event.get("text", "")
+            if event["event"] == "chat" and "entity data" in text:
+                row[field] = [float(v) for v in re.findall(
+                    r"-?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?", text.split("[")[-1])]
+    return row
 
 
 def wave(c, gap):
@@ -74,7 +89,26 @@ def wave(c, gap):
         )
         added = ticks[-1]["edits"] - start["edits"]
         require(added == 4 * 13 * 4096, "water brush missed part of the pool")
-        return {"gap": gap, "idle_steps": idle["step"] - start["step"], "steps": observed, "added": added, "after": hull(c)}
+        result = {"gap": gap, "idle_steps": idle["step"] - start["step"],
+                  "steps": observed, "added": added, "after": hull(c)}
+        if gap == 1:
+            trace = result["trace"] = []
+            for tick in range(0, 21, 2):
+                if tick:
+                    c.command("tick step 2")
+                    c.call("wait", 8)
+                try:
+                    trim = hull(c)
+                except RuntimeError as exc:
+                    if "No hull within" not in str(exc):
+                        raise
+                    trim = None
+                row = {"step": status(c)["step"] - ticks[-1]["step"], "trim": trim}
+                require(row["step"] == tick, "missed wave sample")
+                if tick % 4 == 0:
+                    row["entity"] = motion(c)
+                trace.append(row)
+        return result
     finally:
         c.command("tick unfreeze")
 
@@ -158,8 +192,9 @@ def recovery(c, g, out, folder):
     c.call("wait", 14)
     require(hull(g)["riders"] == 1, "passenger missing before impulse")
     out["fast"] = wave(g, 1)
-    c.call("wait", 72)
+    c.call("wait", 52)
     inverted = out["overturned"] = hull(g)
+    photo(g, folder, "post-wave")
     require(
         inverted["inverted"]
         and abs(inverted["roll"]) >= 165

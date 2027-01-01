@@ -1,6 +1,6 @@
 """Watch a cherry canopy over a managed test pool and check the water ledger.
 
-Changes a disposable creative save in (-16,172,-20)..(15,189,19).
+Changes a disposable creative save in (-20,172,-21)..(20,189,21).
 Run with the stock control socket. Compare bare, shaded and disabled shots.
 """
 
@@ -47,9 +47,11 @@ def run(c, report, folder, ordinary):
         "time set noon",
         "flowstyle smooth",
         "flowstyle quality high",
-        "flowstyle drift 100",
-        "fill -16 172 -20 15 179 19 stone",
-        "fill -16 180 -20 15 189 19 air",
+        # A high-quality view covers 33 columns, including the outer
+        # border. Isolate that whole footprint at both camera positions.
+        "flowstyle drift 0",
+        "fill -20 172 -21 20 179 21 stone",
+        "fill -20 180 -21 20 189 21 air",
         "fill -8 176 -8 8 176 8 sand",
         "fill -8 177 -8 8 179 8 water",
         "flow shore -16 180 -20",
@@ -63,11 +65,14 @@ def run(c, report, folder, ordinary):
             c.command(cmd)
     c.call("look-at", 0, 180, 0)
     c.call("wait", 50)
+    c.command("flowstyle drift 100")
+    c.call("key", "f1", "tap")
+    c.call("wait", 50)
     before = report["before"] = observe(c)
     report["bare"] = marks(c, ordinary)
     require(before["stored"] == 17 * 17 * 3 * 4096, "pool volume")
-    require(report["bare"]["drift"] == 0, "unexpected activity above a deep bare pool")
     c.call("screenshot", folder / "bare.png")
+    require(report["bare"]["drift"] == 0, "unexpected activity above a deep bare pool")
     for line in (
         "fill -7 183 -6 0 183 2 cherry_leaves[persistent=true]",
         "fill 1 183 -6 6 183 2 oak_leaves[persistent=true]",
