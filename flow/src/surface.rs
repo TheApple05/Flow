@@ -177,6 +177,7 @@ pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
         "flowstyle drift <percent:integer>",
         "flowstyle status",
         "flowstyle terrain",
+        "flowstyle graph",
         "flowstyle profile",
         "flowstyle profile start",
         "flowstyle export",
@@ -192,6 +193,7 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
     let message = match cmd.literals.as_slice() {
         [_, a, b] if a == "profile" && b == "start" => return crate::profile::start(),
         [_, s] if s == "profile" => return crate::profile::status(),
+        [_, s] if s == "graph" => return crate::menu::server_status(),
         [_, s] if s == "terrain" => {
             let [inland, simple] = client.scene.submitted;
             return format!(

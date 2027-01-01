@@ -69,7 +69,21 @@ def resumed(c, g, report):
     report["shore"] = run.status(c)
 
 
-def authority(c, g):
+def graph(c):
+    """Query the client's own counters without starting a recording."""
+    marker = c.call("events", "--limit", 1)["last"]
+    c.command("flowstyle graph")
+    c.call("wait-for", "chat", "Flow graph samples=", "--since", marker, "--timeout", 8)
+    line = next(
+        event["text"]
+        for event in c.call("events", "--since", marker)["events"]
+        if event["event"] == "chat" and "Flow graph samples=" in event["text"]
+    )
+    data = dict(re.findall(r"(\w+)=([\w.]+)", line))
+    return {k: None if v == "unavailable" else float(v) for k, v in data.items()}
+
+
+def authority(c, g, check_graphs=False):
     """Confirm that a visitor can change their appearance but cannot stop a feed.
 
     Only the disposable server copy has its second test operator demoted.
@@ -78,13 +92,36 @@ def authority(c, g):
     before = run.status(c)
     require(before["feed"] > 0, "an active supply is required")
     require(g.call("state")["gamemode"] == "spectator", "visitor must be at the cove")
+    samples = {}
+    if check_graphs:
+        feedback(c, "graph true", "Recording Flow server timing")
+        c.call("wait", 16)
+        samples["host"] = graph(c)
+        samples["private"] = graph(g)
+        require(samples["host"]["samples"] > 0, "host received no timings")
+        require(samples["private"]["samples"] == 0, "observer got another client's trace")
+        feedback(g, "graph true", "Recording Flow server timing")
+        g.call("wait", 20)
+        samples["before"] = graph(g)
+        require(samples["before"]["samples"] > 0, "operator got no data")
     c.command("deop flowguest")
     try:
         g.call("wait", 14)
+        if check_graphs:
+            samples["revoked"] = graph(g)
+            g.command("flow graph true")
         g.command("gamemode creative @s")
         g.command("flow dryfall")
         g.call("wait", 28)
         visitor = run.status(c)
+        if check_graphs:
+            samples["denied"] = graph(g)
+            require(samples["denied"] == samples["revoked"], "timings after demotion")
+            samples["continued"] = graph(c)
+            require(
+                samples["continued"]["samples"] > samples["host"]["samples"],
+                "another observer's graph stalled",
+            )
         require(
             g.call("state")["gamemode"] == "spectator",
             "test operator retained commands",
@@ -105,6 +142,20 @@ def authority(c, g):
     finally:
         c.command("op flowguest")
     g.call("wait", 16)
+    if check_graphs:
+        feedback(g, "graph true", "Recording Flow server timing")
+        g.call("wait", 12)
+        samples["restored"] = graph(g)
+        g.call("wait", 16)
+        samples["restarted"] = graph(g)
+        require(
+            samples["restarted"]["samples"] > samples["restored"]["samples"],
+            "no fresh recording after restoring permissions",
+        )
+        for observer in [c, g]:
+            feedback(observer, "graph false", "Flow server sample stopped")
+            observer.call("wait", 8)
+            require(graph(observer)["left"] == 0, "server trace did not stop")
     g.command("flow dryfall")
     g.call("wait", 12)
     off = run.status(c)
@@ -119,6 +170,7 @@ def authority(c, g):
     resumed = run.status(c)
     require(resumed["feed"] > stopped["feed"], "supply did not resume")
     return {
+        **({"graphs": samples} if check_graphs else {}),
         "observer": "spectator",
         "local_style": "voxel",
         "supplied_units": [
@@ -256,7 +308,7 @@ def exercise(args, report, instance, connected):
             report["away"]["distant"] and report["restarted"]["lab"]["reunions"] > 0
         )
         if args.permissions:
-            report["permissions"] = authority(c, g)
+            report["permissions"] = authority(c, g, getattr(args, "graphs", False))
         print(
             "Paired restart passed. Distant steps observed",
             report["distant_verified"],

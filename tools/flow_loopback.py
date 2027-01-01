@@ -294,6 +294,11 @@ def main():
         help="dedicated boat load, restart, capsize and recovery test",
     )
     parser.add_argument(
+        "--graphs",
+        action="store_true",
+        help="exercise private server timings and permission revocation with --permissions",
+    )
+    parser.add_argument(
         "--permissions",
         action="store_true",
         help="demote and restore the second operator on a disposable showcase",
@@ -312,6 +317,8 @@ def main():
         parser.error("the dedicated test requires --server and --config")
     if args.swimmers and (args.showcase or args.lan or args.permissions or args.boats):
         parser.error("--swimmers requires a fresh dedicated test with no other scenarios")
+    if args.graphs and not args.permissions:
+        parser.error("--graphs needs --permissions on a disposable showcase")
     if args.permissions and not args.showcase:
         parser.error("--permissions requires --showcase")
     if args.boats and (not args.showcase or args.lan or args.permissions):

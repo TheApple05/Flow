@@ -103,6 +103,7 @@ enum Page {
     Audio,
     Water,
     Developer,
+    Server,
 }
 // Per-session traces. Never accumulate per-frame heap allocations while playing.
 // Shore samples arrive at different rates from frame samples. Keep their time
@@ -142,6 +143,8 @@ enum Chart {
     Payload,
     Interval,
     Storage,
+    Ticks,
+    Simulation,
 }
 impl Chart {
     fn next(self) -> Self {
@@ -152,6 +155,8 @@ impl Chart {
             Self::Payload => Self::Interval,
             Self::Interval => Self::Storage,
             Self::Storage => Self::Frames,
+            Self::Ticks => Self::Simulation,
+            Self::Simulation => Self::Ticks,
         }
     }
     fn series(self, r: &Readings) -> (&History, &'static str) {
@@ -162,11 +167,51 @@ impl Chart {
             Self::Payload => (&r.data, "Shore update (KiB)"),
             Self::Interval => (&r.gaps, "Arrival gap (ms)"),
             Self::Storage => (&r.arrays, "Shore arrays (KiB)"),
+            Self::Ticks => (&r.server.ticks, "Host tick average (ms)"),
+            Self::Simulation => (&r.server.solver, "Flow update (ms)"),
         }
     }
 }
 #[derive(Clone, Default)]
+struct Server {
+    ticks: History,
+    solver: History,
+    last: Option<Instant>,
+    rate: f32,
+    left: u16,
+}
+impl Server {
+    fn record(&mut self, rate: f32, ms: f32, work: Option<f32>, left: u16) {
+        if self.left <= left {
+            *self = Self::default();
+        }
+        self.ticks.push(ms);
+        if let Some(v) = work {
+            self.solver.push(v);
+        }
+        self.last = Some(Instant::now());
+        self.rate = rate;
+        self.left = left;
+    }
+    fn status(&self, held: bool, chart: Chart) -> String {
+        let Some(last) = self.last else {
+            return "Operator  ·  Record up to 600 ticks".into();
+        };
+        if chart == Chart::Simulation && self.solver.count == 0 {
+            return "Flow timing needs a native server".into();
+        }
+        if self.left == 0 {
+            return "Sample ended  ·  Last window".into();
+        }
+        if !held && last.elapsed().as_secs_f32() > (15. / self.rate).max(4.) {
+            return "Waiting for new server data".into();
+        }
+        format!("Target {:.1} Hz  ·  {} ticks left", self.rate, self.left)
+    }
+}
+#[derive(Clone, Default)]
 struct Readings {
+    server: Server,
     frames: History,
     cells: History,
     parcels: History,
@@ -215,6 +260,7 @@ struct Guide {
     cadence: Cadence,
     trial: Option<(Instant, usize, f64, f64)>,
     request: Option<Instant>,
+    server_request: Option<Instant>,
 }
 impl Default for Guide {
     fn default() -> Self {
@@ -231,6 +277,7 @@ impl Default for Guide {
             cadence: Cadence::default(),
             trial: None,
             request: None,
+            server_request: None,
         }
     }
 }
@@ -261,6 +308,35 @@ pub fn observe(bytes: usize, cells: usize, drops: usize, arrays: usize, distant:
         g.live
             .observe(Instant::now(), bytes, cells, drops, arrays, distant);
     }
+}
+pub fn record_server(sample: Option<(f32, f32, Option<f32>, u16)>) {
+    if let Ok(mut g) = GUIDE.lock() {
+        if let Some((rate, ms, work, left)) = sample {
+            g.live.server.record(rate, ms, work, left);
+        } else {
+            g.live.server.left = 0;
+        }
+        g.server_request = None;
+        if g.page == Page::Server {
+            g.caption.clear();
+        }
+    }
+}
+pub fn server_status() -> String {
+    let Ok(g) = GUIDE.try_lock() else {
+        return "Flow graph busy".into();
+    };
+    let server = &g.live.server;
+    let newest = |h: &History| h.count.checked_sub(1).map(|n| h.get(n));
+    let label = |h: &History| newest(h).map_or_else(|| "unavailable".into(), |v| format!("{v:.3}"));
+    format!(
+        "Flow graph samples={} left={} target={:.2} tick_ms={} update_ms={}",
+        server.ticks.count,
+        server.left,
+        server.rate,
+        label(&server.ticks),
+        label(&server.solver)
+    )
 }
 pub fn leave_shore() {
     if let Ok(mut g) = GUIDE.lock() {
@@ -339,7 +415,7 @@ pub fn open(h: &dyn ClientHost, e: &CommandEvent<'_>) -> bool {
 fn layout([x, y, w, h]: [f32; 4], page: Page) -> [f32; 4] {
     let preview = matches!(
         page,
-        Page::Water | Page::Optics | Page::Audio | Page::Contact | Page::Developer
+        Page::Water | Page::Optics | Page::Audio | Page::Contact | Page::Developer | Page::Server
     ) && w >= 358.;
     let width = (w - 10.).clamp(188., if preview { 232. } else { 264. });
     let height = (h - 8.).clamp(148., 204.);
@@ -460,6 +536,7 @@ impl Page {
             Self::Audio => "Sound",
             Self::Water => "Water settings",
             Self::Developer => "Developer",
+            Self::Server => "Server",
         }
     }
     fn buttons(self) -> &'static [Button] {
@@ -476,6 +553,12 @@ impl Page {
                 &[("hold", "Hold graphs"), ("settings", "Settings")]
             }
             Self::Developer => DEVELOPER,
+            Self::Server => &[
+                ("chart", "Flow work"),
+                ("hold", "Hold graphs"),
+                ("start_time", "Start sample"),
+                ("stop_time", "Stop sample"),
+            ],
         }
     }
     fn footer(self, world: bool) -> [Button; 3] {
@@ -491,7 +574,16 @@ impl Page {
             Self::Audio => [home, ("optics", "Details"), ("exit", "Done")],
             Self::Developer => [
                 if world { home } else { ("water", "Water") },
-                ("optics", "Details"),
+                if SHORE_RECEIVER {
+                    ("server", "Server")
+                } else {
+                    ("optics", "Details")
+                },
+                ("exit", "Done"),
+            ],
+            Self::Server => [
+                ("developer", "Client"),
+                ("water", "Water"),
                 ("exit", "Done"),
             ],
             _ => [("home", "Cove"), ("water", "Water"), ("exit", "Done")],
@@ -526,11 +618,17 @@ pub fn widgets(h: &dyn ClientHost, e: &mut ScreenWidgetsEvent<'_>) {
                 text = format!("[ {label} ]");
             }
         }
+        if id == "chart" && g.chart == Chart::Simulation {
+            text = "Host ticks".into();
+        }
+        if id == "start_time" && g.live.server.last.is_some() {
+            text = "New sample".into();
+        }
         if id == "hold" && g.held.is_some() {
             text = "Resume graphs".into();
         }
         let row = n / 2
-            + if g.page == Page::Developer {
+            + if matches!(g.page, Page::Developer | Page::Server) {
                 if SHORE_RECEIVER { 3 } else { 4 }
             } else {
                 0
@@ -587,39 +685,48 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
     d.fill([x, y, w, 1.], 0xff5bdece);
     d.text("Flow", [x + 9., y + 8.], 0xff7feada, true);
     d.text(g.page.title(), [x + 44., y + 8.], 0xfff0fbff, true);
-    let line = if !g.caption.is_empty() {
-        g.caption.clone()
-    } else {
-        match g.page {
-            Page::Home => "Follow the river from lake to sea.".into(),
-            Page::Places => "Visit in Spectator. Explore to build.".into(),
-            Page::Experiments => "Visit the gate before operating it.".into(),
-            Page::Sky => "Changes the showcase for everyone.".into(),
-            Page::Developer => {
-                let (_, mode) = surface::selection();
-                let q = match (mode, auto_quality()) {
-                    ("auto", 1) => "Auto · Low",
-                    ("auto", 4) => "Auto · Potato",
-                    ("auto", _) => "Auto",
-                    _ => mode,
-                };
-                let (_, title) = g.chart.series(g.readings());
-                let state = if g.held.is_some() { "Held" } else { q };
-                format!("{title}  ·  {state}")
+    let line =
+        if g.page == Page::Server && g.server_request.is_some_and(|t| t.elapsed().as_secs() >= 4) {
+            "No reply  ·  Check operator access".to_owned()
+        } else if !g.caption.is_empty() {
+            g.caption.clone()
+        } else {
+            match g.page {
+                Page::Home => "Follow the river from lake to sea.".into(),
+                Page::Places => "Visit in Spectator. Explore to build.".into(),
+                Page::Experiments => "Visit the gate before operating it.".into(),
+                Page::Sky => "Changes the showcase for everyone.".into(),
+                Page::Developer | Page::Server => {
+                    let (_, mode) = surface::selection();
+                    let q = match (mode, auto_quality()) {
+                        ("auto", 1) => "Auto · Low",
+                        ("auto", 4) => "Auto · Potato",
+                        ("auto", _) => "Auto",
+                        _ => mode,
+                    };
+                    let (_, title) = g.chart.series(g.readings());
+                    let state = if g.held.is_some() {
+                        "Held"
+                    } else if g.page == Page::Server {
+                        "Server"
+                    } else {
+                        q
+                    };
+                    format!("{title}  ·  {state}")
+                }
+                Page::Audio => format!(
+                    "{} active sources  ·  click to change",
+                    crate::soundscape::active()
+                ),
+                Page::Water | Page::Optics | Page::Contact => {
+                    let (s, q) = surface::selection();
+                    format!("{s}  /  {q}   ·   Local appearance")
+                }
             }
-            Page::Audio => format!(
-                "{} active sources  ·  click to change",
-                crate::soundscape::active()
-            ),
-            Page::Water | Page::Optics | Page::Contact => {
-                let (s, q) = surface::selection();
-                format!("{s}  /  {q}   ·   Local appearance")
-            }
-        }
-    };
+        };
     let fit = ((w - 18.) / d.text_width(&line).max(1.)).min(1.);
     d.text_scaled(&line, [x + 9., y + 21.], 0xffb1d2da, false, fit);
-    if g.page == Page::Developer {
+    if matches!(g.page, Page::Developer | Page::Server) {
         let readings = g.readings();
         let (series, _) = g.chart.series(readings);
         let plot = (b - 68.) * (if SHORE_RECEIVER { 0.6 } else { 0.8 }) - 23.;
@@ -634,8 +741,8 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
             && (y + 36. ..=y + 36. + plot).contains(&e.screen.mouse[1]);
         let tint = match g.chart {
             Chart::Frames | Chart::Cells => 0xff65e0ca,
-            Chart::Parcels | Chart::Storage => 0xffbda6ff,
-            Chart::Payload | Chart::Interval => 0xff64bdeb,
+            Chart::Parcels | Chart::Storage | Chart::Simulation => 0xffbda6ff,
+            Chart::Payload | Chart::Interval | Chart::Ticks => 0xff64bdeb,
         };
         for n in 0..series.count {
             let v = series.get(n);
@@ -666,7 +773,9 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
         } else {
             format!("Mean {mean:.2}  ·  Peak {peak:.2}  ·  n {}", series.count)
         };
-        let context = if !SHORE_RECEIVER {
+        let context = if g.page == Page::Server {
+            readings.server.status(g.held.is_some(), g.chart)
+        } else if !SHORE_RECEIVER {
             "Flow Visuals  ·  Local frames".to_owned()
         } else if readings.last_packet.is_none() {
             "No shore data in view".to_owned()
@@ -766,13 +875,48 @@ pub fn tick(h: &mut dyn ClientHost) {
         "audio" => Some(Page::Audio),
         "water" => Some(Page::Water),
         "developer" => Some(Page::Developer),
+        "server" if SHORE_RECEIVER => Some(Page::Server),
         _ => None,
     };
     if let Some(page) = page {
         if let Ok(mut g) = GUIDE.lock() {
             g.held = None;
+            g.chart = if page == Page::Server {
+                Chart::Ticks
+            } else {
+                Chart::Frames
+            };
             g.page = page;
+            g.server_request = None;
             g.caption.clear();
+        }
+        return;
+    }
+    if SHORE_RECEIVER && matches!(id, "start_time" | "stop_time") {
+        let start = id == "start_time";
+        if let Ok(mut g) = GUIDE.lock() {
+            if g.page != Page::Server {
+                return;
+            }
+            g.held = None;
+            g.server_request = Some(Instant::now());
+            g.caption = if start {
+                "Requesting sample  ·  Op level 2"
+            } else {
+                "Stopping sample"
+            }
+            .into();
+        }
+        if h.send_chat(if start {
+            "/flow graph true"
+        } else {
+            "/flow graph false"
+        })
+        .is_err()
+            && let Ok(mut g) = GUIDE.lock()
+        {
+            g.server_request = None;
+            g.caption = "Cannot contact the server".into();
         }
         return;
     }
@@ -912,6 +1056,23 @@ mod tests {
         assert_eq!(g.readings().gaps.get(0), 150.);
         assert!(g.readings().distant);
         assert!(server_action("chart").is_none() && server_action("hold").is_none());
+    }
+    #[test]
+    fn another_recording_does_not_mix_hosts_or_invent_clock_samples() {
+        let mut s = Server::default();
+        s.record(20., 4., Some(1.), 595);
+        s.record(20., 7., Some(2.), 590);
+        assert_eq!(s.ticks.count, 2);
+        assert_eq!(s.solver.get(1), 2.);
+        s.record(15., 5., None, 595);
+        assert_eq!(s.ticks.count, 1);
+        assert_eq!(s.solver.count, 0);
+        assert!(s.status(false, Chart::Simulation).contains("native"));
+        assert!(Chart::Ticks.next().next() == Chart::Ticks);
+        assert_eq!(
+            Page::Developer.footer(false)[1].0 == "server",
+            SHORE_RECEIVER
+        );
     }
     #[test]
     fn client_only_has_no_shore_commands_or_empty_traces() {

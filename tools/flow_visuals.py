@@ -83,6 +83,7 @@ impl Hooks for Visuals {
         "src/soundscape.rs": files["src/soundscape.rs"].replace(
             b"pub fn shore(", b"#[allow(dead_code)]\npub fn shore("),
         "src/menu.rs": files["src/menu.rs"].replace(b"pub fn field(", b"#[allow(dead_code)]\npub fn field(")
+            .replace(b"pub fn record_server(", b"#[allow(dead_code)]\npub fn record_server(")
             .replace(b"pub fn leave_shore(", b"#[allow(dead_code)]\npub fn leave_shore(")
             .replace(b"pub fn observe(", b"#[allow(dead_code)]\npub fn observe(")
             .replace(b"pub fn replay(", b"#[allow(dead_code)]\npub fn replay("),

@@ -182,7 +182,15 @@ In 0.2.0-alpha.44, open **Developer** at Cascade Cove or **Statistics** from the
 
 **Hold graphs** keeps a copy of all six histories. You can change charts while watching a wave or opening a gate from a second client. Water, frame sampling and Auto continue to run. **Resume graphs** returns to live data. Leaving the page releases the copy.
 
-The last five charts sample incoming shore updates. A distant view can contain fewer cells and arrive less often. Payload counts the shore message before transport overhead. Arrival gap uses the client render clock, so two deliveries in one frame can read zero. Array size counts the current decoded cell, parcel and ice elements. It excludes previous frames, ledge maps, unused capacity and graphics memory. Use separate server measurements for tick time and simulation cost. Flow Visuals only shows local frame times.
+The last five charts sample incoming shore updates. A distant view can contain fewer cells and arrive less often. Payload counts the shore message before transport overhead. Arrival gap uses the client render clock, so two deliveries in one frame can read zero. Array size counts the current decoded cell, parcel and ice elements. It excludes previous frames, ledge maps, unused capacity and graphics memory. Flow Visuals only shows local frame times.
+
+### Record server timing
+
+Starting with 0.2.0-alpha.45, an operator in the Overworld can open **Developer → Server → Start sample**. From an ordinary world, start at **Statistics**. Read the rolling average supplied by Horizon. Choose **Flow work** to see the average time Flow spent updating the showcase, water and wakes over each five-tick interval on a native server. This excludes time waiting for the simulation lock, other hooks and the recording itself. The two graphs use different windows. Portable servers expose the host average only.
+
+Use **Stop sample** to end the recording early. Closing the panel or holding a chart leaves the recording running for up to 600 simulation ticks, about 30 seconds at 20 Hz. Each of up to eight operators receives their own 18-byte updates. Disconnecting, changing dimension or losing access ends delivery. A stalled graph can still show the last sample.
+
+The equivalent commands are `/flow graph true` and `/flow graph false`. Check your own last received values with `/flowstyle graph`. A recording is temporary and never goes into the save. No recording starts when opening the menu.
 
 To share appearance and sound, use **Water settings → Details → Sound → Export preset** or `/flowstyle export`. This writes `config/flow/appearance.cfg` in your game folder, replacing any previous export. Copy it to the same location in another instance, then choose **Import preset** or run `/flowstyle import`. Keep your current preset elsewhere if you want to return to it. Import starts from defaults and accepts up to 2,048 bytes of local preferences. Unknown settings, repeated keys and invalid values leave the current appearance unchanged. Server rules, operator permissions and world data stay local to their world.
 

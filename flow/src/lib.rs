@@ -21,6 +21,7 @@ mod hydraulics;
 mod integrations;
 mod ledge;
 mod menu;
+mod meter;
 mod policy;
 mod profile;
 mod region;
@@ -49,6 +50,7 @@ use world::Simulation;
 struct FlowMod {
     simulation: std::sync::Arc<Mutex<Simulation>>,
     showcase: Mutex<showcase::Showcase>,
+    meter: Mutex<meter::Meter>,
 }
 
 fn reserve_path() -> ConfigPath {
@@ -219,6 +221,13 @@ impl FlowMod {
     ) -> Result<String, &'static str> {
         if cmd.dimension != DimensionKey::OVERWORLD {
             return Err("Flow simulation currently supports the Overworld");
+        }
+        if action == "graph" {
+            return self
+                .meter
+                .try_lock()
+                .map_err(|_| "Flow timing is busy")?
+                .command(host, cmd);
         }
         if action == "composition" {
             let p = point(cmd, "pos").ok_or("Missing point")?;
@@ -803,6 +812,7 @@ impl Hooks for FlowMod {
             "flow weather",
             "flow climate <name:word> <value:integer>",
             "flow status",
+            "flow graph <enabled:boolean>",
             "flow owner <pos:block_pos>",
             "flow sample <pos:block_pos>",
             "flow composition <pos:block_pos>",
@@ -916,6 +926,7 @@ impl Hooks for FlowMod {
         self.save_reserve(h);
     }
     fn server_stopped(&self, _: &mut dyn ServerHost, _: &mut ServerStoppedEvent) {
+        *self.meter.lock().unwrap() = meter::Meter::default();
         *self.simulation.lock().unwrap() = Simulation::default();
         *self.showcase.lock().unwrap() = showcase::Showcase::default();
     }
@@ -1123,6 +1134,8 @@ impl Hooks for FlowMod {
             if !s.begin_tick(time) {
                 return;
             }
+            let mut meter = self.meter.try_lock().ok();
+            let start = meter.as_deref().and_then(meter::Meter::begin);
             self.showcase.lock().unwrap().tick(&mut s, h, e.level);
             s.update(h, e.level);
             if !s.fault
@@ -1134,6 +1147,9 @@ impl Hooks for FlowMod {
                 && tick.rem_euclid(4) == 0
             {
                 wakes::share(h, e.level, tick as u64);
+            }
+            if let (Some(m), Some(start)) = (meter.as_deref_mut(), start) {
+                m.finish(h, e.level, start);
             }
         }
     }
