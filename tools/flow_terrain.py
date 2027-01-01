@@ -2,7 +2,8 @@
 
 Overwrites (3,198,3) through (13,202,13), changes weather and travels to
 x=512. Only use a disposable world. Review the saved frames as well as the
-counters. The client can still see the blocks if mesh generation is broken.
+counters. Requires Pillow, a 16:9 client, default FOV and the default pack.
+The near and far readings compare the same view over two floor materials.
 """
 
 import argparse
@@ -35,12 +36,35 @@ def position(c, x):
     c.call("wait", 45)
 
 
+def bed_contrast(directory):
+    """Compare only pixels over the water in the fixed 16:9 test view."""
+    from PIL import Image, ImageStat
+
+    readings = {}
+    for name in ("returned", "slate", "sand"):
+        with Image.open(directory / (name + ".png")) as frame:
+            w, h = frame.size
+            require(abs(w / h - 16 / 9) < 0.01, "use 16:9 to measure floor contrast")
+            # The back of the tank lies outside the eight-block detail pass.
+            # The front lies inside it. Stay clear of the walls and horizon.
+            samples = {}
+            for zone, y0, y1 in (("far", 0.396, 0.46), ("near", 0.637, 0.68)):
+                box = (round(w * .43), round(h * y0), round(w * .57), round(h * y1))
+                samples[zone] = round(ImageStat.Stat(frame.crop(box).convert("L")).mean[0], 2)
+            readings[name] = samples
+    for where in ("near", "far"):
+        light = min(readings[k][where] for k in ("returned", "sand"))
+        readings[where + "_delta"] = round(light - readings["slate"][where], 2)
+    return readings
+
+
 def run(c, report, directory):
     require(c.call("state")["gamemode"] == "creative", "requires a fresh creative world")
     c.command("gamemode spectator @s")
     c.command("time set noon")
     c.command("weather clear 900")
     c.command("flowstyle smooth")
+    c.call("key", "f1", "tap")
     position(c, 0)
     c.command("fill 3 198 3 13 199 13 sandstone")
     c.command("fill 4 199 4 12 202 12 air")
@@ -71,16 +95,24 @@ def run(c, report, directory):
     report["away"] = terrain(c)
     position(c, 0)
     inspect("returned")
+    for name, block in (("slate", "black_concrete"), ("sand", "sandstone")):
+        c.command("fill 4 198 4 12 198 12 " + block)
+        c.call("wait", 42)
+        inspect(name)
+    report["bed"] = bed_contrast(directory)
 
     first, final = report["empty"], report["returned"]
     checks = report["checks"] = {
         "single": report["placed"]["units"] > 0,
         "full": all(report[k]["units"] == 81 * 8 for k in
-                    ("filled", "stock_view", "restored", "returned")),
+                    ("filled", "stock_view", "restored", "returned", "slate", "sand")),
         "styles": [report[k]["style"] for k in ("filled", "stock_view", "restored", "returned")]
                   == ["smooth", "off", "smooth", "smooth"],
         "indexed": first["columns"] > 0,
         "skip": first["dry"] > 0,
+        "sprite": final.get("atlas") == 1,
+        "front_bed": report["bed"]["near_delta"] > 15,
+        "back_bed": report["bed"]["far_delta"] > 15,
         "reopen": report["placed"]["reopened"] > first["reopened"],
         "render": report["filled"]["candidates"] > first["candidates"],
         "return": final["candidates"] > report["away"]["candidates"],

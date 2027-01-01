@@ -5,6 +5,7 @@ use mod_api::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
 
+pub(crate) mod material;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static AREA: Mutex<Option<Area>> = Mutex::new(None);
 static KEYS: OnceLock<Keys> = OnceLock::new();
@@ -67,12 +68,13 @@ impl Columns {
 pub fn report() -> String {
     match COLUMNS.lock() {
         Ok(m) => format!(
-            "Flow terrain columns={} dry={} candidates={} unknown={} reopened={}",
+            "Flow terrain columns={} dry={} candidates={} unknown={} reopened={} atlas={}",
             m.masks.len(),
             m.dry,
             m.possible_water,
             m.unknown,
             m.reopened,
+            u8::from(material::active()),
         ),
         Err(_) => "Flow terrain index unavailable".into(),
     }
@@ -460,15 +462,16 @@ pub fn unload() {
         *a = None;
     }
 }
-pub fn sync(host: &mut dyn ClientHost, enabled: bool, next: Option<Area>) {
+pub fn sync(host: &mut dyn ClientHost, enabled: bool, clear: bool, next: Option<Area>) {
     let enabled = enabled && KEYS.get().is_some();
     let previous = if let Ok(mut area) = AREA.lock() {
         std::mem::replace(&mut *area, next)
     } else {
         return;
     };
-    if ACTIVE.swap(enabled, Ordering::AcqRel) != enabled {
-        // Only a real on/off transition can remesh the entire loaded world.
+    let changed = material::change(clear);
+    if ACTIVE.swap(enabled, Ordering::AcqRel) != enabled || (enabled && changed) {
+        // Only a change to surface coverage invalidates existing sections.
         host.refresh_render_visibility();
     } else if enabled && previous != next {
         if let Some(a) = previous {
@@ -596,25 +599,6 @@ pub(crate) fn tint(biome: u32, depth: u32, vertical: bool) -> u32 {
     };
     (a << 24) | (blend(r, 57, 19) << 16) | (blend(g, 191, 84) << 8) | blend(b, 168, 121)
 }
-fn tile(
-    cx: &mut dyn SectionGeometryContext,
-    positions: [[f32; 3]; 4],
-    color: u32,
-    light: [u8; 2],
-) -> bool {
-    // One texel of a neutral material. The shape, colour and lighting
-    // come from the local fluid and the biome, without a tiled animation.
-    cx.add(
-        "minecraft:block/white_concrete",
-        SectionQuad {
-            positions,
-            uvs: [[0.53125, 0.46875]; 4],
-            color,
-            light,
-            translucent: true,
-        },
-    )
-}
 
 impl SectionGeometry for Water {
     fn add(&self, origin: [i32; 3], cx: &mut dyn SectionGeometryContext) {
@@ -632,6 +616,20 @@ impl SectionGeometry for Water {
         let area = AREA.lock().ok().and_then(|a| *a);
         let [ox, oy, oz] = origin;
         let mut window = Window::new(origin);
+        let sheet = material::Sheet::current();
+        let tile = |cx: &mut dyn SectionGeometryContext, positions, color, light| {
+            let (id, uvs) = sheet.sample(color, positions, origin);
+            cx.add(
+                id,
+                SectionQuad {
+                    positions,
+                    uvs,
+                    color: color | 0xff00_0000,
+                    light,
+                    translucent: true,
+                },
+            )
+        };
         for y in 0..16 {
             if y != 0 {
                 window.advance();

@@ -637,18 +637,20 @@ pub fn shoreline(area: Option<crate::terrain::Area>) -> Option<(u8, u8, u8, f32,
 pub fn visibility(h: &mut dyn ClientHost) {
     if !ENABLED.load(Ordering::Relaxed) {
         if h.local_player().is_some() {
-            crate::terrain::sync(h, false, None);
+            crate::terrain::sync(h, false, true, None);
         }
         return;
     }
-    let (ready, area) = match CLIENT.try_lock() {
-        Ok(c) if c.scene.level.is_some() => {
-            (c.scene.style != 0 && c.pipeline.is_some(), c.scene.shore)
-        }
+    let (ready, clear, area) = match CLIENT.try_lock() {
+        Ok(c) if c.scene.level.is_some() => (
+            c.scene.style != 0 && c.pipeline.is_some(),
+            c.scene.options.enabled("transparency"),
+            c.scene.shore,
+        ),
         _ => return,
     };
     let enabled = ready && ENABLED.load(Ordering::Relaxed);
-    crate::terrain::sync(h, enabled, area.filter(|_| enabled));
+    crate::terrain::sync(h, enabled, clear, area.filter(|_| enabled));
 }
 pub fn register(r: &mut dyn Registrar) {
     controls::register(r);
@@ -1346,10 +1348,18 @@ impl WaterScene {
                     + 64 * u8::from(self.style == 3)
                     + 128 * u8::from(!optics),
             );
-            if caustics && w.motion.grain() > 0.04 && w.light >= 8 && o.bed.is_some() && (0.15..7.0).contains(&o.depth) {
+            if caustics
+                && w.motion.grain() > 0.04
+                && w.light >= 8
+                && o.bed.is_some()
+                && (0.15..7.0).contains(&o.depth)
+            {
                 let floor = (w.y - f64::from(o.depth)).round() + 0.005;
-                let l =
-                    fade * w.motion.grain().sqrt() * (1.0 - o.turbidity) * (1.0 - o.depth / 7.0) * (1.0 - self.storm * 0.65);
+                let l = fade
+                    * w.motion.grain().sqrt()
+                    * (1.0 - o.turbidity)
+                    * (1.0 - o.depth / 7.0)
+                    * (1.0 - self.storm * 0.65);
                 let tile = PipelineQuad::new(
                     points.map(|([x, _, z], _)| [x, floor, z]),
                     uv.map(|[u, v]| [u, v + 512.0 * (flags + 2.0)]),
@@ -2042,10 +2052,16 @@ mod tests {
         s.advance();
         s.sheets(18.4, 1.);
         assert!(s.highlights.iter().zip(&flat).any(|(q, a)| q.corners != *a));
-        for _ in 0..600 { s.advance(); }
+        for _ in 0..600 {
+            s.advance();
+        }
         s.sheets(50., 1.);
-        assert!(s.highlights.iter().zip(&flat).all(|(q, a)|
-            q.corners.iter().zip(a).all(|(p, r)| (p[1] - r[1]).abs() < 0.00001)));
+        assert!(s.highlights.iter().zip(&flat).all(|(q, a)| {
+            q.corners
+                .iter()
+                .zip(a)
+                .all(|(p, r)| (p[1] - r[1]).abs() < 0.00001)
+        }));
     }
 
     #[test]

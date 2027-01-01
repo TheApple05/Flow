@@ -103,5 +103,11 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let foam=select(0.0,smoothstep(0.52,1.06,0.94*impact+0.68*crest+lace*detail*max(roughness,impact)),foam_enabled);
     color=mix(color,vec3<f32>(0.76,0.91,0.95)*(daylight+glow),foam);
     let alpha=clamp(0.36+0.46*open+0.42*silver+0.44*foam+0.36*turbidity,0.0,1.0);
-    return vec4<f32>(color,alpha*input.color.a);
+    // The low-cost fallback receives three discrete rings of alpha. The
+    // bank buffer lets us replace them with a continuous per-pixel blend.
+    let edges=min(position.xz, vec2<f32>(banks[0].w)-position.xz);
+    let margin=min(edges.x,edges.y);
+    let ring=clamp(floor(margin),1.0,3.0)/3.0;
+    let weight=smoothstep(1.0,4.0,margin);
+    return vec4<f32>(color,alpha*min(1.0,input.color.a/ring)*weight);
 }

@@ -635,6 +635,16 @@ impl Hooks for FlowMod {
         shore::register(r);
         integrations::register(r, self.simulation.clone());
     }
+    fn register_runtime_sprites(
+        &self,
+        _: &RegistrationContext,
+        e: &mut RegisterRuntimeSpritesEvent<'_>,
+    ) {
+        terrain::material::register(e);
+    }
+    fn texture_atlas_stitched(&self, h: &mut dyn ClientHost, e: &mut TextureAtlasStitchedEvent) {
+        terrain::material::stitched(h, e);
+    }
     fn add_section_geometry(&self, _: &RegistrationContext, e: &mut AddSectionGeometryEvent<'_>) {
         terrain::geometry(e);
     }
