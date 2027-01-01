@@ -2,6 +2,7 @@
 //! block updates replicate the finite levels to players and store them in saves.
 mod aperture;
 pub mod api;
+mod automatic;
 mod basin;
 mod brush;
 mod bucket;
@@ -155,7 +156,7 @@ impl FlowMod {
             && sim.reserve_dirty
         {
             if h.world_data_files()
-                .write(&reserve_path(), &sim.reserve.encode())
+                .write(&reserve_path(), &sim.managed.encode(&sim.reserve))
                 .is_ok()
             {
                 sim.reserve_dirty = false;
@@ -225,6 +226,28 @@ impl FlowMod {
             return Err(
                 "Flow stopped due to a data error. Check the world backup before continuing",
             );
+        }
+        if action == "owner" {
+            let p = point(cmd, "pos").ok_or("Missing position")?;
+            let name = if s.policy.protected(p) {
+                "Horizon (protected build)"
+            } else if s.shore.as_ref().is_some_and(|a| a.contains(p)) {
+                "Flow shore"
+            } else if s
+                .region
+                .iter()
+                .chain(s.other.as_ref().and_then(|v| v.region.as_ref()))
+                .any(|r| r.enabled && r.contains(p))
+            {
+                "Flow basin"
+            } else if s.automatic && s.managed.inlets.contains(&p) {
+                "Flow ocean inlet (supply requires an intact connection)"
+            } else if s.automatic && s.managed.owns(p) {
+                "Flow finite water"
+            } else {
+                "Horizon"
+            };
+            return Ok(format!("Water owner {p:?} {name}"));
         }
         if action == "show" {
             return self.showcase.lock().unwrap().run(&mut s, host, cmd);
@@ -363,6 +386,12 @@ impl FlowMod {
             }
             coast::Coast::set(host, p, *enabled)?;
             if s.automatic {
+                if *enabled {
+                    s.reserve_dirty |= s.managed.release(p);
+                    s.managed.inlets.insert(p);
+                } else {
+                    s.managed.inlets.remove(&p);
+                }
                 s.catchment.wake(p);
                 s.catchment.prioritize(p);
             }
@@ -621,6 +650,7 @@ impl Hooks for FlowMod {
             "flow feed <index:integer>",
             "flow rate <pos:block_pos> <rate:integer>",
             "flow status",
+            "flow owner <pos:block_pos>",
             "flow sample <pos:block_pos>",
             "flow composition <pos:block_pos>",
             "flow mix <pos:block_pos> <name:word> <value:integer>",
@@ -679,12 +709,22 @@ impl Hooks for FlowMod {
             state
         });
         match h.world_data_files().read(&reserve_path()) {
-            Ok(bytes) => match reserve::Reserve::decode(&bytes) {
-                Some(reserve) => sim.reserve = reserve,
+            Ok(bytes) => match automatic::Managed::decode(&bytes) {
+                Some((managed, reserve)) => {
+                    sim.reserve = reserve;
+                    if sim.automatic {
+                        sim.managed = managed;
+                    } else {
+                        sim.reserve_dirty |= managed.len() != 0;
+                    }
+                }
                 None => sim.fault = true,
             },
             Err(ConfigFileError::NotFound) => {}
             Err(_) => sim.fault = true,
+        }
+        if sim.automatic {
+            sim.read_inlets(h);
         }
         match shore::Shore::load(h) {
             Ok(None) => {}
@@ -748,6 +788,38 @@ impl Hooks for FlowMod {
                     return;
                 }
             }
+            // A natural water update on an old save is not a request to
+            // convert that river. New buckets and explicit water placement
+            // outside reviewed sites become finite. A replacement retires
+            // the old witness, including when a player empties a bucket.
+            let mut displaced = false;
+            if s.automatic
+                && !s.policy.protected(p)
+                && !s
+                    .region
+                    .as_ref()
+                    .is_some_and(|r| r.enabled && r.contains(p))
+            {
+                if s.managed.release(p) {
+                    s.reserve_dirty = true;
+                    displaced = true;
+                }
+                if matches!(
+                    e.cause,
+                    BlockChangeCause::Player { .. } | BlockChangeCause::Command
+                ) && h.state_block(e.new) == Some("minecraft:water")
+                    && let Some(f) = h.state_fluid_state(e.new)
+                    && !f.falling
+                    && f.amount > 0
+                    && !s.managed.inlets.contains(&p)
+                {
+                    if s.managed.mark(p, f.amount) {
+                        s.reserve_dirty = true;
+                    } else {
+                        s.skipped += 1;
+                    }
+                }
+            }
             if s.touch(p)
                 && matches!(
                     e.cause,
@@ -761,8 +833,7 @@ impl Hooks for FlowMod {
             }
             // Do not re-create bucket pickups, falling columns, frozen
             // water, waterlogged placements or replacement fluids.
-            if s.automatic
-                && !s.policy.protected(p)
+            if displaced
                 && !matches!(
                     e.cause,
                     BlockChangeCause::Fluid
@@ -770,10 +841,6 @@ impl Hooks for FlowMod {
                         | BlockChangeCause::Explosion { .. }
                         | BlockChangeCause::Fire
                 )
-                && !s
-                    .region
-                    .as_ref()
-                    .is_some_and(|r| r.enabled && r.contains(p))
                 && h.state_block(e.old) == Some("minecraft:water")
                 && let Some(old) = h.state_fluid_state(e.old)
                 && !old.falling
@@ -810,7 +877,7 @@ impl Hooks for FlowMod {
         if e.fluid == "water" && e.dimension == LevelDimension::Overworld {
             let pos = [e.pos.x, e.pos.y, e.pos.z];
             if self.simulation.try_lock().is_ok_and(|mut s| {
-                !s.fault && (s.shore.as_ref().is_some_and(|v| v.contains(pos)) || s.touch(pos))
+                !s.fault && (s.shore.as_ref().is_some_and(|v| v.contains(pos)) || s.water_tick(pos))
             }) {
                 return Flow::Cancel;
             }

@@ -445,6 +445,7 @@ impl Simulation {
                     && let Some(block) = h.block_key("minecraft:water")
                 {
                     for p in r.cells() {
+                        self.reserve_dirty |= self.managed.release(p);
                         if level.block_state(h, p).is_some_and(|b| b.block() == block) {
                             level.schedule_fluid_tick(h, p, water, 1);
                         }

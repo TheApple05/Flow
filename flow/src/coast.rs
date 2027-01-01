@@ -40,7 +40,7 @@ static INLETS: AttachmentType<Inlets> = AttachmentType {
 };
 
 pub struct Coast {
-    points: Inlets,
+    pub(crate) points: Inlets,
     sea: Option<i32>,
     source: Option<BlockState>,
 }

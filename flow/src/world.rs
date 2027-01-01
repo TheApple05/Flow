@@ -26,6 +26,7 @@ pub struct Simulation {
     pub automatic: bool,
     pub paused: bool,
     pub catchment: Catchment,
+    pub managed: crate::automatic::Managed,
     pub surges: crate::surge::Surges,
     pub hazards: crate::forces::Hazards,
     pub palette: Option<Palette>,
@@ -158,19 +159,52 @@ impl Simulation {
         })
     }
 
+    pub fn read_inlets(&mut self, h: &mut dyn ServerHost) {
+        match crate::coast::Coast::load(h) {
+            Ok(coast) => {
+                for p in &coast.points {
+                    self.reserve_dirty |= self.managed.release(*p);
+                    self.catchment.wake(*p);
+                }
+                self.managed.inlets = coast.points;
+            }
+            Err(_) => self.fault = true,
+        }
+    }
+
     pub fn mode(&mut self, h: &mut dyn ServerHost, automatic: bool, paused: bool) {
+        if !self.automatic && automatic {
+            self.read_inlets(h);
+        }
         if self.automatic && !automatic {
             if let Some(level) = h.level("minecraft:overworld")
                 && let Some(fluid) = h.fluid_key("minecraft:water")
             {
-                for p in self.catchment.positions() {
+                for p in self.catchment.positions().chain(self.managed.positions()) {
                     level.schedule_fluid_tick(h, p, fluid, 1);
                 }
             }
+            self.reserve_dirty |= self.managed.len() != 0;
+            self.managed = crate::automatic::Managed::default();
             self.catchment = Catchment::default();
         }
         self.automatic = automatic;
         self.paused = paused;
+    }
+
+    pub fn water_tick(&mut self, pos: Pos) -> bool {
+        // A gate edit next to a managed column should wake it, but a
+        // neighbour's own water tick must remain with its original owner.
+        if self.automatic
+            && !self.managed.owns(pos)
+            && !self
+                .region
+                .as_ref()
+                .is_some_and(|r| r.enabled && r.contains(pos))
+        {
+            return false;
+        }
+        self.touch(pos)
     }
 
     pub fn touch(&mut self, pos: Pos) -> bool {
@@ -188,7 +222,7 @@ impl Simulation {
             self.still = 0;
             return true;
         }
-        if !self.automatic {
+        if !self.automatic || !self.managed.connected(pos) {
             return false;
         }
         if !self.catchment.wake(pos) {
@@ -200,14 +234,15 @@ impl Simulation {
     pub fn report(&self) -> String {
         let Some(r) = &self.region else {
             return format!(
-                "Flow region inactive. reserve={} coast_in={} coast_out={} auto={} pending={} skipped={} fault={}",
+                "Flow region inactive. reserve={} coast_in={} coast_out={} auto={} pending={} skipped={} fault={} managed={}",
                 self.reserve.units(),
                 self.coast_in,
                 self.coast_out,
                 self.automatic,
                 self.catchment.pending(),
                 self.skipped,
-                self.fault
+                self.fault,
+                self.managed.len()
             );
         };
         let state = if self.fault {
@@ -222,7 +257,7 @@ impl Simulation {
             "active"
         };
         format!(
-            "Flow {state} units={} supplied={} springs={} steps={} returned={} effects={} auto={} pending={} skipped={} snow={} groundwater={} precipitation={} slept={} frozen={} reserve={} coast_in={} coast_out={} sealed={} far={} far_sleep={} reunions={}",
+            "Flow {state} units={} supplied={} springs={} steps={} returned={} effects={} auto={} pending={} skipped={} snow={} groundwater={} precipitation={} slept={} frozen={} reserve={} coast_in={} coast_out={} sealed={} far={} far_sleep={} reunions={} managed={}",
             self.last.values().map(|&x| u64::from(x)).sum::<u64>(),
             self.supplied,
             r.sources.len(),
@@ -244,6 +279,7 @@ impl Simulation {
             self.basin.steps,
             self.basin.asleep,
             self.basin.returns,
+            self.managed.len(),
         )
     }
     pub fn leaving_pending(&self, next: Option<&Region>) -> bool {
@@ -316,6 +352,7 @@ impl Simulation {
                 paused: self.paused,
                 basin_persisted: self.basin_persisted,
                 catchment: std::mem::take(&mut self.catchment),
+                managed: std::mem::take(&mut self.managed),
                 palette: self.palette.take(),
                 shore: self.shore.take(),
                 clock: self.clock,
@@ -329,6 +366,11 @@ impl Simulation {
         }
         self.still = 0;
         self.basin.idle = 0;
+        if self.managed.len() != 0 && next.enabled {
+            for p in next.cells() {
+                self.reserve_dirty |= self.managed.release(p);
+            }
+        }
         self.region = Some(next);
     }
     pub fn update(&mut self, h: &mut dyn ServerHost, level: LevelRef) {
@@ -361,7 +403,7 @@ impl Simulation {
         }
         self.clock = self.clock.wrapping_add(1);
         let advance = self.automatic
-            && (self.catchment.pending() > 0 || !self.reserve.empty())
+            && (self.catchment.pending() > 0 || !self.reserve.empty() || self.managed.restoring())
             && self.clock.is_multiple_of(4);
         let region = region.filter(|_| self.ticks.is_multiple_of(4));
         if !advance && region.is_none() {
@@ -375,6 +417,21 @@ impl Simulation {
             return;
         };
         if advance {
+            self.reserve_dirty |= self.managed.resume(|p, n| {
+                if self.policy.protected(p)
+                    || self
+                        .region
+                        .as_ref()
+                        .is_some_and(|r| r.enabled && r.contains(p))
+                {
+                    return Some(false);
+                }
+                let b = level.block_state(h, p)?;
+                if palette.falling.contains(&b) || palette.units(b) != Some(n) {
+                    return Some(false);
+                }
+                self.catchment.wake(p).then_some(true)
+            });
             if !self.reserve.empty() {
                 let prior = self.reserve.units();
                 self.reserve.settle(|p, n| {
@@ -387,9 +444,16 @@ impl Simulation {
                     {
                         return 0;
                     }
-                    let Some(old) = level.block_state(h, p).and_then(|s| palette.units(s)) else {
+                    let Some(old) = level
+                        .block_state(h, p)
+                        .filter(|s| !palette.falling.contains(s))
+                        .and_then(|s| palette.units(s))
+                    else {
                         return 0;
                     };
+                    if !self.managed.room(p) || old > 0 && !self.managed.matches(p, old) {
+                        return 0;
+                    }
                     let added = n.min(8 - old);
                     if added == 0 || !self.catchment.wake(p) {
                         return 0;
@@ -399,6 +463,7 @@ impl Simulation {
                         level.set_block(h, p, palette.levels[(old + added) as usize], flags),
                         Ok(true)
                     ) {
+                        self.managed.mark(p, old + added);
                         added
                     } else {
                         0
@@ -430,11 +495,13 @@ impl Simulation {
                 }
                 match palette.units(b) {
                     Some(0) => Cell::Air,
-                    Some(n) => coast.water(h, level, p, n),
+                    Some(n) => self.managed.filter(p, coast.water(h, level, p, n)),
                     None => Cell::Solid,
                 }
             });
-            if !batch.waiting && batch.before != batch.after {
+            if !self.managed.fits(&batch) {
+                self.skipped += 1;
+            } else if !batch.waiting && batch.before != batch.after {
                 let changed = batch
                     .before
                     .keys()
@@ -451,6 +518,8 @@ impl Simulation {
                     self.fault = true;
                     return;
                 }
+                self.managed.committed(&batch);
+                self.reserve_dirty = true;
                 self.coast_in += batch.supplied;
                 self.coast_out += batch.returned;
             }
@@ -776,6 +845,26 @@ fn basin_path() -> ConfigPath {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn an_old_stream_next_to_a_new_gate_keeps_its_ticks() {
+        let mut s = Simulation {
+            automatic: true,
+            ..Default::default()
+        };
+        let gate = [12, 70, 0];
+        let old = [13, 70, 0];
+        assert!(!s.water_tick(old));
+        assert_eq!(s.catchment.pending(), 0);
+        assert!(s.managed.mark(gate, 8));
+        assert!(!s.water_tick(old));
+        assert!(s.touch(old));
+        assert!(s.water_tick(gate));
+        assert_eq!(s.catchment.pending(), 1);
+        s.region = Region::new([22, 70, 0], [26, 72, 1]);
+        assert!(s.water_tick([23, 70, 1]));
+        assert!(!s.water_tick([23, 71, 2]));
+    }
+
     #[test]
     fn the_lab_and_dam_keep_independent_displacement_and_remote_storage() {
         let a = Region::new([-110, 65, 10], [-82, 72, 26]).unwrap();

@@ -55,7 +55,7 @@ fn tile(p: Pos) -> Pos {
     p.map(|v| v.div_euclid(TILE))
 }
 
-fn faces([x, y, z]: Pos) -> [Pos; 6] {
+pub(crate) fn faces([x, y, z]: Pos) -> [Pos; 6] {
     [
         [x, y.saturating_sub(1), z],
         [x.saturating_sub(1), y, z],
