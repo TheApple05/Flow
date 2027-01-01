@@ -24,7 +24,7 @@ def read(data):
         return range(n)
 
     magic, *origin = take("4s3i")
-    require(magic in (b"FCS\x01", b"FCS\x02"), "unrecognized shore save")
+    require(magic in (b"FCS\x01", b"FCS\x02", b"FCS\x03"), "unrecognized shore save")
     enabled, effects, step, ocean, waves, _rain, _evap, fall = take("BHQB3fB")
     mouth = take("3i") if fall else None
     impact = take("3f")
@@ -45,7 +45,35 @@ def read(data):
     held = [take("Hii") for _ in count(1280)]
     (_cursor,) = take("H")
     dirty = [take("H")[0] for _ in count(1280)]
-    films = [take("8B7H") for _ in columns] if magic == b"FCS\x02" else []
+    films = [take("8B7H") for _ in columns] if magic != b"FCS\x01" else []
+    chemistry = {}
+    if magic == b"FCS\x03":
+        samples = [take("9f") for _ in range(len(columns) + len(parcels) + len(held))]
+        for i, row in enumerate(samples):
+            require(
+                -5 <= row[0] <= 100 and all(0 <= v <= 1 for v in row[1:8]),
+                "invalid tracer",
+            )
+            require(
+                0 <= row[8] <= (1e8 if i < len(columns) else 1),
+                "invalid bed store or mud",
+            )
+        wet = [(c[1], s) for c, s in zip(columns, samples) if c[1] > 0]
+        chemistry["deposit"] = sum(s[8] for s in samples[: len(columns)])
+        if wet:
+            for i, name in enumerate(
+                (
+                    "celsius",
+                    "minerals",
+                    "dissolved",
+                    "organic",
+                    "pollution",
+                    "stagnation",
+                    "algae",
+                    "silt",
+                )
+            ):
+                chemistry[name] = sum(n * s[i] for n, s in wet) / sum(n for n, _ in wet)
     stores = {
         key: sum(row[idx] for row in films)
         for idx, key in enumerate(
@@ -88,6 +116,7 @@ def read(data):
         "edits": edits,
         "ground": ground,
         "contact": stores,
+        "chemistry": chemistry,
         "airborne": air,
         "held": retained,
         "air": len(parcels),

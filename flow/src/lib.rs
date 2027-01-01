@@ -6,6 +6,7 @@ mod basin;
 mod bucket;
 mod catchment;
 mod coast;
+mod composition;
 mod cycle;
 mod film;
 mod forces;
@@ -170,6 +171,29 @@ impl FlowMod {
         if cmd.dimension != DimensionKey::OVERWORLD {
             return Err("Flow simulation currently supports the Overworld");
         }
+        if action == "composition" {
+            let p = point(cmd, "pos").ok_or("Missing point")?;
+            let service = api::CHEMISTRY
+                .get(host)
+                .ok_or("Composition service unavailable")?;
+            let w = service
+                .composition(host, p)
+                .ok_or("Choose a wet column in an active shore")?;
+            return Ok(format!(
+                "Water composition {p:?} tick={} celsius={:.2} fresh={:.3} minerals={:.3} dissolved={:.3} organic={:.3} pollution={:.3} still={:.3} algae={:.3} silt={:.3} mud={:.3}",
+                w.tick,
+                w.celsius,
+                w.fresh,
+                w.minerals,
+                w.dissolved,
+                w.organic,
+                w.pollution,
+                w.still,
+                w.algae,
+                w.silt,
+                w.mud,
+            ));
+        }
         if action == "sample" {
             let p = point(cmd, "pos").ok_or("Missing point")?;
             let water = api::WATER
@@ -202,6 +226,34 @@ impl FlowMod {
         }
         if action == "show" {
             return self.showcase.lock().unwrap().run(&mut s, host, cmd);
+        }
+        if action == "mix" {
+            if s.paused || !s.policy.mode.physical() {
+                return Err("Resume physical water first");
+            }
+            let p = point(cmd, "pos").ok_or("Missing point")?;
+            let a = s
+                .shore
+                .as_mut()
+                .filter(|a| a.available() && a.contains(p))
+                .ok_or("Choose a wet column in an active shore")?;
+            let i = a.local(p).ok_or("Outside the active shore")?;
+            if a.pool.cell[i].mass == 0 {
+                return Err("Dry column");
+            }
+            let Some(CommandArgumentValue::String(name)) = cmd.argument("name") else {
+                return Err("Missing tracer");
+            };
+            let Some(CommandArgumentValue::Integer(value)) = cmd.argument("value") else {
+                return Err("Missing value");
+            };
+            let old = a.pool.cell[i].mix;
+            a.pool.cell[i].mix = old.with_value(name, *value)?;
+            if !a.write(host) {
+                a.pool.cell[i].mix = old;
+                return Err("Could not save the change");
+            }
+            return Ok(format!("Updated {name} at {p:?} without moving water"));
         }
         if action == "extensions" {
             let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
@@ -551,6 +603,8 @@ impl Hooks for FlowMod {
             "flow rate <pos:block_pos> <rate:integer>",
             "flow status",
             "flow sample <pos:block_pos>",
+            "flow composition <pos:block_pos>",
+            "flow mix <pos:block_pos> <name:word> <value:integer>",
             "flow shore <origin:block_pos>",
             "flow show <action:word>",
             "flow surf",

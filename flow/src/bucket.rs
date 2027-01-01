@@ -1,5 +1,6 @@
 //! A measured transfer uses a single plain bucket and the server's actual
 //! bucket raycast. No client-provided position or water count is accepted.
+use crate::composition::Blend;
 use crate::surf::{Column, MAX_BED, UNIT};
 use crate::world::Simulation;
 use mod_api::*;
@@ -7,10 +8,11 @@ use mod_api::*;
 const DIP: i32 = UNIT / 16;
 const TAG: &str = "flow:measure_v1";
 
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
 struct Contents {
     water: i32,
     fresh: i32,
+    mix: Blend,
 }
 impl Contents {
     fn load(stack: &ItemStack) -> Result<Option<Self>, ()> {
@@ -27,8 +29,14 @@ impl Contents {
         let Tag::IntArray(v) = value else {
             return Err(());
         };
-        let &[water, fresh] = v.as_slice() else {
+        let &[water, fresh, ref extra @ ..] = v.as_slice() else {
             return Err(());
+        };
+        let mix = if extra.is_empty() {
+            Blend::default()
+        } else {
+            let words: [i32; 9] = extra.try_into().map_err(|_| ())?;
+            Blend::decode(words.map(|w| f32::from_bits(w as u32))).ok_or(())?
         };
         if !(1..=UNIT).contains(&water)
             || !(0..=water).contains(&fresh)
@@ -43,7 +51,7 @@ impl Contents {
         {
             return Err(());
         }
-        Ok(Some(Self { water, fresh }))
+        Ok(Some(Self { water, fresh, mix }))
     }
     fn label(self) -> String {
         format!(
@@ -57,12 +65,12 @@ impl Contents {
         let values: Compound = if self.water == 0 {
             Compound::default()
         } else {
+            let mut payload = vec![self.water, self.fresh];
+            payload.extend(self.mix.values().map(|x| x.to_bits() as i32));
             [
                 (
                     "minecraft:custom_data".into(),
-                    Tag::Compound(
-                        [(TAG.into(), Tag::IntArray(vec![self.water, self.fresh]))].into(),
-                    ),
+                    Tag::Compound([(TAG.into(), Tag::IntArray(payload))].into()),
                 ),
                 ("minecraft:max_stack_size".into(), Tag::Int(1)),
                 (
@@ -82,6 +90,7 @@ impl Contents {
             }
             self.fresh += cell.take(n);
             self.water += n;
+            self.mix.mix(cell.mix, n as f32 / self.water as f32);
             -n
         } else {
             let n = DIP
@@ -91,9 +100,12 @@ impl Contents {
                 return 0;
             }
             let fresh = (self.fresh * n + self.water / 2) / self.water;
-            cell.add(n, fresh, 0., 0.);
+            cell.receive(n, fresh, 0., self.mix);
             self.fresh -= fresh;
             self.water -= n;
+            if self.water == 0 {
+                self.mix = Blend::default();
+            }
             n
         }
     }
@@ -216,6 +228,11 @@ mod tests {
         let mut a = Column {
             mass: 987,
             fresh: 457,
+            mix: Blend {
+                celsius: 31.,
+                organic: 0.75,
+                ..Blend::spring()
+            },
             ..Default::default()
         };
         let mut b = Column::default();
@@ -235,6 +252,29 @@ mod tests {
             assert_eq!(*bucket, Contents::default());
         }
         assert_eq!((b.mass, b.fresh), (987, 457));
+        assert_eq!(b.mix, a.mix);
+    }
+    #[test]
+    fn equal_dips_blend_by_volume_and_leave_the_remainder_in_the_bucket() {
+        let mut a = Column {
+            mass: DIP,
+            fresh: DIP,
+            mix: Blend::spring(),
+            ..Default::default()
+        };
+        let mut b = Column {
+            mass: DIP,
+            mix: Blend::sea(),
+            ..Default::default()
+        };
+        let mut x = Contents::default();
+        x.exchange(&mut a, true);
+        x.exchange(&mut b, true);
+        assert_eq!(x.mix.celsius, 13.);
+        assert!((x.mix.minerals - 0.52).abs() < 1e-6);
+        x.exchange(&mut a, false);
+        assert_eq!((a.fresh, x.fresh), (DIP / 2, DIP / 2));
+        assert_eq!(a.mix, x.mix);
     }
     #[test]
     fn a_bucket_cannot_overfill_or_pour_into_a_solid() {

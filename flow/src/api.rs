@@ -42,6 +42,29 @@ pub trait FlowV1: Send + Sync {
 }
 pub const WATER: ServiceKey<dyn FlowV1> = ServiceKey::new("flow:water_v1");
 
+/// Read-only v1 tracer query. Celsius is local water temperature. All other
+/// channels are normalized from zero to one. None means dry or unavailable.
+#[derive(Clone, Debug, Default, mod_api::Wire)]
+pub struct Composition {
+    pub tick: u64,
+    pub celsius: f32,
+    pub fresh: f32,
+    pub minerals: f32,
+    pub dissolved: f32,
+    pub organic: f32,
+    pub pollution: f32,
+    pub still: f32,
+    pub algae: f32,
+    pub silt: f32,
+    pub mud: f32,
+}
+
+#[mod_api::extension]
+pub trait CompositionV1: Send + Sync {
+    fn composition(&self, host: &mut dyn ServerHost, position: [i32; 3]) -> Option<Composition>;
+}
+pub const CHEMISTRY: ServiceKey<dyn CompositionV1> = ServiceKey::new("flow:composition_v1");
+
 /// Client post. Fluid state is a read-only snapshot. A listener may edit only
 /// the optical controls and spawn local particles using the supplied host.
 #[derive(Clone, Debug, mod_api::Wire)]

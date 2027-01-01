@@ -1,12 +1,13 @@
 //! The durable state and the render message intentionally have separate formats.
 //! The latter never accepts a command, a filename or a replacement server state.
 use super::{Pos, Shore, valid};
+use crate::composition::Blend;
 use crate::surf::{
     Column, Drop, FREE, H, LANES, Ledger, MAX_AIR, MAX_BED, MIN_BED, N, Pool, UNIT, W,
 };
 use std::collections::BTreeSet;
 
-const SAVE: &[u8] = b"FCS\x02";
+const SAVE: &[u8] = b"FCS\x03";
 const WIRE: &[u8] = b"FCV\x03";
 
 struct Read<'a>(&'a [u8]);
@@ -106,7 +107,7 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
     );
     for (c, last) in p.cell.iter().zip(&s.last_water) {
         put!(
-            out, c.bed, c.mass, c.fresh, c.foam, c.mud, c.wet, c.q[0], c.q[1], *last
+            out, c.bed, c.mass, c.fresh, c.foam, c.mix.mud, c.wet, c.q[0], c.q[1], *last
         );
     }
     put!(out, p.air.len() as u16);
@@ -117,7 +118,7 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
         put!(out, d.mass, d.fresh, d.age, d.lane);
     }
     put!(out, p.held.len() as u16);
-    for &(i, n, f) in &p.held {
+    for &(i, n, f, _) in &p.held {
         put!(out, i as u16, n, f);
     }
     put!(out, s.offset as u16, s.dirty.len() as u16);
@@ -139,12 +140,39 @@ pub(super) fn save(s: &Shore) -> Vec<u8> {
             t.pendant
         );
     }
+    // The stable prefix keeps the water counters and volume layout readable.
+    // The final word in a column is the bed store. Its mud is already saved.
+    for c in &p.cell {
+        let mut v = c.mix.values();
+        v[8] = c.deposit;
+        for x in v {
+            put!(out, x);
+        }
+    }
+    for sample in p
+        .air
+        .iter()
+        .map(|d| d.mix)
+        .chain(p.held.iter().map(|v| v.3))
+    {
+        for x in sample.values() {
+            put!(out, x);
+        }
+    }
     out
 }
 
 pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     let legacy = bytes.starts_with(b"FCS\x01");
-    let mut r = Read(bytes.strip_prefix(if legacy { b"FCS\x01".as_slice() } else { SAVE })?);
+    let chemistry = bytes.starts_with(SAVE);
+    let magic: &[u8] = if legacy {
+        b"FCS\x01"
+    } else if chemistry {
+        SAVE
+    } else {
+        b"FCS\x02"
+    };
+    let mut r = Read(bytes.strip_prefix(magic)?);
     let origin = r.position()?;
     let enabled = r.bit()?;
     let effects = r.u16()?;
@@ -211,7 +239,11 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
             fresh,
             occupied: 0.,
             foam: r.real(0., 1.001)?,
-            mud: r.real(0., 1.001)?,
+            mix: Blend {
+                mud: r.real(0., 1.001)?.min(1.),
+                ..Blend::default()
+            },
+            deposit: 0.,
             wet: r.real(0., 1.001)?,
             q: [r.real(-64., 64.)?, r.real(-64., 64.)?],
         });
@@ -237,6 +269,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
             return None;
         }
         air.push(Drop {
+            mix: Blend::default(),
             pos,
             v,
             mass,
@@ -253,7 +286,7 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
         if n == 0 || !used.insert(i) {
             return None;
         }
-        held.push((i, n, f));
+        held.push((i, n, f, Blend::default()));
     }
     let pool = Pool {
         cell,
@@ -298,6 +331,35 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
     } else {
         // Re-measure materials exactly once when upgrading an existing patch.
         s.dirty.extend(0..N);
+    }
+    if chemistry {
+        for c in &mut s.pool.cell {
+            let mut v = c.mix.values();
+            for x in &mut v[..8] {
+                *x = r.f32()?;
+            }
+            c.mix = Blend::decode(v)?;
+            c.deposit = r.real(0., 1.0e8)?;
+        }
+        for sample in s
+            .pool
+            .air
+            .iter_mut()
+            .map(|d| &mut d.mix)
+            .chain(s.pool.held.iter_mut().map(|v| &mut v.3))
+        {
+            let mut v = [0.; 9];
+            for x in &mut v {
+                *x = r.f32()?;
+            }
+            *sample = Blend::decode(v)?;
+        }
+    } else {
+        for c in &mut s.pool.cell {
+            let mud = c.mix.mud;
+            crate::composition::initial(c);
+            c.mix.mud = mud;
+        }
     }
     (r.0.is_empty() && s.pool.error() == 0).then_some(s)
 }
@@ -403,7 +465,7 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
             continue;
         }
         let mix = ((c.fresh_fraction() * 15.).round() as u8) << 4
-            | ((c.mud.clamp(0., 1.) * 15.).round() as u8);
+            | ((c.mix.sediment() * 15.).round() as u8);
         let [a, b] = c.velocity().map(|v| (v * 25.).round() as i8);
         put!(out, y, d, (foam * 255.).round() as u8, mix, a, b);
     }
@@ -559,7 +621,18 @@ mod tests {
     #[test]
     fn old_shores_refresh_materials_and_corrupt_phase_budgets_fail_closed() {
         let mut s = running();
+        s.pool.cell[12].mix.mud = 0.32;
+        s.pool.cell[12].mix.pollution = 0.5;
         let mut old = save(&s);
+        let records = N + s.pool.air.len() + s.pool.held.len();
+        old.truncate(old.len() - records * 9 * 4);
+        old[3] = 2;
+        let v2 = restore(&old).unwrap();
+        assert_eq!(v2.pool.cell[12].mix.mud, 0.32);
+        assert_eq!(v2.pool.cell[12].mix.pollution, 0.);
+        assert_eq!(v2.pool.stored(), s.pool.stored());
+        assert_eq!(v2.dirty, s.dirty);
+        assert_eq!(save(&restore(&save(&v2)).unwrap()), save(&v2));
         old.truncate(old.len() - N * 22);
         old[3] = 1;
         let before = restore(&old).unwrap();
@@ -570,6 +643,11 @@ mod tests {
         s.pool.flow.rain += 5;
         let next = restore(&save(&s)).unwrap();
         assert_eq!(next.pool.cell[0].film.vapor, 5);
+        assert_eq!(next.pool.cell[12].mix.pollution, 0.5);
+        let mut corrupted = save(&s);
+        let end = corrupted.len();
+        corrupted[end - 4..].copy_from_slice(&f32::NAN.to_le_bytes());
+        assert!(restore(&corrupted).is_none());
     }
     #[test]
     fn save_keeps_the_next_step_identical_mid_flight() {

@@ -2,6 +2,7 @@
 //! stores discharge in blocks^3/s, a column stores integer volume. Ejecting
 //! a parcel debits its parent, and landing credits the receiving column.
 //! This module has no Horizon or GPU dependencies.
+use crate::composition::Blend;
 pub const W: usize = 32;
 pub const H: usize = 40;
 pub const N: usize = W * H;
@@ -20,7 +21,8 @@ pub struct Column {
     pub mass: i32,
     pub fresh: i32,
     pub foam: f32,
-    pub mud: f32,
+    pub mix: Blend,
+    pub deposit: f32,
     pub wet: f32,
     pub q: [f32; 2],
     // Body volume is a boundary condition, never water in the ledger.
@@ -48,16 +50,28 @@ impl Column {
         fresh
     }
     pub(crate) fn add(&mut self, n: i32, fresh: i32, foam: f32, mud: f32) {
+        self.receive(
+            n,
+            fresh,
+            foam,
+            Blend {
+                mud,
+                ..Blend::default()
+            },
+        );
+    }
+    pub(crate) fn receive(&mut self, n: i32, fresh: i32, foam: f32, mix: Blend) {
         let share = n as f32 / (self.mass + n).max(1) as f32;
         self.mass += n;
         self.fresh += fresh;
         self.foam += (foam - self.foam) * share;
-        self.mud += (mud - self.mud) * share;
+        self.mix.mix(mix, share);
     }
 }
 
 #[derive(Clone, Copy, Debug)]
 pub struct Drop {
+    pub mix: Blend,
     pub pos: [f32; 3],
     pub v: [f32; 3],
     pub mass: i32,
@@ -94,7 +108,7 @@ pub struct Pool {
     pub feed: Option<[i32; 3]>,
     pub rain: f32,
     pub evaporation: f32,
-    pub held: Vec<(usize, i32, i32)>,
+    pub held: Vec<(usize, i32, i32, Blend)>,
     pub impact: [f32; 3],
 }
 
@@ -156,15 +170,15 @@ impl Pool {
         if n <= 0 {
             return 0;
         }
-        let (fresh, foam, mud) = if let Some(i) = from {
+        let (fresh, foam, composition) = if let Some(i) = from {
             let c = &mut self.cell[i];
-            (c.take(n), c.foam, c.mud)
+            (c.take(n), c.foam, c.mix)
         } else {
             self.flow.edits += i64::from(n);
-            (n, 0., 0.)
+            (n, 0., Blend::default())
         };
         if let Some(i) = to {
-            self.cell[i].add(n, fresh, foam, mud);
+            self.cell[i].receive(n, fresh, foam, composition);
         } else {
             self.flow.edits -= i64::from(n);
         }
@@ -187,8 +201,9 @@ impl Pool {
             if let Some(prev) = self.held.iter_mut().find(|p| p.0 == i) {
                 prev.1 += n;
                 prev.2 += f;
+                prev.3.mix(c.mix, n as f32 / prev.1 as f32);
             } else {
-                self.held.push((i, n, f));
+                self.held.push((i, n, f, c.mix));
             }
             c.foam = 1.;
         }
@@ -196,7 +211,7 @@ impl Pool {
         c.q = [0.; 2];
     }
     fn release(&mut self) {
-        self.held.retain_mut(|(i, n, f)| {
+        self.held.retain_mut(|(i, n, f, mix)| {
             let mut dst = *i;
             for j in around(*i) {
                 if self.cell[j].altitude() < self.cell[dst].altitude() {
@@ -209,7 +224,7 @@ impl Pool {
             }
             let added = (*n).min(UNIT / 3);
             let a = (i64::from(*f) * i64::from(added) / i64::from(*n)) as i32;
-            c.add(added, a, 1., 0.45);
+            c.receive(added, a, 1., *mix);
             *n -= added;
             *f -= a;
             *n > 0
@@ -242,7 +257,7 @@ impl Pool {
             .min(((MAX_BED - to.bed) * UNIT - to.mass).max(0));
         if n > 0 {
             let f = self.cell[src].take(n);
-            self.cell[dst].add(n, f, from.foam, from.mud);
+            self.cell[dst].receive(n, f, from.foam, from.mix);
         }
         let max_q = (available.max(0) as f32) / (3. * UNIT as f32 * DT);
         self.cell[i].q[dir] = q.clamp(-max_q, max_q);
@@ -284,7 +299,7 @@ impl Pool {
             let difference = ((target - c.altitude()) * UNIT as f32 * 0.55).round() as i32;
             if difference > 0 {
                 let n = difference.min(UNIT);
-                c.add(n, 0, 0., 0.);
+                c.receive(n, 0, 0., Blend::sea());
                 self.flow.received += i64::from(n);
             } else {
                 let n = (-difference).min(c.mass).min(UNIT);
@@ -310,7 +325,12 @@ impl Pool {
         }
         let factor = (c.mass as f32 / UNIT as f32).min(2.);
         c.foam = (c.foam + amp * 0.42).min(1.);
-        c.mud = (c.mud + amp * 0.21 / (1. + factor)).min(1.);
+        let load = if c.film.kind == crate::film::SOIL {
+            0.31
+        } else {
+            0.048
+        };
+        c.mix.mud = (c.mix.mud + amp * load / (1. + factor)).min(1.);
         for (v, delta) in c.q.iter_mut().zip(direction) {
             *v = (*v + delta.clamp(-1., 1.) * amp * factor).clamp(-18., 18.);
         }
@@ -380,6 +400,7 @@ impl Pool {
         ];
         let f = self.cell[i].take(n);
         self.air.push(Drop {
+            mix: self.cell[i].mix,
             pos,
             v,
             mass: n,
@@ -405,6 +426,7 @@ impl Pool {
                 let n = if lane == 0 || lane == 4 { 90 } else { 235 };
                 self.flow.supplied += i64::from(n);
                 self.air.push(Drop {
+                    mix: Blend::spring(),
                     pos,
                     v,
                     mass: n,
@@ -509,7 +531,7 @@ impl Pool {
             // wave. Spread it over the four faces. A tiny drop must not
             // generate a minimum impulse every time it falls back in.
             let energy = (-d.v[1] * d.mass as f32 / UNIT as f32 * 0.24).clamp(0., 1.8);
-            self.cell[i].add(d.mass, d.fresh, 1., 0.);
+            self.cell[i].receive(d.mass, d.fresh, 1., d.mix);
             self.flow.landed += 1;
             self.disturb(i, energy, [d.v[0] * 0.3, d.v[2] * 0.3]);
             if d.lane != FREE {
@@ -540,7 +562,10 @@ impl Pool {
                 (cell.wet - 0.0014).max(0.)
             };
             self.cell[i].foam *= 0.973;
-            self.cell[i].mud *= 0.997;
+            self.cell[i].mix.mud *= 0.997;
+            if (i as u64 + self.step % 5).is_multiple_of(5) {
+                crate::composition::advance(&mut self.cell[i], self.rain);
+            }
             if depth < 0.10 || depth > 4.8 {
                 continue;
             }
@@ -610,9 +635,12 @@ mod tests {
         let mut pool = Pool::new(vec![Column::default(); N]);
         assert_eq!(pool.pump(None, Some(0), 8192), 4096);
         pool.cell[0].fresh = 2000;
+        pool.cell[0].mix.celsius = 52.;
+        pool.cell[0].mix.pollution = 0.35;
         assert_eq!(pool.pump(Some(0), Some(1), 2048), 2048);
         assert_eq!(pool.cell[0].fresh, 1000);
         assert_eq!(pool.cell[1].fresh, 1000);
+        assert_eq!(pool.cell[1].mix, pool.cell[0].mix);
         assert_eq!(pool.flow.edits, 4096);
         assert_eq!(pool.pump(Some(1), Some(N), 1), 0);
         assert_eq!(pool.pump(Some(1), Some(1), 1), 0);

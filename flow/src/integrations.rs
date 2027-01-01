@@ -12,6 +12,9 @@ use std::sync::{Arc, Mutex};
 struct Service(Arc<Mutex<Simulation>>);
 
 pub fn register(r: &mut dyn Registrar, s: Arc<Mutex<Simulation>>) {
+    let c = s.clone();
+    r.declare_service(&crate::api::CHEMISTRY);
+    r.provide_service(&crate::api::CHEMISTRY, move || Box::new(Service(c.clone())));
     r.declare_service(&WATER);
     r.provide_service(&WATER, move || Box::new(Service(s.clone())));
     OPTICS.declare_hook(r);
@@ -39,7 +42,7 @@ fn basin(s: &Simulation, p: Pos) -> Option<Sample> {
             head: (top - p[1] as f32).clamp(0., c.mass as f32 / UNIT as f32),
             velocity: [u, 0., v],
             fresh: c.fresh_fraction(),
-            sediment: c.mud,
+            sediment: c.mix.sediment(),
             air: c.foam,
             loaded: a.available(),
             ..Default::default()
@@ -128,6 +131,33 @@ impl Service {
         };
         shore.requests += 1;
         act(shore)
+    }
+}
+impl crate::api::CompositionV1 for Service {
+    fn composition(&self, _: &mut dyn ServerHost, p: Pos) -> Option<crate::api::Composition> {
+        let state = self.0.try_lock().ok()?;
+        let a = state.shore.as_ref()?;
+        if state.fault || !a.available() || !a.contains(p) {
+            return None;
+        }
+        let c = a.pool.cell[a.local(p)?];
+        if c.mass == 0 {
+            return None;
+        }
+        let w = c.mix;
+        Some(crate::api::Composition {
+            tick: a.pool.step,
+            celsius: w.celsius,
+            fresh: c.fresh_fraction(),
+            minerals: w.minerals,
+            dissolved: w.dissolved,
+            organic: w.organic,
+            pollution: w.pollution,
+            still: w.still,
+            algae: w.algae,
+            silt: w.silt,
+            mud: w.mud,
+        })
     }
 }
 impl FlowV1 for Service {

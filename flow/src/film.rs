@@ -108,6 +108,7 @@ impl Contact {
 fn emit(pool: &mut Pool, i: usize, pos: [f32; 3], n: u16, speed: [f32; 3]) {
     pool.cell[i].wet = 1.;
     pool.air.push(Drop {
+        mix: crate::composition::Blend::rain(),
         pos,
         v: speed,
         mass: i32::from(n),
@@ -120,7 +121,7 @@ fn emit(pool: &mut Pool, i: usize, pos: [f32; 3], n: u16, speed: [f32; 3]) {
 
 fn corner(c: &mut Column, k: usize) {
     if c.mass > 0 || c.film.corners[k] == u8::MAX {
-        c.add(1, 1, 0., 0.);
+        c.receive(1, 1, 0., crate::composition::Blend::rain());
     } else {
         c.film.corners[k] += 1;
     }
@@ -130,7 +131,7 @@ fn corner(c: &mut Column, k: usize) {
 fn cycle(c: &mut Column, k: usize, ground: bool, snow: bool, freeze: bool, slow: bool) {
     if c.mass > 0 && c.film.corners[k] > 0 {
         let n = i32::from(std::mem::take(&mut c.film.corners[k]));
-        c.add(n, n, 0., 0.);
+        c.receive(n, n, 0., crate::composition::Blend::rain());
     }
     if slow && snow && !c.film.cold && c.film.snow > 0 {
         c.film.snow -= 1;
@@ -153,7 +154,15 @@ fn cycle(c: &mut Column, k: usize, ground: bool, snow: bool, freeze: bool, slow:
             c.film.slush += 1;
         } else if c.film.slush > 0 {
             c.film.slush -= 1;
-            c.add(1, 1, 0., 0.);
+            c.receive(
+                1,
+                1,
+                0.,
+                crate::composition::Blend {
+                    celsius: 0.1,
+                    ..crate::composition::Blend::rain()
+                },
+            );
         }
     }
     if ground && c.film.soil < c.film.saturated() && (slow || c.film.kind == SAND) {
@@ -253,7 +262,7 @@ pub fn advance(p: &mut Pool, effects: u16) {
         let head = p.cell[i].bed as f32 - p.cell[j].altitude();
         if ground && slow && film.groundwater > 0 && (head > 0.1 || film.groundwater > 32) {
             p.cell[i].film.groundwater -= 1;
-            p.cell[j].add(1, 1, 0., 0.);
+            p.cell[j].receive(1, 1, 0., crate::composition::Blend::spring());
         }
         let high = (0..4).max_by_key(|&a| film.corners[a]).unwrap();
         let level = film.corners[high];

@@ -86,6 +86,10 @@ impl Shore {
     }
     pub fn showcase(h: &dyn ServerHost) -> Result<Self, &'static str> {
         let mut s = Self::sample(h, [-16, 63, -12])?;
+        for c in &mut s.pool.cell {
+            c.fresh = 0;
+            crate::composition::initial(c);
+        }
         s.pool.ocean = true;
         s.pool.swell = 1.;
         s.pool.feed = Some([16, 112, 1]);
@@ -203,6 +207,8 @@ impl Shore {
                 }
             }
         }
+        result.fresh = result.mass;
+        crate::composition::initial(&mut result);
         Ok(result)
     }
     fn sample(h: &dyn ServerHost, origin: Pos) -> Result<Self, &'static str> {
@@ -495,12 +501,11 @@ impl Shore {
                     .clamp(0, (MAX_BED - old.bed) * UNIT);
                 let c = &mut self.pool.cell[i];
                 self.pool.flow.edits += i64::from(new - old.mass);
-                c.mass = new;
-                c.fresh = if new >= old.mass {
-                    old.fresh + new - old.mass
+                if new > old.mass {
+                    c.add(new - old.mass, new - old.mass, 0., 0.);
                 } else {
-                    (old.fresh as i64 * new as i64 / old.mass.max(1) as i64) as i32
-                };
+                    c.take(old.mass - new);
+                }
             }
             self.last_water[i] = proxy;
         }
