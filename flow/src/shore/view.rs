@@ -1852,12 +1852,22 @@ impl Mesh {
                 continue;
             }
             let u = lane as f32;
+            // The built-in Realistic fall uses the otherwise constant alpha
+            // byte for this thread's landing. Reserve 255 for missing data.
+            let landing = if mat.optics && mat.builtin && mat.style == 2 {
+                now.landings
+                    .as_ref()
+                    .and_then(|p| p[lane])
+                    .map_or(1., |hit| ((hit.pos[1] + 16.) / 192.).clamp(0., 254. / 255.))
+            } else {
+                1.
+            };
             let mut edges = |d| [edge(d, lane, false), edge(d, lane, true)];
             let mut segment = |top: [CurtainEdge; 2], bottom: [CurtainEdge; 2], jet: u8| {
                 // Height is the vertical texture coordinate. Neighbours
                 // use the same value even as the water accelerates.
                 let params = [
-                    1.,
+                    landing,
                     now.gravity / 1.5,
                     jet as f32 / 15.,
                     now.mouth.map_or(1., |p| p[1] / 176.),
@@ -2823,6 +2833,69 @@ mod tests {
             assert_eq!(a.corners, b.corners);
             assert_eq!(a.uv, b.uv);
             assert_eq!(a.color, b.color);
+        }
+    }
+
+    #[test]
+    fn only_builtin_realistic_receives_the_height_of_each_landing() {
+        let (mut frame, mut mat) = water_scene();
+        frame.now.mouth = Some([8., 64., 8.]);
+        frame.now.discharge = 1;
+        mat.style = 2;
+        mat.effects = 0;
+        mat.optics = true;
+        mat.builtin = true;
+        let mut hits = [None; LANES];
+        for (lane, y) in [(0, 17.25), (1, 0.5), (2, -3.4)] {
+            hits[lane] = Some(crate::surf::Landing {
+                pos: [7.5 + lane as f32, y, 8.5],
+                force: 48,
+                rock: lane == 0,
+            });
+        }
+        frame.now.landings = Some(hits);
+        for lane in 0..4 {
+            for age in [5, 6] {
+                frame.now.air.push(Bead {
+                    linked: true,
+                    pos: [7.5 + lane as f32, 63. - f32::from(age), 8.5],
+                    age,
+                    jet: 8,
+                    speed: [0.; 3],
+                    lane,
+                    spill: None,
+                    crest: None,
+                });
+            }
+        }
+        let mut mesh = Mesh::default();
+        mesh.cell.clone_from(&frame.now.cells);
+        for material in [
+            mat,
+            Material {
+                builtin: false,
+                ..mat
+            },
+            Material { style: 1, ..mat },
+            Material {
+                optics: false,
+                ..mat
+            },
+        ] {
+            mesh.quads.clear();
+            mesh.fall(&frame, material, 1.);
+            assert_eq!(mesh.quads.len(), 4);
+            for (q, hit) in mesh.quads.iter().zip(hits) {
+                let encoded = q.color >> 24;
+                if material == mat
+                    && let Some(h) = hit
+                {
+                    let y = 192. * encoded as f32 / 255. - 16.;
+                    assert!((y - h.pos[1]).abs() < 0.38);
+                } else {
+                    assert_eq!(encoded, 255);
+                }
+            }
         }
     }
 

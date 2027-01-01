@@ -234,6 +234,10 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let speed=sqrt(1.0+2.0*gravity*down);
         let along=(speed-1.0)/gravity-t;
         let u=smoothstep(0.0,1.0,down/height);
+        // Only Realistic receives the most recent collision height for
+        // this lane. A missing sample must never whiten a cut-off stream.
+        let gap=max(0.0,4.0*p.y-(192.0*age-16.0));
+        let zone=select(0.0,1.0-smoothstep(0.0,1.15+0.15*speed,gap),real && age<0.998);
         if real && p.x>7.0 {
             // A free edge uses its own domain two units wide. The first
             // coordinate runs outward from the last wet vertex. Stretch the
@@ -243,20 +247,15 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
             let swell=cove_noise(vec2<f32>(rail*7.2,along*4.5));
             let curl=cove_noise(vec2<f32>(rail*2.8+x*1.7,along*17.0+swell*0.64));
             let arc=x+0.19*(swell-0.5)+0.087*(curl-0.5);
-            let strand=arc*3.45+0.17*curl;
-            let knot=cove_noise(vec2<f32>(rail*8.0+floor(strand),along*32.0));
-            let r=abs(fract(strand)-0.5);
-            let blur=clamp(1.75*footprint,0.028,0.46);
-            let diameter=0.038+0.13*knot*knot;
-            let ribbon=1.0-smoothstep(diameter-blur,diameter+blur,r);
-            let dust=cove_noise(vec2<f32>(rail*8.1+arc*23.0,along*110.0));
-            let drops=smoothstep(0.54,0.88,dust)*smoothstep(0.2,0.79,curl);
-            let filaments=mix(0.21,ribbon,1.0-smoothstep(0.062,0.27,footprint));
-            let fill=filaments*smoothstep(0.11,0.68,knot)+0.68*drops*detail;
-            let fade=1.0-smoothstep(0.15,0.99,x+0.23*(0.5-curl));
-            let coverage=fill*fade*(0.37+info.y)*smoothstep(0.01,0.19,u);
+            let knot=cove_noise(vec2<f32>(rail*8.0+arc*5.7,along*26.0+curl));
+            let dust=cove_noise(vec2<f32>(rail*8.1+arc*23.0,along*110.0+2.1*knot));
+            let pearl=smoothstep(0.5,0.92,dust)*smoothstep(0.21,0.76,curl);
+            let lace=smoothstep(0.43,0.79,knot+0.16*(swell-0.5));
+            let fill=mix(0.16,lace*(0.25+0.51*curl)+pearl*(0.5+0.61*zone),detail);
+            let fade=1.0-smoothstep(0.12,0.94,x+0.33*(0.5-curl)-0.17*zone);
+            let coverage=fill*fade*(0.38+info.y)*smoothstep(0.5,4.0,down);
             if coverage<0.03 {discard;}
-            let glow=light*(0.76+0.69*knot+0.42*drops);
+            let glow=light*(0.49+0.32*knot+0.34*pearl);
             return PipelineSurface(vec4<f32>(glow,min(0.87,coverage)),input.position);
         }
         let side=p.x-2.5;
@@ -293,22 +292,22 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         var opacity=clamp((0.37*core+0.29*white+0.22*thickness+0.18*thread)*mask*
             (0.46+info.y)*porous*select(1.0,0.91,real),0.0,0.94);
         if real {
-            // At the lip, light comes through unbroken green glass. In
-            // free fall the stretched ridges trap air and scatter light.
-            // Preserve some darker channels behind the bright strands.
-            let band=p.x*8.7+0.8*density+1.26*swirl+0.22*fold+0.073*fingers;
-            let rib=abs(fract(band)-0.5);
-            let blur=clamp(4.4*footprint,0.033,0.49);
-            let line=1.0-smoothstep(0.11-blur,0.11+blur,rib);
-            let ridge=mix(0.22,line,1.0-smoothstep(0.037,0.12,footprint));
-            let entrained=smoothstep(0.014,0.81,u+0.25*fold+0.11*roll);
-            let scatter=smoothstep(0.19,0.89,white*0.73+0.32*ridge+0.36*entrained);
-            let clear=mix(vec3<f32>(0.008,0.058,0.066),vec3<f32>(0.14,0.44,0.41),thickness);
-            let silver=(0.31*ridge+0.74*glint)*(0.32+0.68*shreds);
-            col=mix(clear*light,mist,scatter)*(0.51+0.46*thickness+0.18*backlight)+silver*light;
-            let tear=0.33+0.67*smoothstep(0.18,0.55,broken+0.22*(fold-0.61)+0.35*ridge);
-            opacity=clamp(opacity*(0.71+0.53*scatter)*mix(1.0,tear,entrained)+
-                          mask*0.27*ridge*(0.32+0.68*shreds),0.0,0.96);
+            // Folds stretch in free fall. Break the high ridges into
+            // clusters on the moving sheet instead of repeating a comb
+            // across every lane. Keep the clear paths between clusters.
+            let ripple=0.42*fold+0.35*fingers+0.23*froth;
+            let ridge=smoothstep(0.48,0.81,ripple+0.13*(roll-0.5));
+            let entrained=smoothstep(0.5,13.0,down)*(0.24+0.76*shreds);
+            let impact=zone*smoothstep(0.14,0.73,0.57*roll+0.43*froth+0.2*(density-0.5));
+            let scatter=smoothstep(0.11,0.91,0.53*entrained+0.25*thread+0.22*ridge+
+                                   0.58*impact+0.28*(froth-0.49));
+            let clear=mix(vec3<f32>(0.009,0.055,0.071),vec3<f32>(0.15,0.41,0.39),thickness);
+            let silver=(0.18*ridge*ridge+0.47*glint)*(0.41+0.59*shreds);
+            col=mix(clear*light,mist,scatter)*(0.52+0.39*thickness+0.12*backlight)+silver*light;
+            let tear=smoothstep(0.16,0.63,0.62*broken+0.38*fold+0.17*(density-0.53));
+            let skin=mix(0.68+0.28*thickness,0.34+0.66*tear,smoothstep(0.5,9.0,down));
+            opacity=clamp(mask*(0.33+0.42*scatter+0.25*thickness+0.13*impact)*
+                          (0.52+info.y)*skin,0.0,0.94);
         }
         if cube {
             // Follow flight time and the real edge breakup. Stretch the

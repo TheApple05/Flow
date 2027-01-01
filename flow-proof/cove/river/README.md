@@ -498,3 +498,9 @@ Run [the shelf check](../../../tools/flow_coast_views.py) with `--split` on the 
 The native test also compares bubble positions, ages, burst state, vertices, UV coordinates and colors before and after a held diagnostic. The shader clock keeps running in play. Equal draw counts do not imply identical pixels.
 
 In the [other moving and held views](views34.json) the [Realistic curtain](channel34.png) has narrow silver channels with long, nearly parallel streaks. Check the falling edges and spray in motion when changing this material.
+
+### Light through the last few blocks
+
+Alpha.50 carries each lane's landing elevation in the existing alpha byte of the built-in Realistic curtain. The client reconstructs a height within 0.38 blocks over the normal range. The reserved value 255 means that the stream has no observed contact. Smooth, Voxel, geometry inspection and external materials keep the old byte.
+
+The [fall material](../../../flow/assets/flow/shaders/pipeline/shore.wgsl) stretches patches of clear green and silvery water on the flight clock. A faster jet begins breaking up farther above the measured landing. The edges shed irregular clusters, and white water at the bottom fades when the impact disappears. This changes neither the path of a drop nor its force. Check the moving edge at the upper rock, the longer fall beside it and the gaps between them in the five held views and during a diversion.
