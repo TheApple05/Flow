@@ -19,6 +19,8 @@ mod crests;
 mod frustum;
 #[path = "haze.rs"]
 mod haze;
+#[path = "pendant.rs"]
+mod pendant;
 use crate::surface::visibility::Frustum;
 #[path = "layout.rs"]
 mod layout;
@@ -264,13 +266,15 @@ pub fn status() -> String {
         })
         .unwrap_or_default();
     format!(
-        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} offshore={} {motion}{coverage}",
+        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} offshore={} {motion}{coverage} beads={} icicles={}",
         f.now.step,
         c.submitted,
         c.mesh.veil.fog,
         c.mesh.veil.steam,
         c.mesh.luminous,
-        c.mesh.sea.count
+        c.mesh.sea.count,
+        c.mesh.hanging[0],
+        c.mesh.hanging[1]
     )
 }
 
@@ -761,6 +765,7 @@ struct Mesh {
     drift: drift::Drift,
     veil: haze::Veil,
     luminous: usize,
+    hanging: [usize; 2],
     banks: banks::Banks,
     sheet: usize,
     frustum: Option<Frustum>,
@@ -1411,6 +1416,7 @@ impl Mesh {
             self.banks
                 .draw(&self.cell, &self.rims, mat, &mut self.quads);
         }
+        self.hanging = self.pendants(&frame.now, mat);
         // Main water and real drops keep priority at a host draw limit.
         self.quads.append(&mut self.filaments);
         watch.split(Phase::Bank);
@@ -2201,6 +2207,7 @@ mod tests {
     #[test]
     fn diving_through_a_plume_shortens_visibility_only_within_water() {
         let mut p = Picture {
+            hanging: Vec::new(),
             sea: None,
             distant: false,
             gravity: 1.,
@@ -2445,6 +2452,7 @@ mod tests {
 
     pub(super) fn water_scene() -> (Frame, Material) {
         let make = |y: f32| Picture {
+            hanging: Vec::new(),
             sea: None,
             distant: false,
             gravity: 1.,

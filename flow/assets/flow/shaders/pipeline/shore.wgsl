@@ -186,6 +186,20 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let wet=vec3<f32>(0.012,0.038,0.048)+0.26*reflected*light;
         return PipelineSurface(vec4<f32>(wet,select(0.39,0.12,glass)*age),input.position);
     }
+    if kind==6u && local.y < -0.5 {
+        let solid=info.x>0.5;
+        let stem=clamp(-1.0-p.y,0.0,1.0);
+        let rim=pow(1.0-abs(dot(normal,face)),3.0);
+        let spec=pow(max(dot(reflect(-face,normal),sun),0.0),46.0)*specular_scale;
+        let flank=0.5+0.5*abs(dot(normal,sun));
+        let edge=1.0-smoothstep(0.005,0.11,min(p.x,1.0-p.x));
+        let lens=1.0-smoothstep(0.055,0.23,length(vec2<f32>(p.x-0.32,stem-0.64)));
+        let frost=select(lens*0.44,(1.0-stem)*0.38+edge*0.33*detail,solid);
+        let body=mix(vec3<f32>(0.023,0.123,0.176),vec3<f32>(0.52,0.80,0.87),0.17+frost+0.33*rim);
+        let glint=(spec*0.58+edge*0.13+0.16*lens)*flank;
+        let tint=(body*flank+vec3<f32>(glint))*light;
+        return PipelineSurface(vec4<f32>(tint,min(0.92,select(0.24,0.52,solid)+0.34*rim+0.26*frost+glint)),input.position);
+    }
     if kind==6u {
         let q=p+0.13*cove_noise(p*2.3);
         let crystals=cove_noise(q*1.91)*0.66+0.34*cove_noise(q*7.6);

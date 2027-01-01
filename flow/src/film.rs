@@ -268,7 +268,7 @@ pub fn advance(p: &mut Pool, effects: u16) {
         } else if c.film.pendant >= 3
             && c.film.roof < 128
             && p.air.len() + p.ledges.len() < MAX_AIR
-            && !c.film.cold
+            && (!freeze || !c.film.cold)
         {
             let y = (c.bed + i32::from(c.film.roof)) as f32 - 0.07;
             c.film.pendant -= 3;
@@ -416,6 +416,44 @@ mod tests {
         }
         assert_eq!((p.flow.landed, p.cell[0].mass), (1, 3));
         assert_eq!((p.flow.rain, p.flow.evaporated, p.error()), (0, 0, 0));
+    }
+    #[test]
+    fn ceiling_ice_thaws_back_into_the_pool_even_when_freezing_is_disabled_in_a_cold_biome() {
+        for warm in [false, true] {
+            let mut p = model(
+                Contact {
+                    roof: 4,
+                    vapor: 6,
+                    cold: true,
+                    ..Default::default()
+                },
+                0,
+                0,
+            );
+            for step in 1..=80 {
+                p.step = step;
+                advance(&mut p, crate::frost::FREEZE);
+            }
+            assert_eq!(
+                (p.cell[0].film.pendant, p.cell[0].film.vapor, p.air.len()),
+                (6, 0, 0)
+            );
+            assert_eq!(p.error(), 0);
+            p.cell[0].film.cold = !warm;
+            for step in 81..=88 {
+                p.step = step;
+                advance(&mut p, if warm { crate::frost::FREEZE } else { 0 });
+            }
+            assert_eq!((p.cell[0].film.pendant, p.air.len()), (0, 2));
+            assert_eq!(p.error(), 0);
+            for _ in 0..28 {
+                p.tick();
+            }
+            assert_eq!(
+                (p.flow.landed, p.flow.rain, p.flow.evaporated, p.error()),
+                (2, 0, 0, 0)
+            );
+        }
     }
     #[test]
     fn freezing_then_thawing_preserves_salt_and_melts_all_snow() {

@@ -21,6 +21,7 @@ const SAVE_PLANTS: &[u8] = b"FCS\x09";
 const WIRE_CREST: &[u8] = b"FCV\x09";
 const WIRE_VAPOR: &[u8] = b"FCV\x0a";
 const WIRE_SEA: &[u8] = b"FCV\x0b";
+const WIRE_HANGING: &[u8] = b"FCV\x0c";
 pub(super) const SHADE: u8 = 0x10;
 pub(super) const COLD: u8 = 0x20;
 pub(super) const ARID: u8 = 0x40;
@@ -862,7 +863,89 @@ fn read_crest(pos: [f32; 3], bits: u16) -> Option<Bead> {
     })
 }
 
+// Include the largest measured deposits first. A full update can drop
+// this entire drawing hint without removing water from the model.
+const MAX_HANGING: usize = 64;
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) struct Pendant {
+    pub i: usize,
+    pub y: i32,
+    pub units: u16,
+    pub frozen: bool,
+}
+
+fn pendants(s: &Shore, bytes: &mut Vec<u8>) {
+    let cap = ((17_999usize.saturating_sub(bytes.len() + 5)) / 4).min(MAX_HANGING);
+    if cap == 0 {
+        return;
+    }
+    let mut top = Vec::new();
+    for (i, c) in s.pool.cell.iter().enumerate() {
+        let f = c.film;
+        if f.pendant != 0 && (1..=32).contains(&f.roof) {
+            top.push((std::cmp::Reverse(f.pendant), i));
+        }
+    }
+    if top.is_empty() {
+        return;
+    }
+    if top.len() > cap {
+        top.select_nth_unstable(cap);
+        top.truncate(cap);
+    }
+    top.sort_unstable();
+    let n = 5 + top.len() * 4;
+    bytes.extend_from_slice(WIRE_HANGING);
+    bytes.push(top.len() as u8);
+    for (_, i) in top {
+        let c = &s.pool.cell[i];
+        let f = c.film;
+        let frozen = f.cold && s.effects & crate::frost::FREEZE != 0;
+        let key = i as u16 | (u16::from(frozen) << 15);
+        bytes.extend_from_slice(&key.to_le_bytes());
+        bytes.push((c.bed + i32::from(f.roof) - MIN_BED) as u8);
+        bytes.push((f.pendant - 1) as u8);
+    }
+    bytes.rotate_right(n);
+}
+
+fn read_pendants(bytes: &[u8]) -> Option<(&[u8], Vec<Pendant>)> {
+    let Some(header) = bytes.strip_prefix(WIRE_HANGING) else {
+        return Some((bytes, Vec::new()));
+    };
+    if bytes.len() >= 18_000 {
+        return None;
+    }
+    let mut data = Read(header);
+    let count = data.u8()? as usize;
+    if !(1..=MAX_HANGING).contains(&count) {
+        return None;
+    }
+    let mut hanging = Vec::with_capacity(count);
+    let mut seen = [0u64; N.div_ceil(64)];
+    for _ in 0..count {
+        let key = data.u16()?;
+        let i = (key & 0x7fff) as usize;
+        let y = MIN_BED + i32::from(data.u8()?);
+        if i >= N
+            || !(MIN_BED + 1..=MAX_BED + 32).contains(&y)
+            || seen[i / 64] & (1u64 << (i % 64)) != 0
+        {
+            return None;
+        }
+        seen[i / 64] |= 1u64 << (i % 64);
+        hanging.push(Pendant {
+            i,
+            y,
+            units: 1 + u16::from(data.u8()?),
+            frozen: key & 0x8000 != 0,
+        });
+    }
+    Some((data.0, hanging))
+}
+
 pub(super) struct Picture {
+    pub hanging: Vec<Pendant>,
     pub sea: Option<crate::forcing::Sea>,
     pub distant: bool,
     pub origin: Pos,
@@ -1179,6 +1262,7 @@ pub(super) fn observation(s: &Shore) -> Vec<u8> {
         );
         bytes.rotate_right(24);
     }
+    pendants(s, &mut bytes);
     bytes
 }
 
@@ -1186,6 +1270,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
     if let Some(data) = bytes.strip_prefix(ridge::WIRE) {
         return ridge::decode(data);
     }
+    let (bytes, hanging) = read_pendants(bytes)?;
     let (bytes, sea) = if let Some(trailer) = bytes.strip_prefix(WIRE_SEA) {
         if bytes.len() >= 18_000 {
             return None;
@@ -1394,6 +1479,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         [0; SWATCHES]
     };
     Some(Picture {
+        hanging,
         sea,
         vapor,
         distant: false,
@@ -1421,6 +1507,63 @@ impl Read<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn roof_deposits_keep_strongest_and_preserve_the_sea_and_water_payload() {
+        let mut cells = vec![Column::default(); N];
+        for (i, c) in cells.iter_mut().take(70).enumerate() {
+            c.film.roof = 3;
+            c.film.cold = i != 68;
+            c.film.pendant = (i + 1) as u16;
+        }
+        cells[69].film.pendant = 256;
+        cells[70].film.roof = 255;
+        cells[70].film.pendant = 256;
+        let mut s = Shore::new([0, 63, 0], Pool::new(cells));
+        s.effects |= crate::frost::FREEZE;
+        s.pool.ocean = true;
+        let raw = snapshot(&s);
+        let packet = observation(&s);
+        let p = picture(&packet).unwrap();
+        assert!(p.sea.is_some());
+        assert_eq!(p.hanging.len(), 64);
+        assert_eq!(
+            p.hanging[0],
+            Pendant {
+                i: 69,
+                y: 3,
+                units: 256,
+                frozen: true
+            }
+        );
+        assert!(!p.hanging[1].frozen);
+        assert_eq!(p.hanging.last().unwrap().i, 6);
+        assert_eq!(&packet[5 + 4 * 64 + 24..], raw);
+        assert!(picture(&raw).unwrap().hanging.is_empty());
+        let mut single = vec![0; 17_990];
+        pendants(&s, &mut single);
+        assert_eq!(single.len(), 17_999);
+        assert_eq!(single[4], 1);
+        pendants(&s, &mut single);
+        assert_eq!(single.len(), 17_999);
+        for (offset, bad) in [(4, 0), (4, 65), (6, 127), (7, 0), (7, 255), (9, 69)] {
+            let mut corrupt = packet.clone();
+            corrupt[offset] = bad;
+            assert!(picture(&corrupt).is_none());
+        }
+        let mut nested = packet[..5 + 4 * 64].to_vec();
+        nested.extend_from_slice(&packet);
+        assert!(picture(&nested).is_none());
+        assert!(picture(&packet[..21]).is_none());
+        s.effects &= !crate::frost::FREEZE;
+        assert!(
+            picture(&observation(&s))
+                .unwrap()
+                .hanging
+                .iter()
+                .all(|p| !p.frozen)
+        );
+        assert_eq!(s.pool.error(), 0);
+    }
     #[test]
     fn sea_header_is_bounded_and_cannot_alias_saved_water_or_a_ridge() {
         let mut shore = Shore::new([0, 63, 0], Pool::new(vec![Column::default(); N]));

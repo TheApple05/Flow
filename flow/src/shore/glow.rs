@@ -226,6 +226,7 @@ mod tests {
 
     fn pond(step: u64) -> Picture {
         Picture {
+            hanging: Vec::new(),
             sea: None,
             distant: false,
             origin: [-5, 62, 8],
