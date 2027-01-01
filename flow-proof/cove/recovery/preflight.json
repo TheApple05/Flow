@@ -1,0 +1,17 @@
+{
+  "source": "419eed26e05dae0abf2fab6f873fa388302152e7",
+  "version": "0.2.0-alpha.1",
+  "sha256": {
+    "BUILD.json": "7d9abbfc10cf3a8455027df7851a34c3a65f483afef20a9c992cd9b3e3fffccc",
+    "CascadeCove.zip": "823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196",
+    "FLOW-GUIDE.md": "7eeb215c4713643e38e8b7fe7884232b4e16709edcb4a1431cfba97c5bc9ce59",
+    "Flow-Portable.zip": "5e2712014a5f7eafe9ef9d0bace791b8dd44cb28187c60206882dcb6218e174a",
+    "FLOW-ROADMAP.md": "db725b66b8a7b4d6fc1a5e7ab19282daa9c2527b1ea888112d0e7776b35f993f",
+    "FLOW-SHOWCASE.md": "698a084dedd64adca20e974f0b0e3587aaf01d858cec2b1c653c8cf1cf7412e6",
+    "Flow-source.zip": "0ba3a99201e0bc76fcf6c588c39dca5b02cf7c41e40455de65c0e12ff0ed48e3",
+    "Flow-Visuals.zip": "22ea7f3c036c061ff619dc9eb492b5e8ec70fafac103b34824e44752495d96b4",
+    "Flow.hmod": "e157a83f2d80e84bb40bdaa3e1205c25c4f66d14161e4209b0936fce8781ff33"
+  },
+  "source_files": 169,
+  "gameplay_files": 44
+}

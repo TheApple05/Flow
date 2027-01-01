@@ -1,0 +1,82 @@
+{
+  "sha256": "615b22fb481521103ca482af624d661a8a3775375a3e33d2448fcc86a257349c",
+  "step": 6975,
+  "stored": 13799506,
+  "start": 13070336,
+  "feed": 5491152,
+  "in": 52934658,
+  "out": 57721882,
+  "rain": 25242,
+  "evap": 0,
+  "edits": 0,
+  "ground": 13707569,
+  "contact": {
+    "soil": 457,
+    "groundwater": 0,
+    "snow": 0,
+    "slush": 0,
+    "ice": 0,
+    "vapor": 0,
+    "pendant": 0,
+    "beads": 93
+  },
+  "chemistry": {
+    "deposit": 179.34409623429806,
+    "celsius": 15.429522864272315,
+    "minerals": 0.5603865731634586,
+    "dissolved": 0.5540613159172831,
+    "organic": 0.02692973193327509,
+    "pollution": 0.0,
+    "stagnation": 0.0005879012761347,
+    "algae": 0.00010157825585895479,
+    "silt": 0.026153154656370112
+  },
+  "physics": {
+    "discharge": 885,
+    "gravity": 100,
+    "viscosity": 100,
+    "tension": 100,
+    "windx": 0,
+    "windz": 0,
+    "tidecm": 16,
+    "wavecm": 315,
+    "weather": 100,
+    "impact": 100,
+    "frequency": 0,
+    "intensity": 100,
+    "kind": 0,
+    "center": 0,
+    "radius": 0,
+    "percent": 0,
+    "duration": 0,
+    "left": 0
+  },
+  "airborne": 86557,
+  "perched": 4830,
+  "shelves": 126,
+  "held": 0,
+  "air": 797,
+  "dirty": 0,
+  "origin": [
+    -16,
+    63,
+    -12
+  ],
+  "mouth": [
+    16,
+    112,
+    1
+  ],
+  "impacts": 30802,
+  "joined": 139332,
+  "splashes": 113477,
+  "ocean": true,
+  "enabled": true,
+  "waves": 1.0,
+  "effects": 79,
+  "impact": [
+    12.41,
+    0.29,
+    7.658
+  ]
+}

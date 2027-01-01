@@ -9,6 +9,15 @@ from flow_basin import Client, require, volume
 from flow_cove_sites import DAM, TANK
 
 
+def shelf_volume(c, box):
+    from flow_review import feedback
+
+    row = feedback(c, "shelf " + " ".join(map(str, box)), "Flow shelf ")
+    found = re.search(r"cells=(\d+) units=(\d+) fresh=(\d+)", row)
+    require(found is not None, "missing shelf inventory")
+    return dict(zip(("cells", "units", "fresh"), map(int, found.groups()), strict=True))
+
+
 def status(c, *, travelling=False):
     since = c.call("events", "--limit", 1)["last"]
     lines = c.command("flow surf").get("chat", [])

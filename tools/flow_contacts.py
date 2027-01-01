@@ -9,7 +9,7 @@ import json
 from pathlib import Path
 
 from flow_basin import Client, require
-from flow_cove_run import status
+from flow_cove_run import shelf_volume, status
 from flow_review import feedback
 
 SHELF = (-5, 124, -10, 5, 125, -2)
@@ -73,6 +73,14 @@ def intercept(c, report):
     c.call("look-at", 0, 125, -8)
     before = report["pool"] = status(c)
     require(not c.blocks(SHELF), "would replace existing construction")
+    # Rain and splash water on neighbouring rocks can outlast the experiment.
+    # Select only the layer resting on the top face of this temporary shelf.
+    x0, _, z0, x1, top, z1 = SHELF
+    layer = (x0, top + 1, z0, x1, top + 1, z1)
+    dry = {"cells": 0, "units": 0, "fresh": 0}
+    if "shelves" in before:
+        report["initial_layer"] = shelf_volume(c, layer)
+        require(report["initial_layer"] == dry, "test layer already wet")
     box = " ".join(map(str, SHELF))
     c.command("fill " + box + " stone keep")
     try:
@@ -82,7 +90,8 @@ def intercept(c, report):
         require(rock["impact_y_cm"] > 6200, "fall passed through the shelf")
         require(rock["impacts"] > before["impacts"], "no new impacts")
         if "shelves" in rock:
-            require(rock["perched"] > 0 and rock["shelves"] > 1, "dry shelf")
+            wet = report["wet_layer"] = shelf_volume(c, layer)
+            require(wet["units"] > 0 and wet["cells"] > 1, "dry shelf")
             report["upper_gauge"] = feedback(c, "sample 0 126 -6", "Flow gauge")
             report["lower_gauge"] = feedback(c, "sample 0 63 -6", "Flow gauge")
             require(
@@ -96,9 +105,8 @@ def intercept(c, report):
     after = report["restored"] = status(c)
     require(not c.blocks(SHELF), "shelf still present")
     if "shelves" in rock:
-        require(
-            after["perched"] == before["perched"] == 0, "water held without support"
-        )
+        report["restored_layer"] = shelf_volume(c, layer)
+        require(report["restored_layer"] == dry, "water held without support")
     require(
         abs(after["impact_y_cm"]) < 500 and after["impacts"] > rock["impacts"],
         "water did not return to pool level",

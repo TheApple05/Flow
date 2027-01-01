@@ -152,6 +152,8 @@ python tools/flow_take.py --ctl HORIZON_CTL --socket ENDPOINT --name fall --view
 
 Use `--style geometry` for an opaque view of the same Smooth vertices under fixed light. Compare `crest`, `curtain` and `shelf` with matching camera and quality. The capture tool checks the client's style, quality and optics setting before recording and restores all three on exit. The diagnostic keeps the moving mesh and detached parcels, hides mist and decorative bubbles, and skips the custom reflections and refraction passes.
 
+For the dam, choose `--view dam --frames 144 --fps 24` and a new name and report. Start from two separate fresh copies. Use `--style stock` in the unmodified game with no mod and `--style smooth` in Flow. The tool checks the closed panel and 4,488 eighths of water upstream. After 24 submitted frames it opens the same 15 positions. Stock uses a normal fill command. Flow uses the showcase control and checks downstream arrival, the server total and independent block counts after the take and on closure. Stock has ordinary renewable water and falling blocks. The finite balance check applies only to Flow.
+
 Run [performance comparisons](../../tools/flow_perf.py) separately. Each trial opens an independent process. Use `--preview` with a separate output folder for framing. Omit `--showcase` for the gate. Add it to measure the Cove from the same position in clear weather and rain. The harness copies a pristine world into every game, verifies impact and rainfall counters with Flow active and keeps recording out of timed trials. Use `--wasm PATH` only for the portable build. An absent tick-time measurement leaves parity unverified.
 
 ```sh
