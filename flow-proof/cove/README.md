@@ -43,6 +43,12 @@ python tools/flow_loopback.py --server SERVER_EXE --client CLIENT_EXE --ctl HORI
 
 Use `--showcase CascadeCove.zip` with the Cove client and server to run the [separate world checks](../../tools/flow_cove_server.py) instead. Alpha 3 has no showcase controls.
 
+The new dedicated runner accepts `--permissions` with the showcase to exercise guest and operator access on a test copy. The integrated host test uses the pinned client's local-only setting. It opens no multicast announcement and connects a second local process, checks the two gates, disconnects and rejoins the guest.
+
+```sh
+python tools/flow_loopback.py --lan --showcase CascadeCove.zip --client CLIENT_EXE --ctl HORIZON_CTL --resources CLIENT_RESOURCES --output FRESH_DIR
+```
+
 ## Water on blocks
 
 Render packet version 3 uses two bytes per detached parcel for velocity and a volume class. Connected jets still use a lane and age. The packet also carries the most recent impact, so a shelf high above the pool can move the mist and sound source. The full storm fixture with 1,024 airborne parcels stays below 18,000 bytes. The new reader accepts version 2. Use the same gameplay build for all participants. The server saves full water accounts separately. The crest reading now measures water above a submerged bed relative to the sea level, excluding beads on cliffs.

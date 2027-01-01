@@ -8,6 +8,7 @@ Use only an export and client you trust. Both run native code on this computer.
 
 import argparse
 import json
+import os
 import shutil
 import socket
 import subprocess
@@ -23,7 +24,11 @@ HOST = "127.0.0.1"
 
 
 def prepare(args):
-    for directory in (args.server.parent, args.client.parent):
+    locations = (
+        [args.client.parent] if args.lan else [args.server.parent, args.client.parent]
+    )
+    server_id = None
+    for directory in locations:
         manifest = json.loads((directory / "native-mods.json").read_text())
         b.require(
             not manifest["left_out"] and not manifest["trial_build"],
@@ -31,13 +36,23 @@ def prepare(args):
         )
         b.require([m["id"] for m in manifest["mods"]] == ["flow"], "expected only Flow")
         identity = (manifest["horizon"], manifest["mods"][0]["sha256"])
-        if directory == args.server.parent:
+        if server_id is None:
             server_id = identity
         b.require(
             server_id == identity, "client and server must use the same Flow package"
         )
     with socket.socket() as probe:
         probe.bind((HOST, args.port))
+    receipt = {"horizon": server_id[0], "mod_source": server_id[1]}
+    if args.lan:
+        # Loopback-only binding and multicast suppression verified in this
+        # installed version's crates/horizon-client/src/lan/mod.rs.
+        b.require(
+            server_id[0] == "66610a21ef0f07dd79a9c333f58d96a10c3b4186",
+            "verify the loopback-only switch on this build first",
+        )
+        args.output.mkdir()
+        return receipt
     b.require(
         (args.config / "eula.txt").read_text().strip() == "eula=true",
         "an existing accepted isolated test configuration is required",
@@ -60,7 +75,7 @@ def prepare(args):
         "simulation-distance=3\nview-distance=3\ngamemode=creative\n",
         encoding="ascii",
     )
-    return {"horizon": server_id[0], "mod_source": server_id[1]}
+    return receipt
 
 
 def wait_for(process, check, what, seconds=75):
@@ -79,6 +94,7 @@ def wait_for(process, check, what, seconds=75):
 @contextmanager
 def instance(args, label, kind):
     server = kind == "server"
+    integrated = args.lan and kind == PLAYERS[0]
     directory = args.output / ("session" if server else kind)
     directory.mkdir(exist_ok=True)
     logfile = args.output / f"{label}-{kind}.log"
@@ -91,13 +107,25 @@ def instance(args, label, kind):
             args.server.parent / ".local/horizon-client/26.4.1",
         ]
     else:
+        render = integrated or (
+            args.permissions and label == "reload" and kind == PLAYERS[1]
+        )
+        view_args = (
+            ["--offscreen", "--width", "960", "--height", "540", "--agent-fps", "24"]
+            if render
+            else ["--headless"]
+        )
+        join = (
+            ["--world", "CascadeCove", "--creative", "--seed", "743712"]
+            if integrated
+            else ["--server", f"{HOST}:{args.port}"]
+        )
         cmd = [
             args.client,
-            "--headless",
+            *view_args,
             "--control-socket",
             endpoint,
-            "--server",
-            f"{HOST}:{args.port}",
+            *join,
             "--name",
             kind,
             "--resources",
@@ -115,6 +143,7 @@ def instance(args, label, kind):
         p = subprocess.Popen(
             cmd,
             cwd=directory,
+            env={**os.environ, "HORIZON_TEST_LOOPBACK": "1"},
             stdin=subprocess.PIPE,
             stdout=out,
             stderr=subprocess.STDOUT,
@@ -195,20 +224,65 @@ def exercise(args, report):
         print("Guest gate, village and builds passed", flush=True)
 
 
+def lan(args, report):
+    from flow_cove_run import gates, status
+    from flow_cove_server import install, resumed
+
+    world = args.output / PLAYERS[0] / "saves" / "CascadeCove"
+    report["world_sha256"] = install(args.showcase, world)
+    report["mode"] = "integrated loopback"
+    with instance(args, "integrated", PLAYERS[0]) as c:
+        c.call("wait", 62)
+        report["shore"] = status(c)
+        c.call("lan", "open", args.port, "commands")
+        try:
+            with instance(args, "visitor", PLAYERS[1]) as g:
+                g.call("wait", 29)
+                report["guest"] = status(g)
+                report["gates"] = gates(c, g)
+            with instance(args, "rejoin", PLAYERS[1]) as g:
+                resumed(c, g, report.setdefault("rejoined", {}))
+        finally:
+            c.call("lan", "close")
+    print("Local host and guest closed", flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    for key in ("server", "client", "ctl", "resources", "config", "output"):
+    parser.add_argument(
+        "--lan",
+        action="store_true",
+        help="single-player host with a loopback guest on the pinned SDK",
+    )
+    for key in ("client", "ctl", "resources", "output"):
         parser.add_argument("--" + key, required=True, type=lambda p: Path(p).resolve())
+    for key in ("server", "config"):
+        parser.add_argument("--" + key, type=lambda p: Path(p).resolve())
     parser.add_argument("--port", type=int, default=46429)
+    parser.add_argument(
+        "--permissions",
+        action="store_true",
+        help="demote and restore the second operator on a disposable showcase",
+    )
     parser.add_argument(
         "--showcase",
         type=Path,
         help="fresh generated CascadeCove.zip instead of the synthetic basin",
     )
     args = parser.parse_args()
+    if args.lan and (
+        not args.showcase or args.permissions or args.config or args.server
+    ):
+        parser.error("--lan requires --showcase and no dedicated-server flags")
+    if not args.lan and not (args.config and args.server):
+        parser.error("the dedicated test requires --server and --config")
+    if args.permissions and not args.showcase:
+        parser.error("--permissions requires --showcase")
     report = prepare(args)
     try:
-        if args.showcase:
+        if args.lan:
+            lan(args, report)
+        elif args.showcase:
             from flow_cove_server import exercise as visit
 
             visit(args, report, instance, connected)

@@ -68,6 +68,65 @@ def resumed(c, g, report):
     report["shore"] = run.status(c)
 
 
+def authority(c, g):
+    """Confirm that a visitor can change their appearance but cannot stop a feed.
+
+    Only the disposable server copy has its second test operator demoted.
+    Verify a positive control on the same client after the role is restored.
+    """
+    before = run.status(c)
+    require(before["feed"] > 0, "an active supply is required")
+    require(g.call("state")["gamemode"] == "spectator", "visitor must be at the cove")
+    c.command("deop flowguest")
+    try:
+        g.call("wait", 14)
+        g.command("gamemode creative @s")
+        g.command("flow dryfall")
+        g.call("wait", 28)
+        visitor = run.status(c)
+        require(
+            g.call("state")["gamemode"] == "spectator",
+            "test operator retained commands",
+        )
+        require(visitor["feed"] > before["feed"], "visitor stopped the fall")
+        g.command("flowmenu")
+        g.call("wait", 7)
+        g.call("click-button", "Water settings")
+        g.call("wait", 6)
+        g.call("click-button", "Voxel")
+        g.call("wait", 7)
+        labels = [b["label"] for b in g.call("screen")["buttons"]]
+        require("[ Voxel ]" in labels, "visitor unable to change local optics")
+        g.call("click-button", "Smooth")
+        g.call("wait", 6)
+        g.call("click-button", "Done")
+        g.call("wait", 8)
+    finally:
+        c.command("op flowguest")
+    g.call("wait", 16)
+    g.command("flow dryfall")
+    g.call("wait", 12)
+    off = run.status(c)
+    g.call("wait", 28)
+    stopped = run.status(c)
+    require(
+        stopped["step"] > off["step"] and stopped["feed"] == off["feed"],
+        "no control after operator restoration",
+    )
+    g.command("flow fall 0 175 -11")
+    g.call("wait", 22)
+    resumed = run.status(c)
+    require(resumed["feed"] > stopped["feed"], "supply did not resume")
+    return {
+        "observer": "spectator",
+        "local_style": "voxel",
+        "supplied_units": [
+            row["feed"] for row in (before, visitor, off, stopped, resumed)
+        ],
+        "steps": [row["step"] for row in (before, visitor, off, stopped, resumed)],
+    }
+
+
 def exercise(args, report, instance, connected):
     report["world_sha256"] = install(args.showcase, args.output / "session/world")
     with instance(args, "cove", "server"):
@@ -111,6 +170,8 @@ def exercise(args, report, instance, connected):
         report["distant_verified"] = bool(
             report["away"]["distant"] and report["restarted"]["lab"]["reunions"] > 0
         )
+        if args.permissions:
+            report["permissions"] = authority(c, g)
         print(
             "Paired restart passed. Distant steps observed",
             report["distant_verified"],
