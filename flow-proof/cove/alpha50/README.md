@@ -2,6 +2,14 @@
 
 [Gameplay source](https://github.com/TheApple05/Flow/tree/2db58b4887908c043017a7fe4754ba65f7d5a4e7/flow) · [Installation guide](../../../FLOW-GUIDE.md) · [Open the Cove](../../../FLOW-SHOWCASE.md) · [Roadmap](../../../FLOW-ROADMAP.md) · [Earlier field tests](../river/README.md)
 
+## Public download
+
+[Flow.hmod](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/Flow.hmod) · [Cascade Cove](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/CascadeCove.zip) · [Watch the clip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/Flow-Cascade-Cove.mp4) · [All files and notes](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.50)
+
+The [tag](https://github.com/TheApple05/Flow/tree/fec5173fb7a0ec1b52c889129295cf7de4bf1ae4) and the [gameplay test revision](https://github.com/TheApple05/Flow/tree/2db58b4887908c043017a7fe4754ba65f7d5a4e7) share Git tree `2e7bc0d121f3304197c066b27fd6c68d004ef939` under `flow/`. The later revision includes the test results, guides and the replay tool.
+
+GitHub reported the expected size and SHA-256 for each of the ten uploaded files. Downloading all ten without an account returned 139,281,116 bytes. The [verification report](public.json) matches the pre-upload report byte for byte. The [verifier](../../../tools/flow_verify.py) compared 563 files in the source archive with Git, including 80 gameplay files. It checked the native archive and client-only variant, wire layouts, metadata, guides and showcase. Compare `Flow.hmod` with SHA-256 `5a255e8251df3dc15dac675efae2e345cda35ad74285915f917cd734e727d961`. The [checksum file](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/SHA256SUMS.txt) itself hashes to `d9b31c9c7dbd847dc9006db1a874d7645e2e063911576caa4fa0a909f0ea8a4f`.
+
 ## Source and tests
 
 The checkpoint uses an independent copy of [the public world](../world.json) on Windows x86-64. The SDK in the mod manifest is [66610a2](https://github.com/horizon-rust/horizon/releases/tag/sdk-66610a21ef0f07dd79a9c333f58d96a10c3b4186). The target game is Horizon 26.4.1 nightly [0632bb9](https://github.com/horizon-rust/horizon/tree/0632bb989214233e82dcd837950a521c15d97d02). The [upstream ledger](../upstream.md) tracks development separately.
