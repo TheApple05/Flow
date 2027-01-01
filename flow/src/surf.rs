@@ -5,6 +5,9 @@
 use crate::composition::Blend;
 #[path = "foam.rs"]
 mod foam;
+#[path = "lee.rs"]
+mod lee;
+pub(crate) use lee::Wind;
 pub const W: usize = 32;
 pub const H: usize = 40;
 pub const N: usize = W * H;
@@ -295,15 +298,15 @@ impl Pool {
         let max_q = (available.max(0) as f32) / (3. * UNIT as f32 * DT);
         self.cell[i].q[dir] = q.clamp(-max_q, max_q);
     }
-    fn edges(&mut self) {
-        let wind = self.tuning.wind(self.step, self.rain);
+    fn edges(&mut self, air: &Wind) {
+        let wind = air.speed;
         self.force();
         for i in 0..N {
             if i % W != W - 1 {
-                self.predict(i, i + 1, 0, wind[0]);
+                self.predict(i, i + 1, 0, wind[0] * air.face(i, i + 1));
             }
             if i < N - W {
-                self.predict(i, i + W, 1, wind[1]);
+                self.predict(i, i + W, 1, wind[1] * air.face(i, i + W));
             }
         }
         // Alternating sweep order avoids systematic left/right bias.
@@ -552,8 +555,7 @@ impl Pool {
     }
 
     // Substep long ballistic trajectories so a drop cannot tunnel through a shelf.
-    fn fly(&mut self, mut solid: impl FnMut([i32; 3]) -> bool) {
-        let wind = self.tuning.wind(self.step, self.rain);
+    fn fly(&mut self, mut solid: impl FnMut([i32; 3]) -> bool, breeze: &Wind) {
         let mut count = self.air.len();
         'drops: while count > 0 {
             count -= 1;
@@ -563,7 +565,8 @@ impl Pool {
             if d.breaking() && d.age >= crate::breaker::LAST_AGE {
                 d.lane = FREE;
             }
-            if wind != [0.; 2] && !d.breaking() {
+            if breeze.speed != [0.; 2] && !d.breaking() {
+                let wind = breeze.air(&self.cell, d.pos);
                 let response = DT * (0.04 + 0.82 / (d.mass as f32).sqrt());
                 for (axis, w) in [(0, wind[0]), (2, wind[1])] {
                     d.v[axis] += (w - d.v[axis]) * response;
@@ -713,8 +716,8 @@ impl Pool {
         }
     }
 
-    fn whitewater(&mut self) {
-        foam::advance(&mut self.cell, self.tuning.wind(self.step, self.rain));
+    fn whitewater(&mut self, breeze: &Wind) {
+        foam::advance(&mut self.cell, breeze);
         for i in 0..N {
             let cell = self.cell[i];
             let depth = cell.mass as f32 / UNIT as f32;
@@ -771,7 +774,13 @@ impl Pool {
         self.trails.age_marks(self.step, &self.cell);
         self.step = self.step.wrapping_add(1);
         self.release();
-        self.edges();
+        let wind = Wind::over(
+            &self.cell,
+            self.tuning.wind(self.step, self.rain),
+            self.step,
+            self.rain,
+        );
+        self.edges(&wind);
         if self.samples() + LANES > MAX_AIR
             || (self.samples() >= MAX_AIR * 7 / 8 && self.step.is_multiple_of(6))
         {
@@ -780,9 +789,9 @@ impl Pool {
         if self.feed.is_some() && (self.ocean || self.stored() < (N as i64 * UNIT as i64 * 8)) {
             self.fall();
         }
-        self.fly(&mut solid);
+        self.fly(&mut solid, &wind);
         self.ledge_step(solid);
-        self.whitewater();
+        self.whitewater(&wind);
     }
 }
 pub fn around(i: usize) -> impl Iterator<Item = usize> {
@@ -897,7 +906,10 @@ mod tests {
             let mut high = d.pos[1];
             let mut crossed = false;
             for _ in 0..24 {
-                p.fly(|_| false);
+                p.fly(
+                    |_| false,
+                    &Wind::over(&p.cell, p.tuning.wind(p.step, p.rain), p.step, p.rain),
+                );
                 assert_eq!(p.error(), 0);
                 let Some(d) = p.air.first() else { break };
                 let front = crate::breaker::Front::from_release(d).unwrap();
@@ -920,7 +932,10 @@ mod tests {
         p.cell[i].q[0] = 5.;
         p.exchange(i, i + 1, 0, &mut 1);
         p.set_bed(i + 1, 6);
-        p.fly(|_| false);
+        p.fly(
+            |_| false,
+            &Wind::over(&p.cell, p.tuning.wind(p.step, p.rain), p.step, p.rain),
+        );
         let d = p.air[0];
         assert_eq!(d.lane, FREE);
         assert!(d.pos[0] < 5. && d.v[0] < 0. && d.pos[1] < 1.);

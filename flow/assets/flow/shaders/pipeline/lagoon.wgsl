@@ -135,11 +135,26 @@ fn swatch(cell:vec2<i32>)->vec4<f32> {
     let q=clamp(cell,vec2<i32>(0),vec2<i32>(7,9));
     return cove[5396+q.y*8+q.x];
 }
+// The incident vector is followed by four exposure values per
+// vec4. Interpolate at tile centres to avoid visible four-block seams.
+fn lee_at(i:vec2<i32>)->f32 {
+    let q=clamp(i,vec2<i32>(0),vec2<i32>(7,9));
+    return cove[6901+q.y*2+(q.x>>2u)][u32(q.x)&3u];
+}
+fn gust(p:vec2<f32>)->vec2<f32> {
+    let base=cove[6900].xy;
+    let u=p*0.25-vec2<f32>(0.5);
+    let i=vec2<i32>(floor(u));
+    let f=smoothstep(vec2<f32>(0.0),vec2<f32>(1.0),fract(u));
+    let scale=mix(mix(lee_at(i),lee_at(i+vec2<i32>(1,0)),f.x),
+        mix(lee_at(i+vec2<i32>(0,1)),lee_at(i+vec2<i32>(1,1)),f.x),f.y);
+    return base*mix(scale,1.0,smoothstep(40.0,46.0,p.y));
+}
 // The last plane is a short-lived response to agitation, packed as four
 // adjacent columns per vector. Draw darkness with no spontaneous sparks.
 fn plankton_at(i:vec2<i32>) -> f32 {
     let q=clamp(i,vec2<i32>(0),vec2<i32>(31,39));
-    return cove[6900+q.y*8+(q.x>>2u)][u32(q.x)&3u];
+    return cove[6921+q.y*8+(q.x>>2u)][u32(q.x)&3u];
 }
 fn plankton(p:vec2<f32>) -> f32 {
     let u=p-vec2<f32>(0.5);
@@ -392,8 +407,14 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     }
     let foam=select(0.0,select(air,input.color.a,lip),(effects&1u)!=0u);
     let ripples=micro(s,t);
-    let activity=smoothstep(0.001,0.085,speed+storm+foam);
-    let perturb=select(0.0,(0.023+0.012*speed+0.050*storm)*detail*activity,(effects&32u)!=0u);
+    var wind=vec2<f32>(0.0);
+    var chop=storm;
+    if cove[6900].z>0.5 {
+        wind=gust(s);
+        chop=smoothstep(0.0,10.0,length(wind));
+    }
+    let activity=smoothstep(0.001,0.085,speed+0.1*chop+foam);
+    let perturb=select(0.0,(0.023+0.012*speed+0.050*chop)*detail*activity,(effects&32u)!=0u);
     var face=geom;
     if kind==0u && !square && s.x>=0.0 && s.y>=0.0 && s.x<=32.0 && s.y<=40.0 {
         let soft=sheet_normal(s-0.5);
@@ -406,6 +427,12 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         }
     }
     var capillary=ripples;
+    if chop>0.0 && cove[6900].z>0.5 && perturb>0.0 {
+        let axis=wind/max(0.01,length(wind));
+        let phase=dot(axis,s)*18.2-t*5.74+0.86*ripples.y;
+        let train=sin(phase)+0.42*sin(1.43*phase+0.74*ripples.x+0.46*t);
+        capillary=mix(capillary,axis*train+0.22*ripples,0.71*chop);
+    }
     if realistic && perturb>0.0 && grad<0.056 {
         // Short cross-ripples ride on the resolved slope. Bend them
         // along the current, fading out before they alias.
@@ -548,7 +575,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     var aeration=0.0;
     if foam>0.012 {
         let offset=t*0.78;
-        let stream=film.zw*0.69+storm*vec2<f32>(0.08,0.047);
+        let stream=film.zw*0.69+select(storm*vec2<f32>(0.08,0.047),wind*0.035,cove[6900].z>0.5);
         let q=s+0.036*ripples;
         let a0=fract(offset);
         let a1=fract(offset+0.5);

@@ -2207,6 +2207,7 @@ mod tests {
     #[test]
     fn diving_through_a_plume_shortens_visibility_only_within_water() {
         let mut p = Picture {
+            airflow: None,
             hanging: Vec::new(),
             sea: None,
             distant: false,
@@ -2452,6 +2453,7 @@ mod tests {
 
     pub(super) fn water_scene() -> (Frame, Material) {
         let make = |y: f32| Picture {
+            airflow: None,
             hanging: Vec::new(),
             sea: None,
             distant: false,

@@ -22,6 +22,7 @@ const WIRE_CREST: &[u8] = b"FCV\x09";
 const WIRE_VAPOR: &[u8] = b"FCV\x0a";
 const WIRE_SEA: &[u8] = b"FCV\x0b";
 const WIRE_HANGING: &[u8] = b"FCV\x0c";
+const WIRE_AIRFLOW: &[u8] = b"FCV\x0d";
 pub(super) const SHADE: u8 = 0x10;
 pub(super) const COLD: u8 = 0x20;
 pub(super) const ARID: u8 = 0x40;
@@ -944,7 +945,72 @@ fn read_pendants(bytes: &[u8]) -> Option<(&[u8], Vec<Pendant>)> {
     Some((data.0, hanging))
 }
 
+// A transmitted wind map is a drawing hint. The surface solver uses
+// the full grid, and never consumes client weather or these averages.
+#[derive(Clone, Copy)]
+pub(super) struct Airflow {
+    pub base: [f32; 2],
+    pub exposure: [u8; SWATCHES],
+}
+
+impl Airflow {
+    pub fn at(&self, k: usize) -> [f32; 2] {
+        let scale = f32::from(self.exposure[k]) / 255.;
+        self.base.map(|v| v * scale)
+    }
+}
+
+fn airflow(p: &Pool, bytes: &mut Vec<u8>) {
+    let speed = p.tuning.wind(p.step, p.rain);
+    const LEN: usize = 6 + SWATCHES;
+    if speed == [0.; 2] || bytes.len() + LEN >= 18_000 {
+        return;
+    }
+    let wind = crate::surf::Wind::over(&p.cell, speed, p.step, p.rain);
+    bytes.extend_from_slice(WIRE_AIRFLOW);
+    bytes.extend(speed.map(|v| (v * 4.).round() as i8 as u8));
+    for k in 0..SWATCHES {
+        let start = (k / (W / TILE)) * TILE * W + (k % (W / TILE)) * TILE;
+        let mut total = 0.;
+        let mut wet = 0;
+        for z in 0..TILE {
+            for x in 0..TILE {
+                let i = start + z * W + x;
+                if p.cell[i].mass > 0 {
+                    total += wind.at(i);
+                    wet += 1;
+                }
+            }
+        }
+        bytes.push((total * 255. / wet.max(1) as f32).round() as u8);
+    }
+    bytes.rotate_right(LEN);
+}
+
+fn read_airflow(bytes: &[u8]) -> Option<(&[u8], Option<Airflow>)> {
+    let Some(data) = bytes.strip_prefix(WIRE_AIRFLOW) else {
+        return Some((bytes, None));
+    };
+    if bytes.len() >= 18_000 {
+        return None;
+    }
+    let (data, rest) = data.split_at_checked(2 + SWATCHES)?;
+    let base = [data[0], data[1]].map(|v| f32::from(v as i8) * 0.25);
+    // 12 blocks/s from the controls and at most 14.4 from a storm.
+    if base.into_iter().any(|s| s.abs() > 26.5) {
+        return None;
+    }
+    Some((
+        rest,
+        Some(Airflow {
+            base,
+            exposure: data[2..].try_into().ok()?,
+        }),
+    ))
+}
+
 pub(super) struct Picture {
+    pub airflow: Option<Airflow>,
     pub hanging: Vec<Pendant>,
     pub sea: Option<crate::forcing::Sea>,
     pub distant: bool,
@@ -1262,6 +1328,7 @@ pub(super) fn observation(s: &Shore) -> Vec<u8> {
         );
         bytes.rotate_right(24);
     }
+    airflow(p, &mut bytes);
     pendants(s, &mut bytes);
     bytes
 }
@@ -1271,6 +1338,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         return ridge::decode(data);
     }
     let (bytes, hanging) = read_pendants(bytes)?;
+    let (bytes, airflow) = read_airflow(bytes)?;
     let (bytes, sea) = if let Some(trailer) = bytes.strip_prefix(WIRE_SEA) {
         if bytes.len() >= 18_000 {
             return None;
@@ -1479,6 +1547,7 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         [0; SWATCHES]
     };
     Some(Picture {
+        airflow,
         hanging,
         sea,
         vapor,
@@ -1507,6 +1576,45 @@ impl Read<'_> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn wind_tiles_represent_only_water_and_fit_around_older_messages() {
+        let mut cells = vec![
+            Column {
+                mass: UNIT,
+                fresh: UNIT,
+                ..Column::default()
+            };
+            N
+        ];
+        for z in 0..H {
+            cells[z * W + 6] = Column {
+                bed: 2,
+                ..Column::default()
+            };
+        }
+        cells[0].film.roof = 3;
+        cells[0].film.pendant = 4;
+        let mut s = Shore::new([0, 63, 0], Pool::new(cells));
+        s.pool.ocean = true;
+        let calm = observation(&s);
+        assert!(picture(&calm).unwrap().airflow.is_none());
+        s.pool.tuning.windx = 80;
+        let packet = observation(&s);
+        assert_eq!(packet.len(), calm.len() + 6 + SWATCHES);
+        let view = picture(&packet).unwrap();
+        let w = view.airflow.unwrap();
+        assert!(view.sea.is_some() && view.hanging.len() == 1);
+        assert_eq!(w.at(8), [8., 0.]);
+        assert!(w.at(10)[0] < 3. && w.at(15)[0] > w.at(10)[0]);
+        let mut bad = packet.clone();
+        bad[9 + 4] = 128;
+        assert!(picture(&bad).is_none());
+        assert!(picture(&packet[..39]).is_none());
+        let mut full = vec![0; 18_000 - 6 - SWATCHES];
+        airflow(&s.pool, &mut full);
+        assert!(full.iter().all(|&c| c == 0));
+        assert_eq!(s.pool.error(), 0);
+    }
     #[test]
     fn roof_deposits_keep_strongest_and_preserve_the_sea_and_water_payload() {
         let mut cells = vec![Column::default(); N];

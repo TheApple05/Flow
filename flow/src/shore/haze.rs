@@ -112,7 +112,6 @@ impl Mesh {
         };
         let u = if mat.style == 3 { 12. } else { 8. };
         let v = 4. * ((mat.sun * 1023.).round() + 1024. * (mat.storm * 7.).round());
-        let breeze = 0.54 + mat.storm * 0.48;
         let count = now.vapor.len();
         for n in (0..count).step_by(stride) {
             if self.veil.cards.len() == cap {
@@ -143,8 +142,10 @@ impl Mesh {
             let seed = (k as f32 * 0.618034).fract();
             let phase = (time * if hot { 0.27 } else { 0.075 } + seed).rem_euclid(1.);
             let carry = phase - 0.5;
-            let x = (i % W) as f32 + 0.5 + carry * (breeze + c.velocity[0] * 0.14);
-            let z = (i / W) as f32 + 0.5 + carry * (0.45 + c.velocity[1] * 0.14);
+            let wind = now.airflow.as_ref().map_or([0.; 2], |w| w.at(k));
+            let [wx, wz] = wind.map(|v| (v * 0.25).clamp(-2.7, 2.7));
+            let x = (i % W) as f32 + 0.5 + carry * (wx + c.velocity[0] * 0.14);
+            let z = (i / W) as f32 + 0.5 + carry * (wz + c.velocity[1] * 0.14);
             let height = if hot {
                 1.5 + phase * 1.06
             } else {
@@ -164,12 +165,12 @@ impl Mesh {
             let dx = size * pz / radius;
             let dz = size * px / radius;
             let top = base + height;
-            let lean = if hot { 0.5 * breeze } else { 0.11 * breeze };
+            let lean = if hot { 0.5 } else { 0.11 };
             let local = [
-                [x - dx + lean, top, z + dz],
+                [x - dx + lean * wx, top, z + dz + lean * wz],
                 [x - dx, base, z + dz],
                 [x + dx, base, z - dz],
-                [x + dx + lean, top, z - dz],
+                [x + dx + lean * wx, top, z - dz + lean * wz],
             ];
             if self.frustum.as_ref().is_some_and(|f| f.excludes(&local)) {
                 continue;

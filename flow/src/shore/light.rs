@@ -14,7 +14,8 @@ const MATERIALS: usize = HEADER + SIDE * SIDE;
 const ROW_BYTES: usize = 16 * SIDE;
 const SLOPES: usize = MATERIALS + N + super::codec::SWATCHES;
 const CONTACTS: usize = SLOPES + N;
-const EMISSION: usize = CONTACTS + super::fringe::COUNT;
+const BREEZE: usize = CONTACTS + super::fringe::COUNT;
+const EMISSION: usize = BREEZE + 1 + super::codec::SWATCHES / 4;
 const BYTES: u32 = ((EMISSION + N / 4) * 16) as u32;
 type Vec4 = [f32; 4];
 fn encode(out: &mut Vec<u8>, v: Vec4) {
@@ -443,6 +444,17 @@ impl Field {
                 }
                 encode(&mut self.dye, contact);
             }
+            // One incident vector and an 8 by 10 grid of exposure. The
+            // third component distinguishes local wind from an older frame.
+            if let Some(wind) = &frame.airflow {
+                encode(&mut self.dye, [wind.base[0], wind.base[1], 1., 0.]);
+                for &v in &wind.exposure {
+                    self.dye
+                        .extend_from_slice(&(f32::from(v) / 255.).to_le_bytes());
+                }
+            } else {
+                self.dye.resize((EMISSION - MATERIALS) * 16, 0);
+            }
             let glow = self
                 .plankton
                 .observe(frame, previous, dark && filters.algae);
@@ -550,8 +562,9 @@ mod tests {
         assert_eq!(MATERIALS + crate::surf::N, 5396);
         assert_eq!(SLOPES, 5476);
         assert_eq!(CONTACTS, 6756);
-        assert_eq!(EMISSION, 6900);
-        assert_eq!(BYTES, 115520);
+        assert_eq!(BREEZE, 6900);
+        assert_eq!(EMISSION, 6921);
+        assert_eq!(BYTES, 115856);
         assert_eq!(SIDE / ROWS, u8::BITS as usize);
         assert_eq!(ROW_BYTES * SIDE + HEADER * 16, MATERIALS * 16);
         let mut row = Vec::new();

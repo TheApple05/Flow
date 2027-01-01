@@ -180,6 +180,7 @@ pub(super) fn decode(data: &[u8]) -> Option<Picture> {
         });
     }
     Some(Picture {
+        airflow: None,
         hanging: Vec::new(),
         sea: None,
         distant: true,

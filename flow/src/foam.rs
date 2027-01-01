@@ -45,8 +45,8 @@ fn shift(cells: &mut [Column], i: usize, j: usize, f: f32) {
     cells[j].foam += carried;
 }
 
-fn blow(cells: &mut [Column], wind: [f32; 2]) {
-    for (axis, w) in wind.into_iter().enumerate() {
+fn blow(cells: &mut [Column], wind: &super::Wind) {
+    for (axis, w) in wind.speed.into_iter().enumerate() {
         if w.abs() < 0.01 {
             continue;
         }
@@ -60,15 +60,15 @@ fn blow(cells: &mut [Column], wind: [f32; 2]) {
             }
             let j = i + stride;
             if w > 0. {
-                shift(cells, i, j, f);
+                shift(cells, i, j, f * wind.face(i, j));
             } else {
-                shift(cells, j, i, f);
+                shift(cells, j, i, f * wind.face(i, j));
             }
         }
     }
 }
 
-pub(super) fn advance(cells: &mut [Column], wind: [f32; 2]) {
+pub(super) fn advance(cells: &mut [Column], wind: &super::Wind) {
     for z in 0..H {
         for x in 0..W {
             let i = z * W + x;
@@ -102,15 +102,18 @@ mod tests {
         let mut cells = vec![wet(); N];
         let i = W * 4 + 4;
         cells[i].foam = 1.;
-        blow(&mut cells, [10., 0.]);
+        let east = super::super::Wind::over(&cells, [10., 0.], 0, 0.);
+        blow(&mut cells, &east);
         assert!(cells[i + 1].foam > 0. && cells[i + 2].foam == 0.);
         cells[i + 2].film.roof = 2;
         for _ in 0..50 {
-            blow(&mut cells, [10., 0.]);
+            let east = super::super::Wind::over(&cells, [10., 0.], 0, 0.);
+            blow(&mut cells, &east);
         }
         assert!(cells[i + 1].foam > cells[i].foam && cells[i + 2].foam == 0.);
         assert!((cells.iter().map(|c| c.foam).sum::<f32>() - 1.).abs() < 1e-5);
-        blow(&mut cells, [0., -10.]);
+        let north = super::super::Wind::over(&cells, [0., -10.], 0, 0.);
+        blow(&mut cells, &north);
         assert!(cells[i - W].foam > 0. && cells[i - 2 * W].foam == 0.);
         assert!(
             cells
@@ -118,7 +121,8 @@ mod tests {
                 .all(|c| c.mass == UNIT && c.fresh == UNIT / 3 && c.q == [0.; 2])
         );
         cells[W - 1].foam = 1.;
-        blow(&mut cells, [10., 0.]);
+        let east = super::super::Wind::over(&cells, [10., 0.], 0, 0.);
+        blow(&mut cells, &east);
         assert_eq!(cells[W].foam, 0.);
     }
     #[test]
@@ -128,7 +132,8 @@ mod tests {
             c[0] = Column { q: u, ..wet() };
             c[1] = Column { q: v, bed, ..wet() };
             c[1].film.ice = ice;
-            advance(&mut c, [0.; 2]);
+            let calm = super::super::Wind::over(&c, [0.; 2], 0, 0.);
+            advance(&mut c, &calm);
             assert_eq!(c[0].foam, c[1].foam);
             c[0].foam
         };

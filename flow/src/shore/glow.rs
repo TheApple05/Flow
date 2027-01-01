@@ -226,6 +226,7 @@ mod tests {
 
     fn pond(step: u64) -> Picture {
         Picture {
+            airflow: None,
             hanging: Vec::new(),
             sea: None,
             distant: false,
