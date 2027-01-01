@@ -23,6 +23,26 @@ Both [build records](download-build.json) report `0632bb989214233e82dcd837950a52
 
 Compare the **downloaded archive** to the release checksum. The [compiled DLLs](native-comparison.json) from the original test and the independent rebuild differed in size and in multiple sections, including code. The cause remains unknown. The build records establish the same input revision. They do not establish byte-for-byte reproducibility.
 
+### Restoring held water and removing Flow
+
+[Two-client readings](stock-return.json) · [Recovery procedure](https://github.com/TheApple05/Flow/blob/6adcaa80ad0f799f2aa66a18b57db60bcab8be13/tools/flow_recovery.py#L355) · [Runner](https://github.com/TheApple05/Flow/blob/6adcaa80ad0f799f2aa66a18b57db60bcab8be13/tools/flow_loopback.py)
+
+The rebuilt download ran on a dedicated server and two clients. In an ordinary test world, the host boxed in three full cells at Y 179, Z 0. The source at X 12 stayed under Horizon’s control. A block displaced the water at X 15. The server saved the world with the water still trapped. We copied the entire stopped world, checked its contents against the original, then started the copy.
+
+| Stage | Full cells at X, agreed by both clients | Water in blocks, eighths | Held eighths |
+| --- | --- | ---: | ---: |
+| Before placement | 12, 15, 19 | 24 | 0 |
+| Sealed and after restoring the backup | 12, 19 | 16 | 8 |
+| Opened X 16 and woke X 15 | 12, 16, 19 | 24 | 0 |
+| Disabled and re-enabled | 12, 16, 19 | 24 | 0 |
+| Reopened in stock Horizon | 12, 16, 19 | 24 | Flow absent |
+
+A separate read of the saved file found one full block held at X 15 and one full block managed at X 19. After reopening, the only exit was across a chunk boundary. Flow returned the trapped block once. After disabling, the guest saw Horizon ownership at X 16. Enabling Flow again left that cell with Horizon.
+
+We disabled Flow again, stopped the server, checked that the reserve file was empty of entries and opened another copy using the stock executable for the dedicated server and both players. Both players saw the same three full cells. Removing the stone floor at X 16 left a source above and produced falling water below on **both** clients. The checksums of the two stopped copies were unchanged. Stock water can spread once ownership changes. This test only covers removing Flow after the reserve has drained.
+
+To repeat, run the linked runner with `--recover-to-stock <stock-client>`, the rebuilt native client and server, a disposable session and the matching exported resources. Use the stock client from the same nightly. Keep your existing worlds separate.
+
 ### Playing the fresh download
 
 The first attempt to start directly from a copied resource directory stopped with Horizon exit 78. The launcher had no registration for that copy. The offscreen test used the official server export's 26.4.1 resources with matching game and asset manifests. The client remained the one built by the launcher from the anonymous download. The separate GitHub instance refused a command-line build without a new native-code grant. That refusal is expected. Its install receipt proves package selection only.
