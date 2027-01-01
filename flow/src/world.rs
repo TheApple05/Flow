@@ -256,7 +256,7 @@ impl Simulation {
             "active"
         };
         format!(
-            "Flow {state} units={} supplied={} springs={} steps={} returned={} effects={} auto={} pending={} skipped={} snow={} groundwater={} precipitation={} slept={} frozen={} reserve={} coast_in={} coast_out={} sealed={} far={} far_sleep={} reunions={} managed={}",
+            "Flow {state} units={} supplied={} springs={} steps={} returned={} effects={} auto={} pending={} skipped={} snow={} groundwater={} precipitation={} slept={} frozen={} reserve={} coast_in={} coast_out={} sealed={} far={} far_sleep={} reunions={} managed={} ice={} thawed={}",
             self.last.values().map(|&x| u64::from(x)).sum::<u64>(),
             self.supplied,
             r.sources.len(),
@@ -279,6 +279,8 @@ impl Simulation {
             self.basin.asleep,
             self.basin.returns,
             self.managed.len(),
+            self.basin.ice.len() * 8,
+            self.frost.thawed,
         )
     }
     pub fn leaving_pending(&self, next: Option<&Region>) -> bool {
@@ -681,19 +683,6 @@ impl Simulation {
             self.snow = exchange.snow;
             self.groundwater = exchange.groundwater;
         }
-        self.frost.frozen += iced;
-        self.frost
-            .advance(h, level, r, self.ticks, &self.last, &mut water);
-        crate::forces::apply(h, level, &water, &self.last, r.effects, &mut self.hazards);
-        self.supplied += supply;
-        self.returned += outflow;
-        self.still =
-            if self.last == water && r.sources.is_empty() && r.effects & crate::surge::SURGE == 0 {
-                self.still.saturating_add(1)
-            } else {
-                0
-            };
-        self.last = water;
         if returning {
             self.basin = basin;
         } else {
@@ -705,6 +694,36 @@ impl Simulation {
             self.basin.openings = links;
             self.geometry = Some(barriers);
         }
+        self.frost.frozen += iced;
+        let thaw = !self.basin.ice.is_empty()
+            && self.ticks.is_multiple_of(20)
+            && r.effects & crate::frost::FREEZE != 0
+            && self.frost.thaw(
+                h,
+                level,
+                &mut self.basin.ice,
+                &mut water,
+                &mut self.basin.open,
+            );
+        if thaw {
+            self.geometry = None;
+        } else if let Some(p) = self
+            .frost
+            .advance(h, level, r, self.ticks, &self.last, &mut water)
+        {
+            self.basin.freeze(p);
+            self.geometry = None;
+        }
+        crate::forces::apply(h, level, &water, &self.last, r.effects, &mut self.hazards);
+        self.supplied += supply;
+        self.returned += outflow;
+        self.still =
+            if self.last == water && r.sources.is_empty() && r.effects & crate::surge::SURGE == 0 {
+                self.still.saturating_add(1)
+            } else {
+                0
+            };
+        self.last = water;
     }
 
     fn advance_distant(&mut self, h: &mut dyn ServerHost, level: LevelRef) {
@@ -753,7 +772,7 @@ impl Simulation {
     }
     fn snapshot(&self) -> Option<Vec<u8>> {
         let r = self.region.as_ref()?;
-        if self.basin.open.is_empty() && !self.basin.pending() {
+        if self.basin.open.is_empty() && !self.basin.pending() && self.basin.ice.is_empty() {
             return Some(Vec::new());
         }
         Some(

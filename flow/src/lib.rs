@@ -890,6 +890,12 @@ impl Hooks for FlowMod {
             && let Ok(mut s) = self.simulation.try_lock()
         {
             let p = [e.pos.x, e.pos.y, e.pos.z];
+            // Our phase writes already hold the simulation lock. Any other
+            // edit ends ownership, including replacing ice with decorative ice.
+            s.basin.ice.remove(&p);
+            if let Some(other) = &mut s.other {
+                other.basin.ice.remove(&p);
+            }
             if let Some(shore) = &mut s.shore {
                 shore.invalidate(p);
                 if shore.contains(p) {

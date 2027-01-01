@@ -12,6 +12,9 @@ pub type Open = BTreeSet<Pos>;
 #[derive(Default, Debug, Clone, PartialEq, Eq)]
 pub struct Basin {
     pub open: Open,
+    /// Cells converted by a successful Flow write. A natural or player
+    /// ice block remains an ordinary barrier, including on old saves.
+    pub ice: Open,
     pub openings: Vec<crate::aperture::Opening>,
     pub base: Option<Water>,
     pub steps: u64,
@@ -94,6 +97,14 @@ pub fn exchange(region: &Region, open: &Open, water: &mut Water) -> (u64, u64) {
 }
 
 impl Basin {
+    pub fn freeze(&mut self, p: Pos) {
+        self.ice.insert(p);
+        self.open.remove(&p);
+        self.openings.retain(|link| {
+            let sides = crate::aperture::adjacent(link.center);
+            !link.sides.iter().any(|&i| sides[i as usize] == p)
+        });
+    }
     pub fn reserved(&self) -> u64 {
         self.held.values().map(|&x| u64::from(x)).sum()
     }
@@ -204,8 +215,8 @@ impl Basin {
         }
         // Keep the old regional temperature slot for FBR1/2 readers.
         out.extend(i16::MIN.to_le_bytes());
-        if !self.ground.is_empty() || self.balance != Default::default() {
-            out[3] = 3;
+        if !self.ground.is_empty() || self.balance != Default::default() || !self.ice.is_empty() {
+            out[3] = if self.ice.is_empty() { 3 } else { 4 };
             for n in self.balance.counters() {
                 out.extend(n.to_le_bytes());
             }
@@ -223,7 +234,13 @@ impl Basin {
                 .and_then(|map| map.get(&p))
                 .copied()
                 .unwrap_or_default();
-            out.push(if self.open.contains(&p) { current } else { 9 });
+            out.push(if self.open.contains(&p) {
+                current
+            } else if self.ice.contains(&p) {
+                10
+            } else {
+                9
+            });
             out.push(base);
             out.extend(self.held.get(&p).copied().unwrap_or_default().to_le_bytes());
         }
@@ -242,7 +259,7 @@ impl Basin {
     pub fn decode(bytes: &[u8], r: &Region) -> Option<Restore> {
         let mut data = bytes.strip_prefix(b"FBR")?;
         let version = part::<1>(&mut data)?[0];
-        if !matches!(version, 1..=3) {
+        if !matches!(version, 1..=4) {
             return None;
         }
         fn part<const N: usize>(data: &mut &[u8]) -> Option<[u8; N]> {
@@ -298,10 +315,12 @@ impl Basin {
         let mut base = Water::new();
         for p in r.cells() {
             let [n, b] = part(&mut data)?;
-            if n > 9 || b > 8 || (!active || n == 9) && b != 0 {
+            if n > 10 || (n == 10 && version < 4) || b > 8 || (!active || n >= 9) && b != 0 {
                 return None;
             }
-            if n != 9 {
+            if n == 10 {
+                basin.ice.insert(p);
+            } else if n < 9 {
                 basin.open.insert(p);
                 if n > 0 {
                     current.insert(p, n);
@@ -332,6 +351,7 @@ impl Basin {
                 if sides[0] >= sides[1]
                     || sides[1] >= 6
                     || basin.open.contains(&center)
+                    || basin.ice.contains(&center)
                     || previous.is_some_and(|p| p >= key)
                     || !(1..=4).contains(&flux[7])
                     || !flux.is_sorted()
@@ -373,6 +393,37 @@ mod tests {
     fn total(a: &Water) -> u64 {
         a.values().map(|&q| u64::from(q)).sum()
     }
+    #[test]
+    fn only_a_freeze_witness_can_resume_thawing_after_a_restart() {
+        let r = Region::new([-4, 7, -6], [-2, 7, -6]).unwrap();
+        let mut b = Basin {
+            open: r.cells().collect(),
+            ..Default::default()
+        };
+        let mut water = Water::from([(r.max, 8)]);
+        b.freeze(r.min);
+        assert!(!b.open.contains(&r.min));
+        let mut data = b.encode(&r, &water, 40, 0, 0);
+        assert_eq!(data[3], 4);
+        let saved = Basin::decode(&data, &r).unwrap();
+        assert_eq!(saved.basin, b);
+        assert_eq!(saved.current, water);
+        data[3] = 3;
+        assert!(Basin::decode(&data, &r).is_none());
+        b.leave(&water);
+        for i in 0..19 {
+            b.advance(&r, &mut water, i, false);
+            assert!(!water.contains_key(&r.min));
+        }
+        let restored = Basin::decode(&b.encode(&r, &water, 120, 0, 0), &r).unwrap();
+        assert_eq!(total(&restored.current), 8);
+        assert_eq!(restored.basin.ice, Open::from([r.min]));
+        b.ice.clear();
+        let ordinary = b.encode(&r, &water, 120, 0, 0);
+        assert_eq!(ordinary[3], 2);
+        assert!(Basin::decode(&ordinary, &r).unwrap().basin.ice.is_empty());
+    }
+
     #[test]
     fn saved_weather_respects_local_cover_and_rejects_invalid_columns() {
         use crate::runoff::{Balance, Column, Ground, Sky};
