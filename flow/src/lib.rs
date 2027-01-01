@@ -3,6 +3,7 @@
 mod aperture;
 pub mod api;
 mod basin;
+mod brush;
 mod bucket;
 mod catchment;
 mod coast;
@@ -227,7 +228,7 @@ impl FlowMod {
         if action == "show" {
             return self.showcase.lock().unwrap().run(&mut s, host, cmd);
         }
-        if action == "mix" {
+        if matches!(action, "mix" | "brush") {
             if s.paused || !s.policy.mode.physical() {
                 return Err("Resume physical water first");
             }
@@ -238,22 +239,34 @@ impl FlowMod {
                 .filter(|a| a.available() && a.contains(p))
                 .ok_or("Choose a wet column in an active shore")?;
             let i = a.local(p).ok_or("Outside the active shore")?;
-            if a.pool.cell[i].mass == 0 {
-                return Err("Dry column");
-            }
+            let radius = match (action, cmd.argument("radius")) {
+                ("mix", _) => 0,
+                ("brush", Some(CommandArgumentValue::Integer(r))) => *r,
+                _ => return Err("Missing brush radius"),
+            };
             let Some(CommandArgumentValue::String(name)) = cmd.argument("name") else {
                 return Err("Missing tracer");
             };
             let Some(CommandArgumentValue::Integer(value)) = cmd.argument("value") else {
                 return Err("Missing value");
             };
-            let old = a.pool.cell[i].mix;
-            a.pool.cell[i].mix = old.with_value(name, *value)?;
+            if action == "mix" && matches!(name.as_str(), "add" | "remove") {
+                return Err("Use a brush for volume changes");
+            }
+            let mut proposed = a.pool.clone();
+            let receipt = brush::apply(&mut proposed, i, radius, name, *value)?;
+            if proposed.error() != 0 {
+                return Err("Brush would unbalance the water supply");
+            }
+            std::mem::swap(&mut a.pool, &mut proposed);
             if !a.write(host) {
-                a.pool.cell[i].mix = old;
+                a.pool = proposed;
                 return Err("Could not save the change");
             }
-            return Ok(format!("Updated {name} at {p:?} without moving water"));
+            return Ok(format!(
+                "Updated {name} at {p:?} columns={} units={}",
+                receipt.columns, receipt.units
+            ));
         }
         if action == "extensions" {
             let Some(CommandArgumentValue::Boolean(enabled)) = cmd.argument("enabled") else {
@@ -606,6 +619,7 @@ impl Hooks for FlowMod {
             "flow sample <pos:block_pos>",
             "flow composition <pos:block_pos>",
             "flow mix <pos:block_pos> <name:word> <value:integer>",
+            "flow brush <pos:block_pos> <radius:integer> <name:word> <value:integer>",
             "flow shore <origin:block_pos>",
             "flow show <action:word>",
             "flow surf",

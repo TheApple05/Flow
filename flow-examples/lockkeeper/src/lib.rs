@@ -17,6 +17,13 @@ fn position(cmd: &CommandInvocation, key: &str) -> Option<[i32; 3]> {
 fn execute(h: &mut dyn ServerHost, cmd: &CommandInvocation, action: &str) -> Option<String> {
     let water = api::WATER.get(h)?;
     let source = position(cmd, "source")?;
+    if action == "chemistry" {
+        let w = api::CHEMISTRY.get(h)?.composition(h, source)?;
+        return Some(format!(
+            "Lockkeeper celsius={:.2} fresh={:.3} minerals={:.3} silt={:.3} algae={:.3} pollution={:.3}",
+            w.celsius, w.fresh, w.minerals, w.silt, w.algae, w.pollution
+        ));
+    }
     let s = water.sample(h, source)?;
     if action == "gauge" {
         return Some(format!(
@@ -45,10 +52,13 @@ fn execute(h: &mut dyn ServerHost, cmd: &CommandInvocation, action: &str) -> Opt
 impl Hooks for Lockkeeper {
     fn register(&self, r: &mut dyn Registrar, _: &RegistrationContext) {
         api::WATER.required(r);
+        api::CHEMISTRY.required(r);
     }
     fn register_commands(&self, _: &mut dyn ServerHost, e: &mut RegisterCommandsEvent<'_>) {
         e.commands
             .push(Command::op("lockkeeper gauge <source:block_pos>", 2));
+        e.commands
+            .push(Command::op("lockkeeper chemistry <source:block_pos>", 2));
         e.commands.push(Command::op(
             "lockkeeper pump <source:block_pos> <target:block_pos> <amount:integer>",
             2,

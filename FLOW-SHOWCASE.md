@@ -34,3 +34,11 @@ To generate a fresh archive from this source checkout, use Python 3.11 or later 
 | Water settings | Choose Smooth, Realistic, Voxel or stock water. Set local quality, tune details or adjust sound. |
 
 The nine views share one world. The continuous surf model currently covers the central pool. The dedicated dam and lab simulate bounded volumes. Reaching a viewpoint does not establish full physics across the entire watershed. The [development roadmap](FLOW-ROADMAP.md) tracks those remaining checks.
+
+## Follow a plume
+
+On a disposable copy with the development build, stand on the deck and look into the water. Operator level 2 is required. Use `/flow composition 0 63 11` to read temperature, freshness, suspended material and algae. Try `/flow brush 0 63 11 4 silt 90`, then `/flow splash 0 63 11`. Follow the cloud from above and below. The current should carry some of it away. Calm water lets silt settle.
+
+The brush acts on a disk of radius 0–8 within the managed shore. For a single column use `/flow mix 0 63 11 celsius 10`. Water temperature accepts −5 to 100 °C. Use whole percentages for `minerals`, `dissolved`, `organic`, `pollution`, `still`, `algae`, `silt` and `mud`. These edits leave water volume unchanged.
+
+`/flow brush 0 63 11 2 add 128` pours up to 128 fresh units into each eligible column. Replace `add` with `remove` to withdraw water. Each supports 1–4,096 units per column and reports the actual signed transfer. Read `/flow surf` before and after. Edits persist, and restoring a backup is the way to recover the exact original state.

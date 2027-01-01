@@ -2,7 +2,7 @@
 
 [Contract](../flow/src/api.rs) · [Provider](../flow/src/integrations.rs) · [Build helper](../tools/flow_examples.py) · [Horizon services](../docs/modding/src/concepts/services.md) · [Horizon mod events](../docs/modding/src/concepts/mod-hooks.md)
 
-The full Flow mod declares one server service and two typed events. None of the examples is required to run Flow. The client-only Visuals package has no server connection to these interfaces. An add-on needs the full version. Copy the contract exactly. Changes to unit conventions or wire layout require a new key. Horizon checks the side, service signature and event types at registration.
+The full Flow mod declares two server services and two typed events. None of the examples is required to run Flow. The client-only Visuals package has no server connection to these interfaces. An add-on needs the full version. Copy the contract exactly. Changes to unit conventions or wire layout require a new key. Horizon checks the side, service signature and event types at registration.
 
 ## Try an example
 
@@ -24,6 +24,8 @@ The helper copies the shared Rust contract, pins the package and SDK to this Flo
 | 4 · Simulation | [Estuary](estuary/src/lib.rs) | With extensions enabled, its own surface-film model receives elapsed step and rain, and returns viscosity, density, contact area and shear for a drifting patch. Disable extensions to remove this coupling. The sample owns no permanent water storage. |
 
 ## Server authority and units
+
+- The read-only `CHEMISTRY` service uses `flow:composition_v1`. Sample a wet, loaded shore column with `composition(host, [x, y, z])`. The vertical coordinate must be inside the patch. The result represents the entire column at that tick. `celsius` is water temperature, distinct from climate. All remaining quantities except the tick are fractions in 0–1. Compare `/lockkeeper chemistry 0 63 11` and `/flow composition 0 63 11` on the same shore. Neither command requires extension writes.
 
 - Use `WATER.get(host)` in a server handler. An absent or incompatible service yields `None`. Call `WATER.required(registrar)` at registration when the dependency is essential. Instances end with the server session. Reentrant or unavailable samples return `None`. Keep calls outside the simulation callback.
 - Positions are Overworld block coordinates. Samples expose server tick, water surface Y, depth, pressure head in blocks of water, velocity in blocks per second, Horizon biome temperature when loaded, fresh fraction, sediment, aeration, rain, thunder and load state. Temperature is a local climate observation. A basin estimates velocity from open neighboring faces and labels ocean-fed regions as saline. The shoreline transports freshwater explicitly and samples its simulated velocity. Head is hydrostatic relative to the sampled block base.
