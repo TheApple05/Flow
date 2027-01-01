@@ -111,8 +111,12 @@ impl Policy {
         })
     }
     pub fn encode(&self, automatic: bool, paused: bool, r: Option<&Region>) -> Vec<u8> {
+        // Length covers the optional region and every spring. Without it,
+        // losing exactly one source entry could still look like a valid save.
         let mut out = vec![
-            4,
+            5,
+            0,
+            0,
             self.mode as u8 | (u8::from(self.extensions) << 7),
             self.keep.len() as u8,
         ];
@@ -125,13 +129,22 @@ impl Policy {
         if let Some(r) = r {
             out.extend(r.encode());
         }
+        let len = u16::try_from(out.len()).expect("bounded policy and 128 sources");
+        out[1..3].copy_from_slice(&len.to_le_bytes());
         out
     }
     pub fn decode(bytes: &[u8]) -> Option<(Self, &[u8])> {
-        if bytes.first() != Some(&4) {
-            return Some((Self::default(), bytes));
-        }
-        let [4, mode, count, body @ ..] = bytes else {
+        let body = match bytes {
+            [5, lo, hi, rest @ ..]
+                if usize::from(u16::from_le_bytes([*lo, *hi])) == bytes.len() =>
+            {
+                rest
+            }
+            [4, rest @ ..] => rest,
+            [1..=3, ..] => return Some((Self::default(), bytes)),
+            _ => return None,
+        };
+        let [mode, count, body @ ..] = body else {
             return None;
         };
         if *count as usize > MAX_KEEP {
@@ -148,7 +161,7 @@ impl Policy {
         ]
         .get((mode & 127) as usize)?;
         let (ranges, rest) = body.split_at_checked(*count as usize * 24)?;
-        if rest.first() != Some(&3) {
+        if !matches!(rest, [3, 0..=2, ..]) {
             return None;
         }
         let mut policy = Self {
@@ -496,7 +509,9 @@ mod tests {
             extensions: true,
             keep: vec![Region::new([0, 0, 0], [2, 1, 2]).unwrap()],
         };
-        let r = Region::new([12, 0, 0], [13, 2, 1]).unwrap();
+        let mut r = Region::new([12, 0, 0], [13, 2, 1]).unwrap();
+        r.sources.insert(r.min, 2);
+        r.sources.insert(r.max, 8);
         let bytes = p.encode(false, false, Some(&r));
         let (q, tail) = Policy::decode(&bytes).unwrap();
         assert_eq!(p, q);
@@ -504,12 +519,30 @@ mod tests {
         assert!(q.protected([2, 1, 2]));
         assert!(!q.protected([3, 1, 2]));
         assert_eq!(&tail[..2], &[3, 0]);
-        for len in 1..29 {
+        for len in 0..bytes.len() {
             assert!(Policy::decode(&bytes[..len]).is_none());
+            assert!(Simulation::decode(&bytes[..len]).is_none());
         }
+        let mut old = vec![4];
+        old.extend_from_slice(&bytes[3..]);
+        assert_eq!(Policy::decode(&old).unwrap().0, p);
+        assert!(Policy::decode(&old[..28]).is_none());
+        assert!(Simulation::decode(&old).is_some());
+        let mut padded = bytes.clone();
+        padded.push(0);
+        assert!(Policy::decode(&padded).is_none());
         let mut corrupt = bytes;
-        corrupt[1] = 255;
+        corrupt[3] = 255;
         assert!(Policy::decode(&corrupt).is_none());
+    }
+    #[test]
+    fn a_regionless_save_still_needs_a_complete_mode_and_flags() {
+        let p = Policy::default();
+        let mut bytes = p.encode(false, true, None);
+        let s = Simulation::decode(&bytes).unwrap();
+        assert!(s.region.is_none() && s.paused);
+        *bytes.last_mut().unwrap() = 3;
+        assert!(Policy::decode(&bytes).is_none());
     }
     #[test]
     fn presets_separate_forces_and_survival_risk() {

@@ -39,6 +39,8 @@ Visual and enhanced modes preserve vanilla mechanics. Enhanced also sends nearby
 
 ## Limits and evidence
 
+The version 5 world record includes a length for the policy settings. A cut through the last region, exclusion or spring now fails the read. Flow still reads earlier records and keeps a world with missing optional data usable. If a displaced-water file exists but cannot be read, Flow stops changing water. Preserve the save and restore the file from a known good backup before resuming.
+
 The graph tests cover a single upstream feed, two finite pools, a fall, an uncertain fountain, a farm, machinery, an elevator, an ocean-like boundary and a generator. A scan is local. It cannot survey unloaded terrain, prove that a biome is an ocean inlet or authorize a world-wide conversion. The existing broad `/flow auto true` switch is still experimental. It can affect unreviewed water elsewhere. Leave it off on existing builds.
 
 Run the live regression only on an empty disposable world. It overwrites the test area.

@@ -166,8 +166,32 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let fresnel=clamp(refl*(0.021+0.979*pow(1.0-cosine,5.0)),0.0,1.0);
     if kind==3u {
         let wet=input.color.a;
+        let packed=select(bytes.z,bytes.w,a.y>=0.5);
+        let count=f32((packed>>select(0u,4u,a.x>=0.5))&15u);
+        let grainline=grain(floor(s*2.0)*0.727);
+        let offset=vec2<f32>(0.32+0.36*grainline,0.36+0.25*grain(s.yx));
+        let bead=(fract(s*2.0)-offset)/(0.075+0.057*sqrt(count));
+        let r=dot(bead,bead);
+        if count>0.5 && r<1.0 && detail>0.05 {
+            let curve=normalize(vec3<f32>(bead.x,sqrt(max(0.0,1.0-r)),bead.y));
+            let raylet=reflect(-eye,curve);
+            let rim=pow(r,3.0);
+            let white=pow(max(0.0,dot(raylet,sun)),32.0);
+            let reflection=mix(mirror,sky,clamp(raylet.y+0.3,0.0,1.0));
+            return PipelineSurface(vec4<f32>(reflection*(0.8+0.51*rim)+1.35*white*light,0.61+0.31*rim),input.position);
+        }
         if wet<grain(s*5.8)*0.3 {discard;}
-        return PipelineSurface(vec4<f32>(mix(vec3<f32>(0.009,0.016,0.018),mirror,0.09+0.72*fresnel),wet*0.56),input.position);
+        let hold=select(0.50,0.13,abs(info.x-0.6)<0.09);
+        return PipelineSurface(vec4<f32>(mix(vec3<f32>(0.009,0.016,0.018),mirror,0.09+0.72*fresnel),wet*hold),input.position);
+    }
+    if kind==6u {
+        let q=s+0.13*grain(2.3*s);
+        let crystals=grain(q*1.91)*0.66+0.34*grain(q*7.6);
+        let ice=smoothstep(0.47,0.75,crystals+0.86*input.color.a-0.42);
+        if ice<0.025 {discard;}
+        let line=1.0-smoothstep(0.002,0.035,abs(grain(q*4.27)-0.5));
+        let pearl=vec3<f32>(0.34,0.65,0.78)+0.23*line*detail;
+        return PipelineSurface(vec4<f32>(mix(pearl*light,mirror,0.1+fresnel*0.66),ice*(0.58+input.color.a*0.25)),input.position);
     }
     let thickness=select(path,min(0.61,path),lip);
     let depth=thickness/clarity;

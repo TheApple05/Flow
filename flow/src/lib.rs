@@ -600,11 +600,13 @@ impl Hooks for FlowMod {
             state.fault = true;
             state
         });
-        if let Ok(bytes) = h.world_data_files().read(&reserve_path()) {
-            match reserve::Reserve::decode(&bytes) {
+        match h.world_data_files().read(&reserve_path()) {
+            Ok(bytes) => match reserve::Reserve::decode(&bytes) {
                 Some(reserve) => sim.reserve = reserve,
                 None => sim.fault = true,
-            }
+            },
+            Err(ConfigFileError::NotFound) => {}
+            Err(_) => sim.fault = true,
         }
         match shore::Shore::load(h) {
             Ok(None) => {}

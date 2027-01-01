@@ -1,0 +1,157 @@
+"""Walk the guide and nine views of a running disposable Cascade Cove.
+
+Use an operator in an isolated world. The visit changes the local style and
+player position. It does not touch either gate. The optional camera check
+records positions from the running client, not generated keyframes.
+"""
+
+import argparse
+import json
+from pathlib import Path
+
+from flow_basin import Client, require
+from flow_cove_run import status
+from flow_cove_sites import SITE_VIEWS
+
+
+def labels(c):
+    c.call("wait", 6)
+    return [b["label"] for b in c.call("screen")["buttons"]]
+
+
+def select(c, label):
+    current = labels(c)
+    require(label in current, f"expected {label} on page {current}")
+    c.call("click-button", label)
+
+
+def guide(c, record, shots):
+    def snap(name):
+        if shots:
+            c.call("screenshot", shots / (name + ".png"))
+
+    report = record["guide"] = {}
+    c.command("flowmenu")
+    c.call("wait", 8)
+    report["home"] = labels(c)
+    snap("home")
+    select(c, "Water settings")
+    report["initial"] = labels(c)
+    snap("appearance")
+    for choice in (
+        "Realistic",
+        "Voxel",
+        "Smooth",
+        "Potato",
+        "Low",
+        "Balanced",
+        "High",
+        "Cinematic",
+        "Auto",
+    ):
+        if f"[ {choice} ]" not in labels(c):
+            select(c, choice)
+        require(f"[ {choice} ]" in labels(c), "selection failed: " + choice)
+    report["final"] = labels(c)
+    select(c, "Details")
+    report["effects"] = labels(c)
+    snap("optics")
+    select(c, "Sound")
+    report["sound"] = labels(c)
+    snap("sound")
+    select(c, "Cove")
+    select(c, "Experiment")
+    report["experiment"] = labels(c)
+    snap("laboratory")
+    select(c, "Weather & light")
+    report["sky"] = labels(c)
+    select(c, "Cove")
+    select(c, "Developer")
+    report["developer"] = labels(c)
+    snap("developer")
+    select(c, "Cove")
+    select(c, "Travel")
+    report["locations"] = labels(c)
+    snap("map")
+    select(c, "Cascade Cove")
+    c.call("wait", 16)
+    require(c.call("state")["gamemode"] == "spectator", "guide did not switch camera")
+
+
+def visit(c, record, shots):
+    results = record["views"] = {}
+    for name, (pos, _) in SITE_VIEWS.items():
+        c.command("flow show " + name)
+        c.call("wait", 15)
+        c.call("wait-for", "loaded", "--timeout", 45)
+        state = c.call("state")
+        actual = state["player"]["block_pos"]
+        require(state["gamemode"] == "spectator", f"expected spectator for {name}")
+        require(
+            sum((a - b) ** 2 for a, b in zip(actual, pos)) <= 1,
+            f"{name} missed {pos} at {actual}",
+        )
+        results[name] = actual
+        if shots:
+            c.call("screenshot", shots / (name + ".png"))
+        print(name, actual, flush=True)
+    c.command("flow show explore")
+    c.call("wait", 20)
+    c.call("wait-for", "loaded", "--timeout", 45)
+    require(c.call("state")["gamemode"] == "creative", "explore failed")
+    record["after_visit"] = status(c)
+
+
+def playback(c, record):
+    start = c.call("state")
+    for mode, ticks in (("cinematic", 832), ("benchmark", 384)):
+        row = record[mode] = {
+            "start": start["player"]["block_pos"],
+            "duration_ticks": ticks,
+        }
+        points = row["observed"] = []
+        c.command("flow show " + mode)
+        for _ in range(6):
+            c.call("wait", ticks // 8)
+            state = c.call("state")
+            require(state["gamemode"] == "spectator", "unexpected early exit")
+            points.append(state["player"]["block_pos"])
+        require(len({tuple(p) for p in points}) >= 5, "camera stalled")
+        c.call("wait", ticks // 4 + 25)
+        end = c.call("state")
+        row["end"] = end["player"]["block_pos"]
+        require(
+            end["gamemode"] == start["gamemode"] and row["start"] == row["end"],
+            "tour did not restore player",
+        )
+        print(mode, points, flush=True)
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--ctl", required=True)
+    p.add_argument("--socket", required=True)
+    p.add_argument("--out", required=True, type=Path)
+    p.add_argument("--guide", action="store_true")
+    p.add_argument("--tours", action="store_true")
+    p.add_argument("--shots", type=Path)
+    p.add_argument("--disposable", action="store_true", required=True)
+    opt = p.parse_args()
+    c = Client(opt.ctl, opt.socket)
+    if opt.shots:
+        opt.shots.mkdir()
+    result = {}
+    with opt.out.open("x", encoding="utf8") as out:
+        try:
+            if opt.guide:
+                guide(c, result, opt.shots)
+            visit(c, result, opt.shots)
+            if opt.tours:
+                playback(c, result)
+            result["ok"] = True
+        finally:
+            print(json.dumps(result, indent=2), file=out)
+
+
+if __name__ == "__main__":
+    main()

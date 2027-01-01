@@ -2,6 +2,10 @@
 
 [Roadmap](../../FLOW-ROADMAP.md) · [World generator](../../tools/flow_cove.py) · [Water check](../../tools/flow_cove_run.py) · [Measurements](isolated-splash.json)
 
+## Native SDK checks
+
+The Windows SDK for stock Horizon `66610a21ef0f07dd79a9c333f58d96a10c3b4186` ran 96 tests with warnings denied and a single test thread. All passed after a regression test exposed a truncated settings record. The tests include legacy saves, region protections, gate storage, partial blocks, rain, groundwater, sub-block films and the extension protocol. In-game checks are recorded separately.
+
 ## Two operators and a restart
 
 The [fresh Alpha 3 comparison](alpha3-dedicated.json) uses the matching native client and dedicated server on stock Windows Horizon 66610a2. The [loopback test](../../tools/flow_loopback.py) checks that both load exactly one identical mod, starts an isolated server and connects two headless clients. It saves the counters and observed block volumes. This comparison predates the new shore simulation.

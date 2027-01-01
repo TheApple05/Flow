@@ -1,0 +1,16 @@
+{
+  "sha256": "823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196",
+  "size": 1207413,
+  "entries": [
+    "CascadeCove/data/minecraft/game_rules.dat",
+    "CascadeCove/data/minecraft/weather.dat",
+    "CascadeCove/data/minecraft/world_clocks.dat",
+    "CascadeCove/data/minecraft/world_gen_settings.dat",
+    "CascadeCove/dimensions/minecraft/overworld/region/r.-1.-1.mca",
+    "CascadeCove/dimensions/minecraft/overworld/region/r.-1.0.mca",
+    "CascadeCove/dimensions/minecraft/overworld/region/r.0.-1.mca",
+    "CascadeCove/dimensions/minecraft/overworld/region/r.0.0.mca",
+    "CascadeCove/horizon-mod-data/flow/showcase.bin",
+    "CascadeCove/level.dat"
+  ]
+}

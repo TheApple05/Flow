@@ -17,6 +17,7 @@ pub struct Showcase {
 type Place = [f64; 3];
 struct Tour {
     start: Place,
+    facing: Option<[f32; 2]>,
     mode: GameMode,
     tick: usize,
     benchmark: bool,
@@ -115,7 +116,7 @@ impl Showcase {
                 PayloadBytes(b"FCSTOP".to_vec()),
             );
         }
-        if p.entity().teleport_to(h, t.start, None) {
+        if p.entity().teleport_to(h, t.start, t.facing) {
             let _ = p.set_game_mode(h, t.mode);
         }
     }
@@ -197,6 +198,7 @@ impl Showcase {
         }
         if matches!(action, "cinematic" | "benchmark") {
             let start = e.position(h).ok_or("Player unavailable")?;
+            let facing = e.rotation(h);
             let mode = p.game_mode(h).ok_or("Unknown game mode")?;
             if mode != GameMode::Spectator && !p.set_game_mode(h, GameMode::Spectator) {
                 return Err("Cannot enter camera mode");
@@ -212,6 +214,7 @@ impl Showcase {
                 id,
                 Tour {
                     start,
+                    facing,
                     mode,
                     tick: 0,
                     benchmark: action == "benchmark",
@@ -248,7 +251,7 @@ impl Showcase {
             let line = match action {
                 "rain" => "weather thunder 120s",
                 "clear" => "weather clear 600s",
-                "dusk" => "time set sunset",
+                "dusk" => "time set 12200",
                 "morning" => "time set 0",
                 _ => "time set noon",
             };
