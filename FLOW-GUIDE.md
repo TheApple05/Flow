@@ -112,3 +112,5 @@ Simple air and water are the reliable test case. Selected partial blocks have fl
 ## Rebuild
 
 Use the [official CLI](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/tutorials/01-setup.md) in the `flow` directory and run `cargo horizon-mod build`, then `cargo horizon-mod check target/horizon-mod/flow.hmod`. The manifest pins the SDK. No engine checkout is required. To build the client-only project instead, run `python tools/flow_visuals.py FlowVisuals` from the archive root, then build inside the new directory.
+
+Keep the gameplay project's `Cargo.lock` alongside its manifest. The SDK generated it during the public interface layout check. The release verifier compares this exact file with Git. The client-only project has no public server interfaces and does not carry that lockfile.

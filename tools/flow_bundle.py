@@ -76,6 +76,7 @@ def revision_files(commit):
             "--",
             "flow/src",
             "flow/assets",
+            "flow/Cargo.lock",
             "flow/Cargo.toml",
             "flow/horizon-mod.toml",
         )
