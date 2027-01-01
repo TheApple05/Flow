@@ -22,6 +22,36 @@ fn encode(out: &mut Vec<u8>, v: Vec4) {
         out.extend(value.to_le_bytes());
     }
 }
+// A roof and the submerged block may have different colors. Keep the
+// existing 16-byte row. A negative fourth component encodes the integral
+// floor level plus the two four-bit light readings. Every integer fits
+// exactly in f32. Ordinary columns use the original fast path.
+fn under_cover(
+    cell: Sample,
+    top: i32,
+    crown: u32,
+    sky: u8,
+    lamp: u8,
+    mut at: impl FnMut(i32) -> Option<u32>,
+) -> Option<Vec4> {
+    if cell.depth <= 0. || (top as f32) < cell.height + 0.75 {
+        return None;
+    }
+    let floor = (cell.height - cell.depth).round() as i32;
+    // Strong displacement can move the optical surface above the mass
+    // sample. Try the adjacent lower block if the first is still liquid.
+    for y in [floor, floor - 1] {
+        if !(crate::surf::MIN_BED..=crate::surf::MAX_BED).contains(&y) {
+            continue;
+        }
+        if let Some(tint) = at(y - 1) {
+            let word = ((y + 32) << 8) | (i32::from(sky.min(15)) << 4) | i32::from(lamp.min(15));
+            return Some([top as f32, crown as f32, tint as f32, -(word as f32) - 1.]);
+        }
+    }
+    None
+}
+
 // Return the gradient of the measured water level, ignoring neighbours
 // above a ledge or across an intervening wall. Never differentiate the
 // column depth itself. Flat water over a stair must still reflect a flat sky.
@@ -221,6 +251,7 @@ impl Field {
         }
         let states = h.block_states();
         let mut palette = HashMap::new();
+        let mut floors = HashMap::new();
         let mut changed = false;
         for (k, column) in columns.into_iter().enumerate() {
             let (u, v) = self.positions[k];
@@ -240,16 +271,29 @@ impl Field {
                         .map_or(0, crate::surface::drift::foliage);
                     (tint, leaf)
                 });
-                if let Some(i) = at {
+                let top = p.height - y;
+                let covered = at.and_then(|i| {
                     self.sites[i] =
-                        crate::surface::drift::Site::observe(leaf, &p.biome, (p.height - y) as f32);
-                }
-                [
-                    (p.height - y) as f32,
+                        crate::surface::drift::Site::observe(leaf, &p.biome, top as f32);
+                    under_cover(scene.cells[i], top, rgb, p.sky_light, p.block_light, |dy| {
+                        let b = level.block_state(h, [u, y + dy, v])?;
+                        *floors.entry(b).or_insert_with(|| {
+                            if states.is_solid_render(b) != Some(true) {
+                                return None;
+                            }
+                            let [r, g, b, _] = states
+                                .map_color(b)
+                                .and_then(|i| states.map_color_rgba((i << 2) | 2))?;
+                            Some(u32::from_be_bytes([0, r, g, b]))
+                        })
+                    })
+                });
+                covered.unwrap_or([
+                    top as f32,
                     rgb as f32,
                     f32::from(p.sky_light) / 15.,
                     f32::from(p.block_light) / 15.,
-                ]
+                ])
             } else {
                 if let Some(i) = at {
                     self.sites[i] = Default::default();
@@ -461,6 +505,36 @@ mod tests {
             f32::from_le_bytes(buffer[at..at + 4].try_into().unwrap())
         };
         assert_eq!([v(0), v(1), v(2), v(3)], [0.125, -0.0625, 0., -0.0625]);
+    }
+
+    #[test]
+    fn an_overhang_has_a_reflected_crown_and_a_distinct_submerged_floor() {
+        let c = Sample {
+            height: 0.125,
+            depth: 3.125,
+            ..Default::default()
+        };
+        for (lamp, sky) in [(0, 0), (5, 14), (15, 15)] {
+            let obs =
+                under_cover(c, 4, 0xef8cbe, sky, lamp, |y| (y == -4).then_some(0xd5c996)).unwrap();
+            assert_eq!(&obs[..3], &[4., 0xef8cbe as f32, 0xd5c996 as f32]);
+            let packed = (-obs[3] - 1.) as i32;
+            assert_eq!((packed >> 8) - 32, -3);
+            assert_eq!(
+                ((packed >> 4) & 15, packed & 15),
+                (i32::from(sky), i32::from(lamp))
+            );
+        }
+        let displaced = Sample { height: 0.83, ..c };
+        assert!(under_cover(displaced, 4, 0, 0, 0, |y| (y == -4).then_some(0)).is_some());
+        assert!(under_cover(c, 4, 0, 0, 0, |_| None).is_none());
+        assert!(under_cover(c, 0, 0, 0, 0, |_| panic!("queried open water")).is_none());
+        assert!(
+            under_cover(Sample::default(), 9, 0, 0, 0, |_| panic!(
+                "queried dry ground"
+            ))
+            .is_none()
+        );
     }
 
     #[test]

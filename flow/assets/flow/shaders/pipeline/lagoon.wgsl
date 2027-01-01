@@ -23,6 +23,19 @@ fn terrain(p:vec2<f32>)->vec4<f32> {
     if any(grid<vec2<i32>(0)) || any(grid>=vec2<i32>(64)) {return vec4<f32>(-512.0,0.0,0.0,0.0);}
     return cove[20+grid.x+grid.y*64];
 }
+// A negative last channel marks a wet column under a canopy or bridge.
+// Retain the upper block for reflected rays and use the actual submerged
+// block for refraction. The two layers share the packed light sample.
+fn covered_light(cell:vec4<f32>)->vec2<f32>{
+    let data=u32(max(0.0,-cell.w-1.0));
+    return vec2<f32>(vec2<u32>((data>>4u)&15u,data&15u))/15.0;
+}
+fn riverbed(p:vec2<f32>)->vec4<f32> {
+    let cell=terrain(p);
+    if cell.w>=0.0 {return cell;}
+    let h=floor((-cell.w-1.0)/256.0)-32.0;
+    return vec4<f32>(h,cell.z,covered_light(cell));
+}
 // The CPU sends gradients of the connected liquid, independent of bed
 // depth. Use the mesh interpolation fraction to avoid snapping at 20 Hz.
 // The second quality bank begins at 2.0 and shares this same clock.
@@ -42,7 +55,7 @@ fn sheet_normal(p:vec2<f32>)->vec3<f32> {
 // Filter the returned light, never the depth used for collision or
 // occlusion. A ray can miss the retained area or hit a cliff above water.
 fn wet_return(cell:vec2<f32>,level:f32)->vec4<f32> {
-    let bank=terrain(cell);
+    let bank=riverbed(cell);
     let valid=smoothstep(-32.0,-29.0,bank.x)*(1.0-smoothstep(-0.5,0.4,bank.x-level));
     let glow=vec3<f32>(1.0,0.49,0.12)*bank.w*bank.w;
     return vec4<f32>((rgb(bank.y)*(0.38+0.48*bank.z)+glow)*valid,valid);
@@ -56,7 +69,7 @@ fn submerged(p:vec2<f32>,level:f32,base:vec3<f32>)->vec3<f32> {
     return r.rgb+(1.0-r.a)*base;
 }
 fn bed_clearance(p:vec3<f32>)->f32 {
-    return clamp(p.y-terrain(p.xz).x,0.12,10.0);
+    return clamp(p.y-riverbed(p.xz).x,0.12,10.0);
 }
 fn water_depth(p:vec3<f32>)->f32 {
     let cell=vec3<f32>(floor(p.x-0.5)+0.5,p.y,floor(p.z-0.5)+0.5);
@@ -131,9 +144,14 @@ fn environment(o:vec3<f32>,dir:vec3<f32>,light:vec3<f32>,sky:vec3<f32>,t:f32)->v
     for (var i=0;i<19;i=i+1) {
         if i>=steps {break;}
         let point=o+d*dir;
-        let a=terrain(point.xz);
-        if a.x== -512.0 {break;}
-        if a.x>point.y+0.08 && a.x>o.y+0.045 {
+        let retained=terrain(point.xz);
+        if retained.x== -512.0 {break;}
+        let overhead=retained.w<0.0;
+        var a=retained;
+        if overhead {a=vec4<f32>(retained.xy,covered_light(retained));}
+        // A low grazing ray can pass under the roof. Its top must not
+        // become a vertical wall at the water's edge.
+        if (!overhead || point.y>=a.x-1.12) && a.x>point.y+0.08 && a.x>o.y+0.045 {
             let tile=floor(vec2<f32>(point.x+point.z*0.17,point.y+point.z*0.41)*12.0);
             let grain_light=0.70+0.23*wave_hash(tile);
             let bounce=light*(0.29+0.71*a.z)+vec3<f32>(1.0,0.55,0.18)*a.w*a.w;
@@ -358,7 +376,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let depth=thickness/clarity;
     let biome=cove[1].xyz*cove[1].xyz;
     let light_through=sky_light_at(point,sun);
-    let bed=terrain(point.xz);
+    let bed=riverbed(point.xz);
     let warm=vec3<f32>(1.0,0.44,0.12)*bed.w*bed.w;
     let sunlit=clamp(dot(normal,sun),0.0,1.0)*light_through;
     let tint=mix(vec3<f32>(0.014,0.29,0.27),vec3<f32>(0.066,0.46,0.42),fresh);
@@ -380,7 +398,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let scattering=1.0-dot(transmittance,vec3<f32>(0.28,0.53,0.19));
     let bent=refract(-eye,normal,0.751);
     let spot=point.xz+bent.xz*min(5.0,thickness);
-    let ground=terrain(spot);
+    let ground=riverbed(spot);
     let bed_light=rgb(ground.y)*transmittance;
     let glow=select(0.0,0.54*sunlit+0.15,lip);
     let lit=silty*(0.52+0.54*sunlit)+vec3<f32>(0.027,0.47,0.43)*glow;
