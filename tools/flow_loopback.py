@@ -303,6 +303,11 @@ def main():
         help="dedicated boat load, restart, capsize and recovery test",
     )
     parser.add_argument(
+        "--driver-crest",
+        action="store_true",
+        help="with --boats and --showcase, test an occupied hull in a fixed shallow crest",
+    )
+    parser.add_argument(
         "--dam-boat",
         action="store_true",
         help="observe an unoccupied boat during the two-player showcase gate test",
@@ -345,6 +350,8 @@ def main():
         parser.error("--graphs needs --permissions on a disposable showcase")
     if args.permissions and not args.showcase:
         parser.error("--permissions requires --showcase")
+    if args.driver_crest and not (args.boats and args.showcase):
+        parser.error("--driver-crest requires --boats with a fresh --showcase")
     if args.resume_capsize and (not args.boats or args.showcase):
         parser.error("--resume-capsize requires --boats and replaces --showcase")
     if args.boats and (

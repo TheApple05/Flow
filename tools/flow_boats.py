@@ -246,7 +246,7 @@ def wave(c, gap):
         c.command("tick unfreeze")
 
 
-def load(c, g, out, folder):
+def prepare(c, g, out, flooding=True):
     watch(g)
     c.command("gamemode creative @s")
     c.command("tp @s 0.5 65 13")
@@ -261,7 +261,7 @@ def load(c, g, out, folder):
         "shoreeffect evaporation false",
         "shoreeffect currents false",
         "shoreeffect rocking true",
-        "shoreeffect flooding true",
+        "shoreeffect flooding true" if flooding else "shoreeffect flooding false",
         "shoreeffect sinking false",
         "shoreeffect capsize false",
     ):
@@ -269,16 +269,71 @@ def load(c, g, out, folder):
         c.call("wait", 3)
     c.call("wait", 110)
     out["start"] = status(c)
+
+
+def chest(c):
+    for i in range(4):
+        c.command(
+            f"item replace entity {BOAT} container.{i} with minecraft:iron_block 64"
+        )
+
+
+def driver_crest(c, g, out, folder):
+    """Reproduce the seated failure independently of where a capsize ends."""
+    prepare(c, g, out, flooding=False)
+    c.command("summon minecraft:oak_chest_boat 1.63306 62.85 11.62678")
+    c.call("wait", 6)
+    chest(c)
+    c.command(f"ride @s mount {BOAT}")
+    c.call("wait", 46)
+    out["before"] = hull(g)
+    trace = out["contact"] = [contact(c, g)]
+    require(
+        out["before"]["riders"] == 1 and out["before"]["water"] == 0
+        and out["before"]["cargo"] == 50 and 62.38 < trace[0]["pos"][1] < 62.8,
+        "failed to establish the dry, occupied berth",
+    )
+    out["gauge_before"] = feedback(g, "sample 1 63 11", "Flow gauge")
+    # 5/16 of a block across a disc. Drive the actual solver and let its
+    # projection reach the driver normally. No block edits or forced pose.
+    out["brush"] = feedback(g, "brush 1 63 11 4 add 1280", "Updated add")
+    for _ in range(9):
+        trace.append(contact(c, g))
+        c.call("wait", 4)
+    out["berth"] = follow(g, folder, "crest")
+    out["after"] = hull(g)
+    out["gauge_after"] = feedback(g, "sample 1 63 11", "Flow gauge")
+    out["balance"] = status(g)
+    require(
+        out["balance"]["stored"] == out["start"]["stored"] + 49 * 1280
+        and not out["balance"]["error"], "crest volume changed",
+    )
+    require(
+        out["after"]["riders"] == 1 and out["after"]["water"] == 0
+        and not out["after"]["inverted"]
+        and min(t["pos"][1] for t in trace) > 62.25,
+        "a shallow crest sank the dry, upright boat or ejected its passenger",
+    )
+    x, y, z = out["berth"]["Pos"]
+    g.command(f"tp @s {x + 1.1} {y + 1.5} {z + 1.5}")
+    g.call("wait", 9)
+    g.call("look-at", x, y + 0.25, z)
+    g.call("wait", 5)
+    g.call("screenshot", folder / "seat-above.png")
+    row(c, g, out, folder)
+    out["final"] = status(g)
+    require(out["final"]["stored"] == out["balance"]["stored"], "rowing changed storage")
+
+
+def load(c, g, out, folder):
+    prepare(c, g, out)
     c.command("summon minecraft:oak_chest_boat 0.5 63.15 11")
     c.call("wait", 36)
     c.call("look-at", 0.5, 63.2, 11)
     c.call("wait", 20)
     empty = out["empty"] = hull(c)
     out["onshore"] = [view(c), view(g)]
-    for i in range(4):
-        c.command(
-            f"item replace entity {BOAT} container.{i} with minecraft:iron_block 64"
-        )
+    chest(c)
     c.call("wait", 32)
     cargo = out["cargo"] = hull(g)
     require(
@@ -562,6 +617,8 @@ def exercise(args, report, instance, connected):
     directory = args.output / "session/world"
     report["world_sha256"] = install(args.showcase, directory)
     with instance(args, "boats", "server"), connected(args, "load") as (c, g):
+        if args.driver_crest:
+            return driver_crest(c, g, report, args.output)
         load(c, g, report, args.output)
     report["disk"] = read((directory / "horizon-mod-data/flow/shore.bin").read_bytes())
     require(
