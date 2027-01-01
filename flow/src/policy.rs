@@ -370,10 +370,18 @@ impl Simulation {
                 let kind = match *n {
                     0 => "ocean".into(),
                     cycle::SEEP => "groundwater".into(),
+                    code if let Some(dry) = cycle::dry_rate(code) => {
+                        let state = if r.effects & cycle::GROUNDWATER != 0 {
+                            "active"
+                        } else {
+                            "paused"
+                        };
+                        format!("{dry}/8 protected per step plus recharge ({state})")
+                    }
                     n => format!("{n}/8 maximum each step"),
                 };
                 Ok(format!(
-                    "Flow {p:?} {kind}. Adjust /flow rate or /flow remove"
+                    "Flow {p:?} {kind}. Adjust /flow rate, /flow recharge or /flow remove"
                 ))
             }
             "mode" => {
@@ -478,6 +486,11 @@ impl Simulation {
             r.sources = review.plan.proposals.clone();
         }
         r.effects = mode.mask(r.effects);
+        if r.effects & cycle::GROUNDWATER != 0 {
+            for rate in r.sources.values_mut() {
+                *rate = cycle::recharge(*rate).unwrap_or(*rate);
+            }
+        }
         Ok((mode, r))
     }
     pub fn apply_mode(&self, cmd: &CommandInvocation) -> ResultOf<(Mode, Option<Region>)> {
@@ -503,6 +516,18 @@ impl Simulation {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_recharge_feed_keeps_its_protected_rate_through_a_full_save() {
+        let mut r = Region::new([0; 3], [1; 3]).unwrap();
+        r.effects = cycle::GROUNDWATER;
+        r.sources.insert(r.min, cycle::recharge(3).unwrap());
+        let p = Policy {
+            mode: Mode::Realistic,
+            ..Default::default()
+        };
+        let bytes = p.encode(false, false, Some(&r));
+        assert_eq!(Simulation::decode(&bytes).unwrap().region, Some(r));
+    }
     #[test]
     fn a_saved_protection_cannot_be_dropped_or_extended_by_bad_lengths() {
         let p = Policy {

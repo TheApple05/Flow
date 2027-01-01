@@ -68,8 +68,11 @@ Operators with permission level 2 control water. Use a loaded area and include t
 2. If the site is a fountain, a farm or uncertain, run `/flow keep`. This leaves the site under Horizon's rules and excludes it from Flow selections. Review it with `/flow kept 1`. To relinquish a protection, use `/flow release <pos>` inside it. Up to 32 separate sites can be protected.
 3. For a reviewed, low-risk site, the same operator can run `/flow adopt balanced`. A changed site needs a new preview. Flow refuses automatic adoption when a source or build is uncertain. **Adopting Custom bypasses that precaution** and starts finite water without automatic feeds.
 4. Verify `/flow feed 1` and `/flow status`. Use `/flow rate <pos> <rate>` to set a spring to 1–8 eighths per four ticks, or `/flow remove <pos>` to cut off a supply. A regional `/flow ocean <pos>` can both supply and take back water. `/flow seep <pos>` draws on finite groundwater. The direct `/flow region <min> <max>` command in the gate exercise replaces the selection and clears local feeds. Reserve it for known fixtures.
+5. On builds with [seasonal springs](flow-proof/cove/supplies.md#seasonal-springs), try `/flow recharge <pos> 2`. It protects a dry supply of up to two eighths every four ticks. Enable `/flow effect groundwater true` to supplement it from the aquifer. Rain and snowmelt over exposed soil replenish the aquifer when those effects are on. Use `/flow rate <pos> 2` to switch back to a fixed supply before downgrading, and keep a pre-conversion backup.
 
 Use `/flow rules` to inspect the current policy. For an ordinary basin, run `/flow mode realistic`, read the effects and then `/flow apply realistic` to confirm. Substitute the same mode in both commands. The showcase has its own controls.
+
+On seasonal builds use `/flow weather` for [soil, runoff and heat controls](flow-proof/cove/supplies.md#rainfall-infiltration-and-heat). Try `/flow effect flooding true` and `/flow effect drought true` independently in a disposable basin. To stop either, repeat the command with `false`. Water already released stays in the world.
 
 | Mode | What changes |
 | --- | --- |

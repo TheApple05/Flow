@@ -38,7 +38,6 @@ pub struct Simulation {
     pub coast_out: u64,
     pub snow: u16,
     pub groundwater: u16,
-    pub precipitation: u64,
     pub skipped: u64,
     pub still: u8,
     pub slept: u64,
@@ -269,7 +268,7 @@ impl Simulation {
             self.skipped,
             self.snow,
             self.groundwater,
-            self.precipitation,
+            self.basin.balance.precipitation,
             self.slept,
             self.frost.frozen,
             self.reserve.units(),
@@ -317,7 +316,6 @@ impl Simulation {
             frost,
             snow,
             groundwater,
-            precipitation,
             still,
             slept,
             ticks,
@@ -597,6 +595,22 @@ impl Simulation {
                 }
             }
             replacement = Some(links);
+            self.basin.ground.clear();
+        }
+        if r.effects & (cycle::RAIN | cycle::SNOWMELT | cycle::GROUNDWATER | cycle::EVAPORATION)
+            != 0
+        {
+            cycle::survey(
+                h,
+                level,
+                r,
+                self.ticks,
+                &open,
+                &water,
+                &mut self.basin.ground,
+            );
+        } else {
+            self.basin.ground.clear();
         }
         let mut basin = if returning {
             self.basin.clone()
@@ -641,7 +655,7 @@ impl Simulation {
             self.ticks,
             &open,
             &mut water,
-            cycle::Exposure::Local,
+            &self.basin.ground,
         ) else {
             self.fault = true;
             return;
@@ -666,7 +680,6 @@ impl Simulation {
         {
             self.snow = exchange.snow;
             self.groundwater = exchange.groundwater;
-            self.precipitation += exchange.precipitation;
         }
         self.frost.frozen += iced;
         self.frost
@@ -686,9 +699,7 @@ impl Simulation {
         } else {
             self.basin.held = basin.held;
         }
-        if self.basin.open.is_empty() || self.ticks.is_multiple_of(100) {
-            self.basin.climate = cycle::climate(h, level, r);
-        }
+        self.basin.balance.record(exchange.balance);
         self.basin.open = open;
         if let Some(links) = replacement {
             self.basin.openings = links;
@@ -717,7 +728,7 @@ impl Simulation {
                 self.ticks,
                 &self.basin.open,
                 &mut water,
-                cycle::Exposure::Distant(self.basin.climate),
+                &self.basin.ground,
             ) else {
                 self.fault = true;
                 return;
@@ -729,7 +740,7 @@ impl Simulation {
             self.last = water;
             self.supplied += weather.supplied;
             self.returned += weather.returned;
-            self.precipitation += weather.precipitation;
+            self.basin.balance.record(weather.balance);
             self.snow = weather.snow;
             self.groundwater = weather.groundwater;
         }
