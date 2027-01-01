@@ -50,3 +50,15 @@ The [compatibility check](../../../tools/flow_client_only.py) used an unmodified
 | ![Guest with Flow rendering switched off](off.png) | ![Guest view of stock water after the gate opened](opening.png) |
 
 **Known defect.** In this build the sides are missing when looking through the invisible barrier. Turning Flow rendering off restores the host's appearance. The [newer boundary code](https://github.com/TheApple05/Flow/commit/66fa5ef0d723de2d3b003e9f25ee47860e4fa7bf) needs the same in-game test. This local test leaves internet servers and other mod policies unverified.
+
+## Extension test
+
+The [example mods](../../../flow-examples/README.md) ran alongside the gameplay package in one native client. The [installed versions](extensions.json) include the same Flow source digest as the two-player test. Use a new copy of the Cove. Run [this procedure](../../../tools/flow_addons.py) as its operator.
+
+* With writes disabled, Lockkeeper could read depth and composition. Both a pump and a ballast command were refused.
+* After opt-in, Lockkeeper moved 256 units and displaced 0.84681 blocks of water at 65% occupancy. Estuary processed 40 steps and proposed 1,562 changes by the time writes were disabled again. Its counters then stopped and the pump was refused.
+* Tideglass recorded 48 underwater samples after diving. The [sealed pool](addons.json) held 13,102,824 units at steps 195 and 308 with no budget error. The [standalone circuit](../recovery/README.md) uses Flow alone.
+
+![The three examples reporting permission changes, displacement and a dive](addons.png)
+
+This also shows two remaining visual defects in the first release. Bright lines outline the underside of the surface. Blue faces surround some submerged plants.

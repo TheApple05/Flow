@@ -1,21 +1,21 @@
 # Try Flow on a disposable world
 
-**Cascade Cove · 0.2.0-alpha.1 candidate** · [Build evidence](flow-proof/cove/README.md) · [Tested versions](flow-proof/cove/recovery/compatibility.md) · [Try the optional world](FLOW-SHOWCASE.md) · [Previous release and instructions](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3)
+**[Cascade Cove · 0.2.0-alpha.1 prerelease](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.1)** · [Build evidence](flow-proof/cove/README.md) · [Tested versions](flow-proof/cove/recovery/compatibility.md) · [Try the optional world](FLOW-SHOWCASE.md) · [Previous release and instructions](https://github.com/TheApple05/Flow/releases/tag/v0.1.0-alpha.3)
 
 Flow changes water in the Overworld. In an ordinary world you choose where physics starts. The optional Cascade Cove world starts with working water, two gates and a field guide. No showcase download is required for ordinary play.
 
 **Use a copy of your world.** Stop the game or server and back up the entire save first. A flood can outlast the mod. Normal Horizon water can refill a leak from outside a selection. Keep a separate copy from before each upgrade.
 
-**Performance warning.** Public alpha 3 measured 25.16% lower average FPS with a closed gate and 24.49% lower during opening in one uncapped Windows test. Even the control launcher build with an empty mod measured substantially below the stock executable in a light offscreen scene. See the [benchmark report](flow-proof/uncapped.md). Do not assume performance parity on any hardware.
+**Performance warning.** On one Windows PC the native package averaged 24.74% lower FPS with a closed gate and 22.66% lower during opening than the stock executable. In Cascade Cove the loss was 75.74% in clear weather and 71.33% in rain. Bright underwater outlines, blue faces around plants and [missing water sides at invisible barriers](flow-proof/cove/motion/README.md#guest-on-an-ordinary-host) remain visible. Use `/flowstyle off` for the stock surface. See the [matched comparisons](flow-proof/cove/timings/README.md). Performance on other hardware is unverified.
 
 ## Install
 
-Choose **one** build per instance. The main `Flow.hmod` is for Horizon's native launcher. If a release includes `Flow-Portable.zip`, it contains a different `Flow.hmod` for the stock WebAssembly loader. `Flow-Visuals.zip` is a separate client-only option for ordinary servers. All three use the same mod ID.
+Choose **one** build per instance. [Flow.hmod](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow.hmod) is for Horizon's native launcher. [Flow-Portable.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow-Portable.zip) contains a different `Flow.hmod` for the stock WebAssembly loader. [Flow-Visuals.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow-Visuals.zip) is a separate client-only option for ordinary servers. All three use the same mod ID.
 
 ### Native gameplay
 
 1. Use a separate Horizon 26.4.1 instance with [Windows SDK 66610a2](https://github.com/horizon-rust/horizon/releases/tag/sdk-66610a21ef0f07dd79a9c333f58d96a10c3b4186), the only build tested.
-2. Download the package, then compare `Get-FileHash .\Flow.hmod -Algorithm SHA256` against the release checksum. Review the contents. Native code runs with your account permissions. Copying an archive into the mods folder alone did not enable it in our launcher.
+2. Download the package, then compare `Get-FileHash .\Flow.hmod -Algorithm SHA256` against the [release checksum](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/SHA256SUMS.txt). Review the contents. Native code runs with your account permissions. Copying an archive into the mods folder alone did not enable it in our launcher.
 3. Use the [stock launcher](https://github.com/horizon-rust/horizon/blob/main/docs/modding/src/how-to/native-mods.md) with the extracted package. The following commands assume Python 3 and the launcher are on PATH. Use a new folder and instance. Start that instance after the build. Repeat for each player.
 
 ```powershell
@@ -29,7 +29,7 @@ horizon-launcher native-build FlowPackage --instance PublicFlow --version nightl
 
 ### Portable gameplay
 
-Use this option only when the release includes `Flow-Portable.zip` and lists your Horizon version. Check the ZIP against `SHA256SUMS.txt` first. Unzip it into a new folder and compare the inner `Flow.hmod` against `wasm.sha256` in `BUILD.json`. That hash differs from the native download.
+This build targets the same Windows nightly as the native version. Check the ZIP against `SHA256SUMS.txt` first. Unzip it into a new folder and compare the inner `Flow.hmod` against `wasm.sha256` in `BUILD.json`. That hash differs from the native download.
 
 In a separate, stopped stock instance, place the extracted `Flow.hmod` in `horizon-mods` inside its game folder. Enable the `flow` entry in the launcher. If you manage the folder manually, use a single `mod.flow:true` line in `horizon-mods.txt` alongside any other mod entries. Keep the native build and the portable build in separate instances. Check `/flowstyle status` after joining. Use a disposable world with commands enabled and try `/flow status` to check the server.
 
@@ -39,7 +39,7 @@ For an independent check, download the uploaded release assets into one empty fo
 
 ## Servers without Flow
 
-Use the matching `Flow-Visuals.zip` in a separate client instance for these servers. This is the client-only native package with a ZIP extension. It contains local shaders and style commands, with no solver or server commands. The two packages share an ID and cannot be combined. A stock Horizon server can reject the full gameplay package even with water simulation off. Other servers may have their own mod policies.
+Use the matching `Flow-Visuals.zip` in a separate client instance for these servers. This is the client-only native package with a ZIP extension. It contains local shaders and style commands, with no solver or server commands. Keep it separate from either gameplay build. A stock Horizon server can reject the full gameplay package even with water simulation off. Other servers may have their own mod policies.
 
 After verifying and reviewing the visuals package, use the same steps with a new instance.
 

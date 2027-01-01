@@ -2,6 +2,10 @@
 
 [Roadmap](../../FLOW-ROADMAP.md) · [World generator](../../tools/flow_cove.py) · [Water check](../../tools/flow_cove_run.py) · [Measurements](isolated-splash.json)
 
+## Play and compare
+
+[Install Cascade Cove](../../FLOW-SHOWCASE.md) · [Dam and waterfall movies, stereo levels, LAN and optional add-ons](motion/README.md) · [Gate and shore timings with raw samples](timings/README.md) · [Source and runtime](upstream.md) · [Release checks](review.md)
+
 ## Repaired packages
 
 The [launcher installations](recovery/launcher.json) match the [repair](https://github.com/TheApple05/Flow/tree/2676f816eb5a21794f4272f43737579490c6f505/flow). The [stock game replay and dedicated pair](recovery/README.md) passed. The spring supplied 1,817,790 units in 2,054 steps. Both players and the saved file agreed on 109,731 units in a tray above the sea. The two gates, rejoin, permissions, release of elevated water and a server restart ran on the packaged native client and server.

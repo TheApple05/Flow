@@ -1,0 +1,117 @@
+{
+  "ok": true,
+  "sealed": {
+    "step": 195,
+    "stored": 13102824,
+    "start": 13070336,
+    "feed": 123015,
+    "in": 1279064,
+    "out": 1369591,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 382,
+    "splashes": 1961,
+    "joined": 2274,
+    "impacts": 510,
+    "cells": 814,
+    "crest_mm": 616,
+    "writes": 6441,
+    "bytes": 861131,
+    "pushes": 330,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 29250,
+    "shelves": 0,
+    "perched": 0,
+    "impact_x_cm": 2031,
+    "impact_y_cm": -18,
+    "impact_z_cm": 883
+  },
+  "core": {
+    "tick": 197.0,
+    "depth": 3.037,
+    "surface": 63.037,
+    "head": 0.037,
+    "fresh": 0.0,
+    "sediment": 0.01,
+    "air": 0.0,
+    "rain": 0.0,
+    "thunder": 0.0
+  },
+  "gauge": {
+    "head": 0.021,
+    "depth": 3.021,
+    "fresh": 0.0
+  },
+  "chemistry": {
+    "celsius": 16.0,
+    "fresh": 0.0,
+    "minerals": 0.65,
+    "silt": 0.018,
+    "algae": 0.0,
+    "pollution": 0.0
+  },
+  "writes_denied": true,
+  "start": {
+    "steps": 0.0,
+    "proposed": 0.0
+  },
+  "pump": {
+    "moved": 256.0
+  },
+  "hull": {
+    "displaced": 0.84681,
+    "occupancy": 65.0
+  },
+  "active": {
+    "steps": 38.0,
+    "proposed": 1484.0
+  },
+  "stopped": {
+    "steps": 40.0,
+    "proposed": 1562.0
+  },
+  "above": {
+    "samples": 254.0,
+    "underwater": 0.0
+  },
+  "below": {
+    "samples": 302.0,
+    "underwater": 48.0
+  },
+  "after": {
+    "step": 308,
+    "stored": 13102824,
+    "start": 13070336,
+    "feed": 123015,
+    "in": 1279064,
+    "out": 1369591,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 7,
+    "splashes": 2516,
+    "joined": 3204,
+    "impacts": 695,
+    "cells": 823,
+    "crest_mm": 415,
+    "writes": 10123,
+    "bytes": 1267719,
+    "pushes": 427,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 29250,
+    "shelves": 0,
+    "perched": 0,
+    "impact_x_cm": 1430,
+    "impact_y_cm": -65,
+    "impact_z_cm": 874
+  }
+}
