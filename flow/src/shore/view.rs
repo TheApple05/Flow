@@ -768,6 +768,7 @@ struct Mesh {
 struct Material {
     optics: bool,
     depth_guard: bool,
+    builtin: bool,
     origin: [f64; 3],
     eye: [f64; 3],
     style: u8,
@@ -1435,12 +1436,21 @@ impl Mesh {
                 }
                 continue;
             }
-            // Pool surfaces use the same transmission as the sea. Only
-            // the overhanging lip of a breaking wave uses crest lighting.
+            // Negative local V is unused by the built-in pool material.
+            // Pass the sampled layer depth only when the eye is below
+            // the support. The in-water and external UV contracts stay
+            // unchanged. The packed time field allows V down to -8.
+            let below = mat.builtin && mat.optics && mat.eye[1] < mat.origin[1] + f64::from(y);
+            let film = |level: f32| -1. - 6. * (level - y as f32).clamp(0., 1.);
             let air = rim.map(|v| v.air * mat.foam);
             // Side faces extend below the exposed top and may still intersect the view.
             if !self.hidden(&top) {
                 let pigment = water_color(air, c.fresh, c.mud, c.velocity);
+                let uv = if below {
+                    top.map(|p| [p[0], film(p[1])])
+                } else {
+                    uv
+                };
                 self.quads.push(mat.packed(top, uv, 0, pigment));
             }
             for (edge, [dx, _]) in super::codec::Spill::DIR.into_iter().enumerate() {
@@ -1454,9 +1464,19 @@ impl Mesh {
                     continue;
                 }
                 let foam = [air[(edge + 1) % 4], air[edge]];
+                let side_uv = std::array::from_fn(|i| {
+                    let p = sides[i];
+                    // Both ends of a vertical edge have the same water column.
+                    let v = if below {
+                        film([b, a, a, b][i][1])
+                    } else {
+                        p[1] - y as f32
+                    };
+                    [if dx == 0 { p[0] } else { p[2] }, v]
+                });
                 self.quads.push(mat.packed(
                     sides,
-                    sides.map(|p| [if dx == 0 { p[0] } else { p[2] }, p[1] - y as f32]),
+                    side_uv,
                     0,
                     water_color(
                         [foam[0], foam[0], foam[1], foam[1]],
@@ -1918,6 +1938,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     let mat = Material {
         optics: enabled,
         depth_guard,
+        builtin: replacement.is_none(),
         origin: f.now.origin.map(f64::from),
         foam: optics.as_ref().map_or(1., |m| m.foam),
         lit_mist: f
@@ -2296,6 +2317,7 @@ mod tests {
         let mat = Material {
             optics: true,
             depth_guard: false,
+            builtin: true,
             origin: f.now.origin.map(f64::from),
             eye: [3., 70., 2.],
             style: 1,
@@ -2706,6 +2728,55 @@ mod tests {
             .map(|q| (q.corners, q.uv, q.color))
             .collect::<Vec<_>>();
         assert_eq!(actual, expected);
+    }
+
+    #[test]
+    fn looking_up_at_a_wet_branch_from_air_carries_the_actual_film_thickness() {
+        let (mut frame, mut mat) = water_scene();
+        frame.now.ledges.insert(
+            [6, 22, 10],
+            Sample {
+                height: 22.0625,
+                depth: 0.0625,
+                fresh: 1.,
+                ..Default::default()
+            },
+        );
+        let mut m = Mesh::default();
+        mat.flags = 15;
+        mat.storm = 1.;
+        mat.sun = 1.;
+        m.ledges(&frame, mat, 1., true);
+        assert_eq!(m.quads.len(), 5);
+        let y = |v: f32| v - ((v + 8.) / 64.).floor() * 64.;
+        let mut below = Vec::new();
+        for face in &m.quads {
+            below.push(face.corners);
+            for uv in face.uv {
+                assert_eq!(y(uv[1]), -1.375);
+                assert_eq!(((uv[1] + 8.) / 64.).floor(), 8191.);
+            }
+        }
+
+        // Looking down, sitting in the pool, disabling optics or
+        // substituting an external material keeps the old coordinate space.
+        for (eye, optics, builtin) in [
+            (87., true, true),
+            (85.02, true, true),
+            (70., false, true),
+            (70., true, false),
+        ] {
+            mat.eye[1] = eye;
+            mat.optics = optics;
+            mat.builtin = builtin;
+            m.quads.clear();
+            m.ledges(&frame, mat, 1., true);
+            assert_eq!(m.quads.len(), below.len());
+            for (face, expected) in m.quads.iter().zip(&below) {
+                assert_eq!(&face.corners, expected);
+                assert!(face.uv.iter().all(|uv| y(uv[1]) >= 0.));
+            }
+        }
     }
 
     #[test]

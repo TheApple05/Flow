@@ -233,6 +233,29 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let packed=vec4<u32>(round(vec4<f32>(age,info)*255.0));
     let air=vec4<f32>(packed>>vec4<u32>(3u))*(1.0/31.0);
     let sample=vec4<f32>(packed&vec4<u32>(7u));
+    // A ray from the air below a raised pool may pass through a cutout
+    // leaf or a gap in the support. It is entering water, not emerging
+    // from a deep ocean. The negative V range carries the local thickness
+    // of the liquid, independent of the distance to the next opaque cliff.
+    if kind==0u && local.y< -0.5 {
+        let film=clamp((-local.y-1.0)*(1.0/6.0),0.0,1.0);
+        let along=min(depth,film/max(0.19,-face.y));
+        let cosine=clamp(abs(dot(geom,face)),0.0,1.0);
+        let reflectance=0.021+0.979*pow(1.0-cosine,5.0);
+        let mud=select(0.0,sample.y/7.0,(effects&4u)!=0u);
+        let tint=mix(vec3<f32>(0.034,0.090,0.117),vec3<f32>(0.080,0.164,0.119),sample.x/7.0);
+        let liquid=mix(tint,vec3<f32>(0.17,0.105,0.046),mud);
+        let ray=reflect(-face,geom);
+        let sparkle=noon*pow(max(0.0,dot(ray,sun)),94.0)*(1.0-storm);
+        let scatter=1.0-exp(-along*(0.42+0.63*mud)/optical_scale);
+        let film_light=specular_scale*(0.27*reflectance+0.6*sparkle);
+        let bubbles=select(0.0,0.25*dot(air,vec4<f32>(1.0)),(effects&1u)!=0u);
+        let layer=mix(liquid,vec3<f32>(0.69,0.82,0.84),bubbles)*light;
+        let attenuate=1.0-exp(-along*5.8);
+        let alpha=clamp(0.78*scatter+attenuate*(0.11+film_light+0.76*bubbles),0.0,0.97);
+        let gleam=vec3<f32>(0.73,0.82,0.86)*film_light*light;
+        return PipelineSurface(vec4<f32>(layer+gleam,select(1.0,alpha,(effects&8u)!=0u)),input.position);
+    }
     let a=fract(p);
     let velocity=sample.zw-vec2<f32>(3.0);
     let speed=select(min(1.0,length(velocity)*0.25),info.z,kind==4u);
