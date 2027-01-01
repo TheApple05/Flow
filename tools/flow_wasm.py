@@ -9,6 +9,7 @@ import hashlib
 import json
 import re
 import tomllib
+from io import BytesIO
 from pathlib import Path
 from zipfile import ZipFile
 
@@ -53,6 +54,8 @@ def verify(package, native, files):
         names = [*expected, "mod.wasm", "layouts.json", "uses.json"]
         if sorted(z.namelist()) != sorted(names):
             raise ValueError("Unexpected WebAssembly package entries")
+        if sum(entry.file_size for entry in z.infolist()) > 64 * 1024 * 1024:
+            raise ValueError("WebAssembly package exceeds the release review limit")
         manifest = tomllib.loads(z.read("horizon-mod.toml").decode())
         wasm = manifest.pop("wasm")
         if manifest != tomllib.loads(expected.pop("horizon-mod.toml").decode()):
@@ -76,6 +79,22 @@ def verify(package, native, files):
         ):
             raise ValueError("The native and WebAssembly interfaces differ")
     return wasm
+
+
+def receipt(data, native, files):
+    """Bind the exact directly loadable mod to the same source and native API."""
+    module = verify(BytesIO(data), native, files)
+    return {"sha256": hashlib.sha256(data).hexdigest(), **module}
+
+
+def portable(folder, native, files):
+    with ZipFile(folder / "Flow-Portable.zip") as z:
+        if (
+            z.namelist() != ["Flow.hmod"]
+            or z.getinfo("Flow.hmod").file_size > 64 * 1024**2
+        ):
+            raise ValueError("Expected one portable Flow.hmod")
+        return receipt(z.read("Flow.hmod"), native, files)
 
 
 def main():

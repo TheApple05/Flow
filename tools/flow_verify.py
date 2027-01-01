@@ -12,6 +12,7 @@ import tomllib
 from pathlib import Path
 from zipfile import ZipFile
 
+import flow_wasm
 from flow_bundle import checked_world, git, revision_files, unique, verify
 from flow_visuals import client_files
 
@@ -23,7 +24,7 @@ REQUIRED = GUIDES | {
     "BUILD.json",
     "CascadeCove.zip",
 }
-CLIPS = {"Flow-dam.mp4", "Flow-Cascade-Cove.mp4"}
+OPTIONAL = {"Flow-dam.mp4", "Flow-Cascade-Cove.mp4", "Flow-Portable.zip"}
 
 
 def checksums(folder):
@@ -31,7 +32,7 @@ def checksums(folder):
     expected = {}
     for line in listing.read_text(encoding="ascii").splitlines():
         match = re.fullmatch(r"([0-9a-f]{64})  ([A-Za-z0-9.-]+)", line)
-        if not match or match[2] in expected or match[2] not in REQUIRED | CLIPS:
+        if not match or match[2] in expected or match[2] not in REQUIRED | OPTIONAL:
             raise ValueError(f"unexpected checksum line {line!r}")
         expected[match[2]] = match[1]
     if missing := REQUIRED - expected.keys():
@@ -76,13 +77,16 @@ def audit(folder, revision):
     world = checked_world(folder / "CascadeCove.zip", commit)
     mod = tomllib.loads(sources["horizon-mod.toml"].decode())
     receipt = json.loads((folder / "BUILD.json").read_bytes(), object_pairs_hook=unique)
-    if receipt != {
+    verified = {
         "source": commit,
         "version": mod["version"],
         "native": mod["native"],
         "layouts": layouts,
         "showcase_sha256": world,
-    }:
+    }
+    if "Flow-Portable.zip" in expected:
+        verified["wasm"] = flow_wasm.portable(folder, folder / "Flow.hmod", sources)
+    if receipt != verified:
         raise ValueError("receipt differs from the tested build or Git")
     return {
         "source": commit,
