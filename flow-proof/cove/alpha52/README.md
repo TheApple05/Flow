@@ -88,3 +88,20 @@ The first empty-hand click righted the boat. The next seated the player at a mea
 The same installed alpha.52 pair finished the full capsize and recovery at a different berth. The boat settled near (1.365, 62.523, 14.469) with one rider. All seven observations found no water block at the rail's Y of 63 in the driver's copy of the world. The middle cell at Y 62 held six eighths. Eight neighbors held eight each. Forward and right input moved the boat 5.175 blocks and turned it 59.377 degrees with the rider aboard. The balance after two waves was 13,566,495 units with zero error.
 
 The earlier failed recovery was near Z 11.63. Its driver's water blocks were not recorded. The difference between the runs leaves the sinking problem open. The new `--driver-crest` check places a loaded boat at that earlier berth and adds a measured disc of water through Flow. Compare the same input before and after a change. Each observation reads the server position then the driver's local blocks. They are close in time but not atomic.
+
+## A measured pulse near the ledge
+
+[Trace](driver-crest.json) · [After the pulse](driver-crest.png) · [Test code](https://github.com/TheApple05/Flow/blob/bff71a9bb9c75855761f23baa686ab35dd7229f3/tools/flow_boats.py#L271-L329)
+
+**The control failed with zero balance error.** Launch `tools/flow_loopback.py` with `--boats --driver-crest --showcase CascadeCove.zip` and the same isolated server and two clients. This shorter check tests driving only. It uses a command to seat the test player. The separate capsize run uses ordinary clicks to right and board the boat.
+
+On a fresh Cove, the half-loaded hull started near (1.633, 62.85, 11.627). The brush added 1,280 units to each of 49 columns. Water in the ledger rose from 13,141,137 to 13,203,857 units. The boat moved even with Flow currents disabled. The driver gave no steering input during these readings.
+
+| Sample | Boat X | Boat Y | Boat Z | Driver's view of the surface |
+| ---: | ---: | ---: | ---: | --- |
+| Before the pulse | 1.372 | 62.520 | 10.663 | No water block at Y 63 |
+| Fourth after | 0.007 | 62.477 | 9.688 | Three cells with 6 eighths and one with 8 at Y 62 |
+| Fifth after | −0.293 | 62.000 | 9.688 | Same four levels, highest contact 0.326 above the rail |
+| Last | −0.312 | 62.000 | 9.688 | Rail still submerged |
+
+The final operator reading had zero riders, an empty bilge and one degree of roll. No sampled column contained water at Y 63. The fall therefore cannot be attributed to a measured crest in the upper layer. A change of support at the ledge and transient water between samples are both possible. The two clients are sampled sequentially. Repeat that identical input on the candidate and check the whole recorded path, the passenger and the ledger.
