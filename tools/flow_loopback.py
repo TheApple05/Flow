@@ -293,6 +293,11 @@ def main():
         action="store_true",
         help="dedicated boat load, restart, capsize and recovery test",
     )
+    parser.add_argument(
+        "--resume-capsize",
+        type=lambda p: Path(p).resolve(),
+        help="with --boats, retest both clicks on a copy of a stopped --boats output",
+    )
     parser.add_argument("--panel", action="store_true", help="check operator shore edits with --permissions")
     parser.add_argument(
         "--graphs",
@@ -324,9 +329,14 @@ def main():
         parser.error("--graphs needs --permissions on a disposable showcase")
     if args.permissions and not args.showcase:
         parser.error("--permissions requires --showcase")
-    if args.boats and (not args.showcase or args.lan or args.permissions):
-        parser.error("--boats requires a dedicated showcase without --permissions")
+    if args.resume_capsize and (not args.boats or args.showcase):
+        parser.error("--resume-capsize requires --boats and replaces --showcase")
+    if args.boats and (
+        not (args.showcase or args.resume_capsize) or args.lan or args.permissions
+    ):
+        parser.error("--boats requires a dedicated showcase or a stopped capsize trial")
     report = prepare(args)
+    report["ok"] = False
     try:
         if args.lan:
             lan(args, report)

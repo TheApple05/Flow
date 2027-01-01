@@ -4,8 +4,10 @@ Use --boats with flow_loopback.py and a disposable packaged Cove. This
 test requires a dedicated server and two local operators.
 """
 
+import json
 import math
 import re
+import shutil
 
 from flow_basin import require
 from flow_cove_run import status
@@ -59,9 +61,9 @@ def photo(g, folder, label):
     g.call("screenshot", folder / (label + ".png"))
 
 
-def motion(c):
+def motion(c, fields=("Pos", "Motion", "Rotation")):
     row = {}
-    for field in ("Pos", "Motion", "Rotation"):
+    for field in fields:
         marker = c.call("events", "--limit", 1)["last"]
         c.command(f"data get entity {BOAT} {field}")
         c.call("wait", 4)
@@ -95,7 +97,7 @@ def broadside(entity):
     choices = []
     for u in range(math.floor(x) - 3, math.floor(x) + 4):
         for v in range(math.floor(z) - 3, math.floor(z) + 4):
-            def hit(q):
+            def hit(q, u=u, v=v):
                 return (q[0] - u) ** 2 + (q[1] - v) ** 2 <= 4
 
             if all(map(hit, wet)):
@@ -252,31 +254,38 @@ def follow(g, folder, name):
     return target
 
 
-def rescue(c, g, out, folder):
-    # Check both the view and the click on the real hull. The stock agent's
-    # entity search lists mobs, items and experience orbs, not boats.
-    c.command("item replace entity @s weapon.mainhand with air")
-    x, y, z = motion(g)["Pos"]
-    c.command(f"tp @s {x} {y + .05} {z + 1.75}")
+def click_hull(c, g, out, folder, name):
+    # The stock crosshair query only reports mobs and blocks. Sample the
+    # boat on the server. Wait until it has reached the surface before
+    # approaching, then aim again immediately before dispatching input.
+    trial = out[name] = {"approach": []}
+    for _ in range(10):
+        at = motion(g, ("Pos", "Motion"))
+        trial["approach"].append(at)
+        x, y, z = at["Pos"]
+        if y >= 62.25 and abs(at["Motion"][1]) < 0.055:
+            break
+        c.call("wait", 10)
+    else:
+        raise RuntimeError("the hull did not settle near the surface")
+    c.command(f"tp @s {x} {y + 0.05} {z + 1.75}")
     c.call("wait", 15)
-    target = motion(g)
-    x, y, z = target["Pos"]
-    c.call("look-at", x, y + .30, z)
-    c.call("wait", 4)
+    c.call("look-at", x, y + 0.30, z)
+    trial["held"] = c.call("inventory")["held"]
+    trial["view"] = view(c)
+    c.call("screenshot", folder / f"{name}-approach.png")
     state = c.call("state")
     eye = state["player"]["eye"]
-    distance = math.dist(eye, [x, y + .30, z])
-    trial = out["attempt"] = {
-        "berth": target,
-        "eye": eye,
-        "distance": distance,
-        "screen": state["screen"],
-        "swings": state["swings"],
-        "held": c.call("inventory")["held"],
-        "view": view(c),
-    }
-    require(distance < 3.1 and not trial["held"], f"reach or hand {trial}")
-    c.call("screenshot", folder / "empty-hand.png")
+    trial["berth"] = motion(g, ("Pos",))
+    x, y, z = trial["berth"]["Pos"]
+    trial.update(
+        eye=eye,
+        distance=math.dist(eye, [x, y + 0.30, z]),
+        screen=state["screen"],
+        swings=state["swings"],
+    )
+    require(trial["distance"] < 3.1 and not trial["held"], f"reach or hand {trial}")
+    c.call("look-at", x, y + 0.30, z)
     c.call("use-item")
     c.call("wait", 8)
     after = c.call("state")
@@ -286,7 +295,12 @@ def rescue(c, g, out, folder):
         "view": view(c),
         "response": hull(g),
     }
-    c.call("screenshot", folder / "after-click.png")
+    c.call("screenshot", folder / f"{name}-click.png")
+
+
+def rescue(c, g, out, folder):
+    c.command("item replace entity @s weapon.mainhand with air")
+    click_hull(c, g, out, folder, "attempt")
     c.call("wait", 77)
     up = out["righted"] = hull(g)
     out["after_attempt"] = follow(g, folder, "after-attempt")
@@ -294,6 +308,20 @@ def rescue(c, g, out, folder):
         not up["inverted"] and not up["recovery"] and abs(up["roll"]) < 34,
         "hull not recovered with an empty hand",
     )
+
+
+def board(c, g, out, folder):
+    click_hull(c, g, out, folder, "boarding")
+    c.call("wait", 12)
+    out["boarded"] = hull(g)
+    require(out["boarded"]["riders"] == 1, "recovered hull refused the passenger")
+    out["berth_restored"] = follow(g, folder, "righted")
+    c.call("wait", 50)
+    position = out["seated_position"] = follow(g, folder, "seated")["Pos"]
+    out["seated"] = hull(g)
+    x, _, z = map(math.floor, position)
+    out["waterline"] = feedback(g, f"sample {x} 63 {z}", "Flow gauge")
+    require(out["seated"]["riders"] == 1, "passenger lost after boarding")
 
 
 def recovery(c, g, out, folder):
@@ -354,10 +382,7 @@ def recovery(c, g, out, folder):
     c.call("wait", 10)
     require(hull(g)["riders"] == 0, "inverted hull accepted a passenger")
     rescue(c, g, out, folder)
-    c.command(f"ride @s mount {BOAT}")
-    c.call("wait", 12)
-    require(hull(g)["riders"] == 1, "recovered hull refused the passenger")
-    out["berth_restored"] = follow(g, folder, "righted")
+    board(c, g, out, folder)
     out["final"] = status(g)
     require(
         out["final"]["stored"] == out["disk"]["stored"] + out["fast"]["added"],
@@ -365,7 +390,57 @@ def recovery(c, g, out, folder):
     )
 
 
+def resume(args, report, instance, connected):
+    """Finish the two click checks from a stopped local --boats trial."""
+    old = args.resume_capsize
+    original = old / "session/world"
+    previous = json.loads((old / "results.json").read_bytes())
+    require(
+        previous["horizon"] == report["horizon"]
+        and previous["mod_source"] == report["mod_source"]
+        and previous["overturned"]["inverted"]
+        and original.resolve() not in args.output.parents,
+        "need a stopped capsize on this build and a separate output",
+    )
+    total = previous["disk"]["stored"] + previous["fast"]["added"]
+    directory = args.output / "session/world"
+    shutil.copytree(original, directory)
+    report["world_sha256"] = previous["world_sha256"]
+    report["start"] = read((directory / "horizon-mod-data/flow/shore.bin").read_bytes())
+    require(report["start"]["stored"] == total, "saved balance after capsize")
+    with instance(args, "reopen", "server"), connected(args, "clicks") as (c, g):
+        watch(g)
+        c.command("gamemode creative @s")
+        c.command("tp @s 0.5 64 13")
+        c.call("wait", 45)
+        report["before"] = hull(g)
+        report["berth_inverted"] = follow(g, args.output, "inverted")
+        # The model is requested only when the boat enters a client's
+        # frustum. A reopened save has no common starting camera.
+        x, y, z = report["berth_inverted"]["Pos"]
+        c.call("look-at", x, y + 0.30, z)
+        c.call("wait", 18)
+        report["inverted_views"] = [view(c), view(g)]
+        require(
+            report["before"]["inverted"]
+            and all(
+                abs(v["roll"]) >= 165 and not v["boarding"]
+                for v in report["inverted_views"]
+            ),
+            "overturned boat did not survive the restart",
+        )
+        rescue(c, g, report, args.output)
+        board(c, g, report, args.output)
+        require(report["boarded"]["cargo"] == previous["cargo"]["cargo"], "lost cargo")
+        report["final"] = status(g)
+        require(
+            report["final"]["stored"] == total, "recovery changed the water balance"
+        )
+
+
 def exercise(args, report, instance, connected):
+    if args.resume_capsize:
+        return resume(args, report, instance, connected)
     directory = args.output / "session/world"
     report["world_sha256"] = install(args.showcase, directory)
     with instance(args, "boats", "server"), connected(args, "load") as (c, g):

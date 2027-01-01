@@ -1,15 +1,15 @@
 # Cascade Cove
 
-[Flow](Flow.md) · [Install the mod](FLOW-GUIDE.md) · [What we verified](flow-proof/cove/README.md) · [Roadmap](FLOW-ROADMAP.md)
+[Flow](Flow.md) · [Install the mod](FLOW-GUIDE.md) · [What we verified](flow-proof/cove/alpha50/README.md) · [Roadmap](FLOW-ROADMAP.md)
 
 Follow the river over a 112-block fall. You can swim behind the water, change its path or travel to the reservoir and open the gates above the village. The showcase is optional. Keep it separate from worlds you care about.
 
 ## Open the world
 
-1. Use a matching client and server. For public play install [0.2.0-alpha.1](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.1). This branch targets **0.2.0-alpha.4** and still uses the original fresh world archive. Use a separate copy for each build. Client-only Visuals cannot run the showcase.
-2. With the game stopped, extract [CascadeCove.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/CascadeCove.zip) into the instance's `saves` folder. Check that the path ends in `saves/CascadeCove/level.dat`. Keep the `horizon-mod-data` folder inside that same save. Give an existing copy a different name first.
+1. Install [Flow 0.2.0-alpha.50](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.50) in its own instance. Use the full gameplay package on matching clients and servers. Flow Visuals alone cannot run the showcase.
+2. With the game stopped, extract [CascadeCove.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/CascadeCove.zip) into the instance's `saves` folder. Check that the path ends in `saves/CascadeCove/level.dat`. Keep the `horizon-mod-data` folder inside that same save. Give an existing copy a different name first.
 3. Load Cascade Cove in singleplayer. In multiplayer the server needs the world and every participant needs the matching gameplay mod. Use operator permissions for the experiment controls.
-4. Open chat and enter `/flowmenu`. Choose **Explore** to start on the deck. The first water takes several seconds to fall from the lip. Use **Travel** to look around in Spectator. Return with **Back to deck**.
+4. Open chat and enter `/flowmenu`. Choose **Explore** to start on the deck. The first water takes several seconds to fall from the lip. Use **Travel** to look around in Spectator. Return with **Back to deck**. To see how each style treats the same water, use **Options → Mods → Flow → Config** or cycle through `/flowstyle realistic`, `/flowstyle voxel` and `/flowstyle smooth` without moving.
 
 To generate a fresh archive from this source checkout, use Python 3.11 or later with NumPy and nbtlib installed. Run `python tools/flow_showcase.py --package CascadeCove.zip` from the project root. Use a new filename. This builds the showcase from ordinary blocks without copying any player save. The [world receipt](flow-proof/cove/world.json) identifies the exact archive used in testing.
 
@@ -59,3 +59,9 @@ Use a fresh showcase and run `/flow physics`. Leave the feed open. Compare `/flo
 | `frequency` | 0–24 opportunities per 24,000 shore steps in wet, stormy open water | 0 |
 
 Try `/flow event vortex 0 63 11 8 95 160` for an eight-block whirlpool at 95% strength for 160 ticks. Substitute `crest`, `surge`, `drawdown` or `blast` for other wave patterns. Use radius 1–32, strength 1–250 and duration 1–1,200. A new command replaces the previous forcing. `/flow calm` ends that event and lets existing waves decay. Natural events start disabled. `/flow shoreeffect blast false` disables the water response to submerged explosions. The normal effects of explosives remain. See the [measured tank tests](flow-proof/cove/forcing.md).
+
+### Split the waterfall in two
+
+On a fresh test copy in Spectator mode, use `/flowstyle realistic`. Fly to (6.5, 126, 7.5) and face the water at (−0.5, 126.5, −7). With operator permissions run `/fill -5 125 -10 -1 125 -2 gold_block keep`. Wait for the new shelf to catch one side of the fall. Look down from the ledge and then fly to (6.5, 65, 7.5). Watch where the other stream lands.
+
+To remove just this test shelf in the fresh world, run `/fill -5 125 -10 -1 125 -2 air replace gold_block`. Give the stream time to reach the lower pool. Check `/flow surf` for a rising step count and zero error. Do the experiment away from player builds.

@@ -160,3 +160,17 @@ Only the appearance changes on that connection. The guest does not control a Flo
 The [fresh dedicated run](boat-wave.json) **failed the empty-hand recovery step**. Draft measured 189 mm at first, 233 mm with four stacks of iron blocks and 281 mm with the player aboard. Floodwater also increased between readings. The slower pulse added 212,992 units over four six-step intervals with capsize disabled. The server saved 3,072 units in the boat. The same amount survived restart. Bailing preserved all 13,586,056 units. The hull then rose from Y 60.01 to Y 62.70 without a rider.
 
 After enabling capsize, the second pulse added the same 212,992 units in four consecutive steps. The passenger was ejected, both clients saw 180° roll and the game refused boarding. The boat was still rising at 0.131 blocks per tick when the test aimed. Between the Y 61.89 reading and the click, the keel passed above the crosshair. No arm swing was recorded. The hull remained inverted. This differs from the [earlier successful click](#recovering-the-stranded-boat) on an already settled boat. The two waves also used different effect switches, so the result cannot isolate the impact of pulse spacing.
+
+## Two clicks after restarting the boat test
+
+| [After restart](reopened-inverted.png) | [First click](upright-fresh.png) | [Second click](seated.png) |
+| --- | --- | --- |
+| ![The keel points up after the dedicated world reloads](reopened-inverted.png) | ![The chest faces up after the first click](upright-fresh.png) | ![The player is aboard but the sides disappear into the water](seated.png) |
+
+The [two players](reboard.json) rejoined a copy of the stopped [fresh capsize run](boat-wave.json). Both saw 180° roll, with boarding disabled. The first attempt to set up this replay stopped before either click because the pilot faced away from the hull. The [test](../../../tools/flow_boats.py) now turns both players toward the boat, waits for it to surface and aims at its latest position. It uses commands to position the players and ordinary empty-hand use for both clicks.
+
+The arm swung once from 1.63 blocks away. The pilot saw 88° partway through the turn and the server reported 4° after it settled. The next swing from 1.64 blocks boarded one passenger. The chest retained 50% cargo and no water. Both the live reading and the [stopped save](reboard-save.json) held 13,799,048 water units.
+
+**Recovery passed. The seated waterline failed visual inspection.** The passenger stayed seated. The boat's base was at Y 62.523, with a requested draft of 255 mm. A subsequent gauge sample in its column returned Y 63.245. The readings came from different ticks and the surface includes displaced water. The side of the hull is visibly submerged. This also happens with ordinary boarding, without using `/ride`.
+
+To repeat only the restart, pass `--boats --resume-capsize PREVIOUS_OUTPUT` to [flow_loopback.py](../../../tools/flow_loopback.py) with a new output directory, matching dedicated server and client, and the same test configuration. The previous local run must have saved the inverted boat. The tool checks its build identities and water balance and runs on a copy. The private test server files are excluded from the release.
