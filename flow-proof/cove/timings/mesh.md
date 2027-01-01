@@ -1,0 +1,17 @@
+# CPU time to rebuild the moving water
+
+[Before](https://github.com/TheApple05/Flow/commit/5e7f0268fb61f147d1d72adeaf8a6b66ed0d78bf) · [Reuse shared edges and corners](https://github.com/TheApple05/Flow/commit/83a55620e84aff194b4efcd187b4b2ccd7955b07) · [Five paired runs](mesh.json)
+
+The optimized mesh builder took **36–48% less CPU time** on three fixed pairs of snapshots from Cascade Cove. The same release compiler and stock `66610a2` SDK built both test executables with optimization level 3 and two code generation units. On the Windows test machine I alternated the two executables on a quiet PC with one test thread. The benchmark uses a monotonic elapsed timer around 512 assemblies. This includes only the CPU mesh work. Gameplay FPS, GPU time, server ticks and the later camera culling change need their own measurements.
+
+| Solver step | Scene | Before, µs | After, µs | Mean paired change ± 95% half-width | Checked quads |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 225 | Shelf placed | 390.3 | 204.2 | −47.50% ± 4.43 pp | 97,657 |
+| 408 | Diverted flow | 444.3 | 283.3 | −36.21% ± 6.32 pp | 120,870 |
+| 480 | Shelf removed | 445.8 | 236.1 | −46.73% ± 2.22 pp | 110,006 |
+
+[The fixture](https://github.com/TheApple05/Flow/blob/83a55620e84aff194b4efcd187b4b2ccd7955b07/flow/src/shore/view.rs) advances the solver 480 steps. The shelf occupies a box from step 225 through 410. Each step must balance water. At each sampling point, the fixture interpolates the previous and current snapshot at 17 fractions, in each of three styles. Across all ten invocations at that point the aggregate quad count and ordered geometry digest matched. The timed portion uses Smooth with optics enabled. The check does not compare fragment colors.
+
+Build both revisions using the same SDK as the [test instructions](../../../FLOW-GUIDE.md#rebuild). Run each optimized test binary with `--ignored --nocapture --test-threads 1 profile_water_mesh`. Use the same five pairs, switching order between rounds. In the raw data candidate 0 is the earlier code. For each step calculate `100 × (after / before − 1)` per pair and average those five changes. Multiply the sample standard deviation of the changes by `2.776445 / √5` for the 95% half-width in percentage points.
+
+The [native frame and tick trials](README.md) still miss Flow's performance target. The first public Cove build predates this change.
