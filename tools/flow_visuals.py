@@ -27,6 +27,7 @@ def client_files(files):
             raise ValueError("unrecognized gameplay fog dispatch")
         hooks = hooks.replace(delegated, "        surface::fog(e);")
     # Visuals never registers the gameplay mod's network protocol.
+    hooks = hooks.replace(" || shore::hulls::inspect(h, e)", "")
     hooks = "".join(
         line for line in hooks.splitlines(keepends=True)
         if "shore::" not in line and "integrations::" not in line

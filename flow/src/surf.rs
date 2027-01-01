@@ -98,6 +98,7 @@ pub struct Ledger {
 }
 #[derive(Clone)]
 pub struct Pool {
+    pub fleet: crate::craft::Fleet,
     pub tuning: crate::forcing::Tuning,
     pub cell: Vec<Column>,
     pub air: Vec<Drop>,
@@ -125,6 +126,7 @@ impl Pool {
     pub fn new(cell: Vec<Column>) -> Self {
         assert_eq!(cell.len(), N);
         Self {
+            fleet: Default::default(),
             tuning: Default::default(),
             flow: Ledger {
                 start: cell
@@ -153,6 +155,7 @@ impl Pool {
             .sum::<i64>()
             + self.air.iter().map(|d| i64::from(d.mass)).sum::<i64>()
             + self.perched()
+            + self.fleet.stored()
             + self.held.iter().map(|r| i64::from(r.1)).sum::<i64>()
     }
     /// An absent end means a deliberate external source or sink. A pump

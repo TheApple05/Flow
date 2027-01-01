@@ -9,6 +9,7 @@ mod bucket;
 mod catchment;
 mod coast;
 mod composition;
+mod craft;
 mod cycle;
 mod film;
 mod forces;
@@ -29,6 +30,7 @@ mod surface;
 mod surge;
 mod survey;
 mod terrain;
+mod vessel;
 mod wakes;
 mod world;
 use hydraulics::Pos;
@@ -339,6 +341,7 @@ impl FlowMod {
                     | "waves"
                     | "splash"
                     | "shoreeffect"
+                    | "hull"
                     | "physics"
                     | "tune"
                     | "event"
@@ -601,9 +604,10 @@ impl Hooks for FlowMod {
     ) {
         surface::commands(e);
         menu::commands(e);
+        shore::hulls::register(e);
     }
     fn command(&self, h: &mut dyn ClientHost, e: &mut CommandEvent<'_>) -> Flow {
-        if menu::open(h, e) {
+        if menu::open(h, e) || shore::hulls::inspect(h, e) {
             return Flow::Cancel;
         }
         surface::command(h, e)
@@ -664,6 +668,7 @@ impl Hooks for FlowMod {
             "flow surf",
             "flow phases",
             "flow shoreeffect <name:word> <enabled:boolean>",
+            "flow hull <pos:block_pos>",
             "flow physics",
             "flow tune <name:word> <value:integer>",
             "flow event <type:word> <pos:block_pos> <radius:integer> <strength:integer> <duration:integer>",
@@ -867,6 +872,60 @@ impl Hooks for FlowMod {
                 }
             }
         }
+    }
+    fn render_non_living_pre(
+        &self,
+        _: &dyn ClientHost,
+        e: &mut RenderNonLivingPreEvent<'_>,
+    ) -> Flow {
+        shore::hulls::draw(e)
+    }
+    fn entity_mount(&self, h: &mut dyn ServerHost, e: &mut EntityMountEvent<'_>) -> Flow {
+        if e.mounting
+            && (e.vehicle_kind.ends_with("_boat") || e.vehicle_kind.ends_with("_raft"))
+            && let Some(id) = h.entity(e.vehicle).and_then(|v| v.known_uuid(h))
+            && self.simulation.try_lock().is_ok_and(|s| {
+                !s.paused
+                    && !s.fault
+                    && s.shore.as_ref().is_some_and(|a| {
+                        a.active() && a.effects & forces::BOATS != 0 && a.pool.fleet.inverted(id)
+                    })
+            })
+        {
+            return Flow::Cancel;
+        }
+        Flow::Continue
+    }
+    fn entity_interact(
+        &self,
+        host: HostSide<'_>,
+        e: &mut EntityInteractEvent<'_>,
+    ) -> Option<InteractionResult> {
+        if e.hand != Hand::Main
+            || e.stack.is_some()
+            || !(e.kind.ends_with("_boat") || e.kind.ends_with("_raft"))
+        {
+            return None;
+        }
+        let net = u32::try_from(e.entity).ok()?;
+        let HostSide::Server(h) = host else {
+            return shore::hulls::recovering(net).then_some(InteractionResult::Success);
+        };
+        let key = h.entity(net)?.known_uuid(h)?;
+        let mut sim = self.simulation.try_lock().ok()?;
+        if sim.fault || sim.paused {
+            return None;
+        }
+        let a = sim.shore.as_mut()?;
+        if !a.active() || a.effects & forces::BOATS == 0 {
+            return None;
+        }
+        let t = &mut a.pool.fleet.boats.get_mut(&key)?.trim;
+        if !t.inverted {
+            return None;
+        }
+        t.right();
+        Some(InteractionResult::Success)
     }
     fn fill_bucket(&self, h: &mut dyn ServerHost, e: &mut FillBucketEvent<'_>) -> Flow {
         if e.cancelled {
