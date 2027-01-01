@@ -13,6 +13,116 @@ static KEYS: OnceLock<Keys> = OnceLock::new();
 struct Keys {
     water: BlockKey,
     air: [BlockKey; 3],
+    seagrass: BlockKey,
+    tall: BlockKey,
+    kelp: BlockKey,
+    stem: BlockKey,
+    bubbles: BlockKey,
+}
+
+static UPPER: OnceLock<BlockState> = OnceLock::new();
+
+impl Keys {
+    #[inline]
+    fn wet(self, b: BlockKey) -> bool {
+        b == self.water
+            || b == self.seagrass
+            || b == self.tall
+            || b == self.stem
+            || b == self.kelp
+            || b == self.bubbles
+    }
+
+    fn vegetation(
+        self,
+        level: &dyn BlockAndTintGetter,
+        state: BlockState,
+        [x, y, z]: [i32; 3],
+    ) -> Option<Frond> {
+        let b = state.block();
+        if b == self.seagrass {
+            Some(Frond::Grass)
+        } else if b == self.stem {
+            Some(Frond::Stem)
+        } else if b == self.kelp {
+            Some(Frond::Kelp)
+        } else if b == self.tall {
+            let upper = UPPER.get().map_or_else(
+                || level.block_state([x, y - 1, z]).block() == self.tall,
+                |s| *s == state,
+            );
+            Some(if upper { Frond::Top } else { Frond::Base })
+        } else {
+            None
+        }
+    }
+}
+
+/// Hidden water in a stock section counts as air to its neighbours. Mask
+/// the fluid in these plant blocks as well and put their cutouts back in
+/// the same section, including plants below the dynamic shore.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Frond {
+    Grass,
+    Base,
+    Top,
+    Kelp,
+    Stem,
+}
+impl Frond {
+    fn sprite(self) -> &'static str {
+        match self {
+            Self::Grass => "minecraft:block/seagrass",
+            Self::Base => "minecraft:block/tall_seagrass_bottom",
+            Self::Top => "minecraft:block/tall_seagrass_top",
+            Self::Kelp => "minecraft:block/kelp",
+            Self::Stem => "minecraft:block/kelp_plant",
+        }
+    }
+
+    fn emit(
+        self,
+        [x, y, z]: [f32; 3],
+        light: [u8; 2],
+        mut add: impl FnMut(SectionQuad) -> bool,
+    ) -> bool {
+        // The four seagrass planes form an open clump. Kelp crosses at
+        // the centre. Use both windings so the leaves survive a dive.
+        const CLUMP: [[f32; 4]; 4] = [
+            [0., 0.25, 1., 0.25],
+            [1., 0.75, 0., 0.75],
+            [0.25, 1., 0.25, 0.],
+            [0.75, 0., 0.75, 1.],
+        ];
+        const CROSS: [[f32; 4]; 2] = [[0.05, 0.05, 0.95, 0.95], [0.95, 0.05, 0.05, 0.95]];
+        let planes: &[_] = match self {
+            Self::Kelp | Self::Stem => &CROSS,
+            _ => &CLUMP,
+        };
+        for &[a, b, c, d] in planes {
+            let mut quad = SectionQuad {
+                positions: [
+                    [x + a, y, z + b],
+                    [x + c, y, z + d],
+                    [x + c, y + 1., z + d],
+                    [x + a, y + 1., z + b],
+                ],
+                uvs: [[0., 1.], [1., 1.], [1., 0.], [0., 0.]],
+                color: u32::MAX,
+                light,
+                translucent: false,
+            };
+            if !add(quad) {
+                return false;
+            }
+            quad.positions.reverse();
+            quad.uvs.reverse();
+            if !add(quad) {
+                return false;
+            }
+        }
+        true
+    }
 }
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Area {
@@ -43,8 +153,17 @@ impl Area {
 struct Water;
 #[mod_api::horizon_part]
 impl BlockPart for Water {
-    fn block_render_visibility(&self, _: &dyn ClientHost, e: &mut BlockRenderVisibilityEvent) {
+    fn block_render_visibility(&self, host: &dyn ClientHost, e: &mut BlockRenderVisibilityEvent) {
         if ACTIVE.load(Ordering::Acquire) {
+            if KEYS.get().is_some_and(|k| k.tall == e.state.block())
+                && e.state
+                    .property(&host.block_states(), "half")
+                    .ok()
+                    .flatten()
+                    == Some("upper")
+            {
+                let _ = UPPER.set(e.state);
+            }
             e.hidden = true;
         }
     }
@@ -53,8 +172,26 @@ pub fn register(r: &mut dyn Registrar) {
     let water = r.block_key("minecraft:water");
     let air =
         ["minecraft:air", "minecraft:cave_air", "minecraft:void_air"].map(|id| r.block_key(id));
-    let _ = KEYS.set(Keys { water, air });
-    r.block_part(water, Water);
+    let keys = Keys {
+        water,
+        air,
+        seagrass: r.block_key("minecraft:seagrass"),
+        tall: r.block_key("minecraft:tall_seagrass"),
+        kelp: r.block_key("minecraft:kelp"),
+        stem: r.block_key("minecraft:kelp_plant"),
+        bubbles: r.block_key("minecraft:bubble_column"),
+    };
+    let _ = KEYS.set(keys);
+    for key in [
+        water,
+        keys.seagrass,
+        keys.tall,
+        keys.kelp,
+        keys.stem,
+        keys.bubbles,
+    ] {
+        r.block_part(key, Water);
+    }
 }
 pub fn geometry(e: &mut AddSectionGeometryEvent<'_>) {
     e.renderers.register(Arc::new(Water));
@@ -87,7 +224,7 @@ pub fn sync(host: &mut dyn ClientHost, enabled: bool, next: Option<Area>) {
 
 const SIDES: [[i32; 2]; 4] = [[-1, 0], [0, 1], [1, 0], [0, -1]];
 fn height(level: &dyn BlockAndTintGetter, keys: Keys, [x, y, z]: [i32; 3]) -> f32 {
-    if level.block_state([x, y + 1, z]).block() == keys.water {
+    if keys.wet(level.block_state([x, y + 1, z]).block()) {
         return 1.;
     }
     level.fluid_state([x, y, z]).map_or(0.89, |f| {
@@ -112,7 +249,7 @@ fn corner(
     for [i, j] in [[dx, 0], [0, dz], [dx, dz]] {
         let p = [x + i, y, z + j];
         let block = level.block_state(p).block();
-        if block == keys.water {
+        if keys.wet(block) {
             let h = height(level, keys, p);
             if h >= 1. {
                 return 1.;
@@ -176,14 +313,28 @@ impl SectionGeometry for Water {
                 for x in 0..16 {
                     let level = cx.level();
                     let p = [ox + x, oy + y, oz + z];
-                    if level.block_state(p).block() != keys.water
-                        || area.is_some_and(|a| a.excludes(p))
-                    {
+                    let state = level.block_state(p);
+                    if !keys.wet(state.block()) {
                         continue;
                     }
+                    if state.block() != keys.water
+                        && let Some(plant) = keys.vegetation(level, state, p)
+                    {
+                        let light = [LightLayer::Sky, LightLayer::Block]
+                            .map(|l| level.brightness(l, p).clamp(0, 15) as u8);
+                        if !plant.emit([x as f32, y as f32, z as f32], light, |q| {
+                            cx.add(plant.sprite(), q)
+                        }) {
+                            return;
+                        }
+                    }
+                    if area.is_some_and(|a| a.excludes(p)) {
+                        continue;
+                    }
+                    let level = cx.level();
                     let [wx, wy, wz] = p;
                     let above = [wx, wy + 1, wz];
-                    let top = level.block_state(above).block() != keys.water;
+                    let top = !keys.wet(level.block_state(above).block());
                     let sides = SIDES.map(|[i, k]| {
                         keys.air
                             .contains(&level.block_state([wx + i, wy, wz + k]).block())
@@ -206,8 +357,7 @@ impl SectionGeometry for Water {
                         };
                     }
                     let mut depth = 1;
-                    while depth < 8 && level.block_state([wx, wy - depth, wz]).block() == keys.water
-                    {
+                    while depth < 8 && keys.wet(level.block_state([wx, wy - depth, wz]).block()) {
                         depth += 1;
                     }
                     let biome = level.block_tint(p, ColorResolver::Water);
@@ -237,6 +387,56 @@ impl SectionGeometry for Water {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fronds_keep_their_sprite_on_both_sides_and_stay_in_the_section() {
+        for (plant, planes) in [
+            (Frond::Grass, 4),
+            (Frond::Base, 4),
+            (Frond::Top, 4),
+            (Frond::Stem, 2),
+            (Frond::Kelp, 2),
+        ] {
+            let mut faces = Vec::new();
+            assert!(plant.emit([15., 15., 15.], [10, 2], |q| {
+                faces.push(q);
+                true
+            }));
+            assert_eq!(faces.len(), planes * 2);
+            for pair in faces.chunks_exact(2) {
+                let [a, b] = [pair[0], pair[1]];
+                assert!(!a.translucent && !b.translucent);
+                assert_eq!(a.light, [10, 2]);
+                assert!(
+                    a.positions
+                        .iter()
+                        .flatten()
+                        .all(|n| (15.0..=16.0).contains(n))
+                );
+                assert!(
+                    a.positions
+                        .iter()
+                        .zip(b.positions.iter().rev())
+                        .all(|(l, r)| l == r)
+                );
+                assert!(a.uvs.iter().zip(b.uvs.iter().rev()).all(|(l, r)| l == r));
+                assert_eq!([a.positions[0][1], a.positions[2][1]], [15., 16.]);
+                assert_ne!(a.positions[0], a.positions[1]);
+            }
+        }
+        assert_ne!(Frond::Top.sprite(), Frond::Base.sprite());
+        assert_ne!(Frond::Kelp.sprite(), Frond::Stem.sprite());
+    }
+
+    #[test]
+    fn a_full_section_stops_emitting_immediately() {
+        let mut called = 0;
+        assert!(!Frond::Grass.emit([0.; 3], [0; 2], |_| {
+            called += 1;
+            called < 2
+        }));
+        assert_eq!(called, 2);
+    }
+
     #[test]
     fn cove_replaces_its_own_basin_and_free_fall_only() {
         let a = Area {

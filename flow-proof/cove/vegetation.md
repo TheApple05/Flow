@@ -1,0 +1,9 @@
+# Seeing the plants through the water
+
+[The pool from below](native/below.png) shows the defect. Each clump of seagrass sits in an isolated blue box. On the stock [terrain path](https://github.com/horizon-rust/horizon/blob/b1b763bc1c28a4b1a23fdce0ff253679d57b72b4/crates/horizon-client-render/src/mesher.rs#L421-L427), a hidden block appears to be air to its neighbours. The plants still contain water, so their fluid layer exposes faces toward the missing water blocks.
+
+[Flow's section renderer](../../flow/src/terrain.rs) now handles seagrass, tall seagrass, kelp, kelp plants and bubble columns along with open water. It masks the original fluid layer and restores vegetation in the alpha cutout pass. The grass uses the four planes of the stock clump, kelp uses crossed planes and the upper half of tall grass uses its own sprite. The sprite, light and animation belong to the active atlas. Flow ships no copied textures. Both the quiet surface and shore use the same plant pass, even where the dynamic solver owns the water. Disabling Flow returns the whole block to the stock renderer.
+
+We checked the model identifiers against the prepared 26.4.1 assets. The three terrain tests passed on SDK `66610a2`, including both windings at the section corner and an exhausted quad budget. The combined test target type-checked with warnings denied.
+
+Repeat the [original dive](native/README.md#inspect-the-surface) at (2.5, 59, 17.5) looking at (0, 63, 3) at noon. Review grass at the section edge, move into the field from both sides, toggle the mod off and back on, then leave and return. Check the new cutouts against stock with the same resource pack. A waterlogged stair, a coral fan and another mod's decorative block use different geometry. They need their own comparisons before broader claims about waterlogged blocks.
