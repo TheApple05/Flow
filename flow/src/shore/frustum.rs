@@ -25,7 +25,7 @@ impl Frustum {
         Self::new(camera.view, camera.projection, offset)
     }
 
-    fn new(view: [f32; 16], projection: [f32; 16], offset: [f32; 3]) -> Option<Self> {
+    pub(super) fn new(view: [f32; 16], projection: [f32; 16], offset: [f32; 3]) -> Option<Self> {
         // Matrices in Horizon's camera snapshot are column major. The depth
         // convention is reversed Z. Leave both depth planes to the rasterizer.
         let row = |i: usize| -> [f32; 4] {

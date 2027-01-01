@@ -701,6 +701,11 @@ fn around_corner(x: usize, z: usize) -> impl Iterator<Item = usize> {
 }
 
 impl Mesh {
+    #[inline]
+    fn hidden(&self, corners: &[[f32; 3]; 4]) -> bool {
+        self.frustum.as_ref().is_some_and(|f| f.excludes(corners))
+    }
+
     fn at_eye(&self, f: &Frame, camera: [f64; 3]) -> Option<f32> {
         if self.observation != Some((f.now.origin, f.now.step)) {
             return None;
@@ -856,6 +861,9 @@ impl Mesh {
         // narrow dry arch between a square heel and the wider forefoot.
         for (lo, hi, w) in [(-0.173, -0.071, 0.069), (-0.030, 0.179, 0.095)] {
             let v = [point(lo, -w), point(lo, w), point(hi, w), point(hi, -w)];
+            if self.hidden(&v) {
+                continue;
+            }
             self.quads.push(mat.quad(
                 v,
                 v.map(|p| [p[0], p[2]]),
@@ -881,9 +889,7 @@ impl Mesh {
             let a = self.rims[i][side].point;
             let b = self.rims[i][(side + 1) & 3].point;
             let p = [a, b, [b[0], water, b[2]], [a[0], water, a[2]]];
-            if ((a[1] - water).abs() < 0.001 && (b[1] - water).abs() < 0.001)
-                || self.frustum.as_ref().is_some_and(|f| f.excludes(&p))
-            {
+            if ((a[1] - water).abs() < 0.001 && (b[1] - water).abs() < 0.001) || self.hidden(&p) {
                 continue;
             }
             // Give k a constant UV inside the shader's 64 by 64 atlas tile.
@@ -938,7 +944,12 @@ impl Mesh {
             0.,
             0.,
         ];
-        let tile = mat.quad(uv.map(|[u, v]| [u, y, v]), uv, 5, params);
+        let bed = uv.map(|[u, v]| [u, y, v]);
+        // The floor can still be in view when all four surface points are above it.
+        if self.hidden(&bed) {
+            return;
+        }
+        let tile = mat.quad(bed, uv, 5, params);
         if let Some(left) = self.floor.last_mut()
             && left.color == tile.color
             && left.corners[3] == tile.corners[0]
@@ -1102,8 +1113,14 @@ impl Mesh {
                         v[2],
                     ]
                 });
-                self.quads
-                    .push(mat.quad(ice, ice.map(|p| [p[0], p[2]]), 6, [c.frost, 0., 0., 0.]));
+                if !self.hidden(&ice) {
+                    self.quads.push(mat.quad(
+                        ice,
+                        ice.map(|p| [p[0], p[2]]),
+                        6,
+                        [c.frost, 0., 0., 0.],
+                    ));
+                }
             }
             if c.depth == 0. {
                 if wet_edges && (c.wet > 0.08 || c.beads != [0; 4]) && c.height < 10. {
@@ -1113,6 +1130,9 @@ impl Mesh {
                     }
                     let v = [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]]
                         .map(|[a, b]| [a as f32, c.height + 0.007, b as f32]);
+                    if self.hidden(&v) {
+                        continue;
+                    }
                     let [a, b, d, e] = c.beads;
                     self.quads.push(mat.quad(
                         v,
@@ -1133,7 +1153,7 @@ impl Mesh {
             }
             // Keep the simulation samples and all rim entries. Submersion,
             // foam, banks and the corner of a visible neighbour still use them.
-            if self.frustum.as_ref().is_some_and(|f| f.excludes(&vs)) {
+            if self.hidden(&vs) {
                 continue;
             }
             // The shader receives one colour per quad. Pack the four shared
@@ -1210,6 +1230,9 @@ impl Mesh {
                     0.,
                 )
             };
+            if self.hidden(&corners) {
+                continue;
+            }
             self.quads.push(mat.quad(
                 corners,
                 [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
@@ -1233,7 +1256,7 @@ impl Mesh {
                     .into_iter()
                     .enumerate()
                     .all(|(k, v)| (mat.eye[k] - mat.origin[k] - f64::from(v)).abs() <= 48.);
-                if wet_edges && near {
+                if wet_edges && near && !self.hidden(&top) {
                     let wet = (c.depth * 180.).clamp(0.20, 0.92);
                     self.quads.push(mat.quad(top, uv, 3, [wet, 0., 0., 0.]));
                 }
@@ -1242,8 +1265,11 @@ impl Mesh {
             // Pool surfaces use the same transmission as the sea. Only
             // the overhanging lip of a breaking wave uses crest lighting.
             let air = rim.map(|v| v.air * mat.foam);
-            let pigment = water_color(air, c.fresh, c.mud, c.velocity);
-            self.quads.push(mat.packed(top, uv, 0, pigment));
+            // Side faces extend below the exposed top and may still intersect the view.
+            if !self.hidden(&top) {
+                let pigment = water_color(air, c.fresh, c.mud, c.velocity);
+                self.quads.push(mat.packed(top, uv, 0, pigment));
+            }
             for (edge, [dx, _]) in super::codec::Spill::DIR.into_iter().enumerate() {
                 if tile.inside[edge] {
                     continue;
@@ -1251,6 +1277,9 @@ impl Mesh {
                 let a = top[edge];
                 let b = top[(edge + 1) % 4];
                 let sides = [b, a, [a[0], y as f32, a[2]], [b[0], y as f32, b[2]]];
+                if self.hidden(&sides) {
+                    continue;
+                }
                 let foam = [air[(edge + 1) % 4], air[edge]];
                 self.quads.push(mat.packed(
                     sides,
@@ -1343,6 +1372,12 @@ impl Mesh {
                     p[1] += 0.5 * 9.81 * f.now.gravity * seconds * seconds * t * (1. - t);
                     let dest = across(p, lerp(radius, r, t));
                     let points = [from[0], dest[0], dest[1], from[1]];
+                    // Walk through a hidden span. The first visible piece must start
+                    // at its predecessor's true endpoint even if the lip is behind us.
+                    from = dest;
+                    if self.hidden(&points) {
+                        continue;
+                    }
                     let uv =
                         std::array::from_fn(|n| [if n < 2 { 2. } else { 3. }, points[n][1] * 0.25]);
                     self.quads.push(mat.quad(
@@ -1356,7 +1391,6 @@ impl Mesh {
                             key.cell[1] as f32 / 176.,
                         ],
                     ));
-                    from = dest;
                 }
                 radius = r;
                 last = to;
@@ -1544,13 +1578,17 @@ impl Mesh {
                 let a = (dz / norm) as f32 * r * 1.64;
                 let b = (dx / norm) as f32 * r * 1.64;
                 let h = r * 1.15;
+                let mist = [
+                    [px - a, py + h, pz + b],
+                    [px - a, py - h, pz + b],
+                    [px + a, py - h, pz - b],
+                    [px + a, py + h, pz - b],
+                ];
+                if self.hidden(&mist) {
+                    continue;
+                }
                 self.quads.push(mat.quad(
-                    [
-                        [px - a, py + h, pz + b],
-                        [px - a, py - h, pz + b],
-                        [px + a, py - h, pz - b],
-                        [px + a, py + h, pz - b],
-                    ],
+                    mist,
                     [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
                     5,
                     [
@@ -1607,7 +1645,7 @@ impl Mesh {
                 [x + a - sx, y - h, z - b - sz],
                 [x + a + sx, y + h, z - b + sz],
             ];
-            if self.frustum.as_ref().is_some_and(|f| f.excludes(&corners)) {
+            if self.hidden(&corners) {
                 continue;
             }
             self.quads.push(mat.quad(
@@ -2390,6 +2428,55 @@ mod tests {
         assert_eq!(mid, mesh.rims[k + 1][2].point);
         assert_eq!(mid, mesh.rims[k + 1 + W][3].point);
         assert_eq!(mesh.sheet, N / 4 + 1);
+    }
+
+    #[test]
+    fn a_clipped_shelf_keeps_visible_walls_when_its_top_is_above_the_view() {
+        let (mut f, mat) = water_scene();
+        for z in [8, 14] {
+            f.now.ledges.insert(
+                [4, 22, z],
+                Sample {
+                    depth: 0.96,
+                    height: 22.96,
+                    fresh: 1.,
+                    ..Default::default()
+                },
+            );
+        }
+        // Narrow vertical FOV. The eye is above the bottom of the near shelf,
+        // looking towards -Z. The second shelf is entirely behind the eye.
+        let view = [
+            1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1., 0., 0., 0., 0., 1.,
+        ];
+        let projection = [
+            0.5, 0., 0., 0., 0., 10., 0., 0., 0., 0., 0., -1., 0., 0., 0.05, 0.,
+        ];
+        let frustum = Frustum::new(view, projection, [-4.5, -22.1, -10.]).unwrap();
+        let mut mesh = Mesh::default();
+        mesh.ledges(&f, mat, 1., true);
+        assert_eq!(mesh.quads.len(), 10);
+        let expected = mesh
+            .quads
+            .iter()
+            .filter(|q| {
+                let relative = q
+                    .corners
+                    .map(|p| std::array::from_fn(|k| (p[k] - mat.origin[k]) as f32));
+                !frustum.excludes(&relative)
+            })
+            .map(|q| (q.corners, q.uv, q.color))
+            .collect::<Vec<_>>();
+        assert_eq!(expected.len(), 4);
+        mesh.quads.clear();
+        mesh.frustum = Some(frustum);
+        mesh.ledges(&f, mat, 1., true);
+        let actual = mesh
+            .quads
+            .iter()
+            .map(|q| (q.corners, q.uv, q.color))
+            .collect::<Vec<_>>();
+        assert_eq!(actual, expected);
     }
 
     #[test]
