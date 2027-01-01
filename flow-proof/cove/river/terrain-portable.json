@@ -1,0 +1,72 @@
+{
+  "empty": {
+    "columns": 127,
+    "dry": 1598,
+    "candidates": 702,
+    "unknown": 0,
+    "reopened": 9
+  },
+  "placed": {
+    "columns": 127,
+    "dry": 1621,
+    "candidates": 802,
+    "unknown": 0,
+    "reopened": 11,
+    "style": "smooth",
+    "units": 256
+  },
+  "filled": {
+    "columns": 127,
+    "dry": 1657,
+    "candidates": 915,
+    "unknown": 0,
+    "reopened": 12,
+    "style": "smooth",
+    "units": 648
+  },
+  "stock_view": {
+    "columns": 127,
+    "dry": 1663,
+    "candidates": 929,
+    "unknown": 0,
+    "reopened": 13,
+    "style": "off",
+    "units": 648
+  },
+  "restored": {
+    "columns": 127,
+    "dry": 2676,
+    "candidates": 1115,
+    "unknown": 0,
+    "reopened": 13,
+    "style": "smooth",
+    "units": 648
+  },
+  "away": {
+    "columns": 121,
+    "dry": 3739,
+    "candidates": 1376,
+    "unknown": 0,
+    "reopened": 20
+  },
+  "returned": {
+    "columns": 152,
+    "dry": 4756,
+    "candidates": 1558,
+    "unknown": 0,
+    "reopened": 20,
+    "style": "smooth",
+    "units": 648
+  },
+  "checks": {
+    "single": true,
+    "full": true,
+    "styles": true,
+    "indexed": true,
+    "skip": true,
+    "reopen": true,
+    "render": true,
+    "return": true
+  },
+  "ok": true
+}

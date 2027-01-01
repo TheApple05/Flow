@@ -84,3 +84,16 @@ The lower feed at (12, 226, 0) kept its rate of two eighths per step across a fu
 ## Walking out of water
 
 [The first shallow walk](waders-stall.json) started with 2,379,776 units of water. Standing in the pool transferred six units to clothing. Holding the forward key from X −5.5 for at least 120 ticks left the player in block X −4, short of the test's X 1 target. The test stopped before it could verify the bank, armor or swimming. [The comparison](../../../tools/flow_waders.py) uses `--measure` for four walks with the same pool, comparing drag on, off, off and on. It records position, impulses and strides.
+
+## Empty sections and a school of six
+
+Both packages used the same [0.2.0-alpha.4 source](install-9427297.json) on Horizon `0632bb9`. The [terrain run](../../../tools/flow_terrain.py) filled one cell, filled a 9 × 9 tank, switched to stock water and back, travelled 512 blocks and returned. The [habitat run](../../../tools/flow_habitat.py) cut and replaced a plant, compared fish with responses disabled, then disturbed the surface.
+
+| Windows run | Terrain checks | Dry sections skipped¹ | Returning pool | Rooted plants | Fish turns, control → splash | Wakes | Final volume |
+| --- | ---: | ---: | ---: | --- | --- | ---: | ---: |
+| [Native](terrain-native.json) · [School](school-native.json) | 8/8 | 4,801 | 648 eighths | 21 → 20 → 21 | 0 → 6 | 129 | 3,551,232 |
+| [Portable](terrain-portable.json) · [School](school-portable.json) | 8/8 | 4,756 | 648 eighths | 21 → 20 → 21 | 0 → 6 | 138 | 3,551,232 |
+
+¹ These are cumulative calls that skipped the water scan. Rebuilding the same dry section counts again. Both runs had zero unknown columns on return and zero final volume error. The samples end on different ticks. Compare state and conservation here. Frame cost requires a separate paired test.
+
+**Visual defect** · [Stock view](pool-stock_view.png) · [Flow on return](pool-returned.png). Looking down into this one-block pool should reveal the sandstone. Instead, the opaque surface hides the floor, and a straight seam divides the local shader from the rest of the water. The eight checks cover invalidation, water inventory and render calls. They missed this defect.
