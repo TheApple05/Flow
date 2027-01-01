@@ -1,12 +1,13 @@
 """Show that a stock Horizon LAN host can serve a Flow Visuals guest.
 
-Use the matching stock 66610a2 release and an isolated native client-only
+Use the matching stock Windows release and an isolated native client-only
 installation. Creates fresh game homes under a new output folder. Runs only
 against the local host in the same process group. No account access.
 """
 
 import argparse
 import copy
+import hashlib
 import json
 import tomllib
 from pathlib import Path
@@ -15,6 +16,16 @@ from flow_basin import require, sides, volume
 from flow_loopback import PLAYERS, instance, prepare
 from flow_perf import scene
 from flow_take import settings
+
+
+# A launcher mod manifest only identifies the *guest*. Check the independent
+# host binary as well, before it can open a world to LAN.
+STOCK = {
+    "66610a21ef0f07dd79a9c333f58d96a10c3b4186":
+        "f149f171f05b75641248cfd9eda7c822fd1297b7568ab0b9e51a9ae00b015b9b",
+    "0632bb989214233e82dcd837950a521c15d97d02":
+        "5a43e1bce66bbbbc4b0fec07c0883328f50316e6d1728d1b679bf16fe0830568",
+}
 
 
 def underwater_blocks(client):
@@ -68,6 +79,10 @@ def main():
     mod = tomllib.loads((project / "horizon-mod.toml").read_text(encoding="utf8"))
     require(mod["side"] == "client", "need Flow Visuals")
     report = prepare(args)
+    with args.stock.open("rb") as f:
+        digest = hashlib.file_digest(f, "sha256").hexdigest()
+    require(digest == STOCK.get(report["horizon"]), "unverified stock LAN host")
+    report["stock_sha256"] = digest
     report.update({"host": "stock", "guest": mod["name"], "ok": False})
     stock = copy.copy(args)
     stock.client = args.stock

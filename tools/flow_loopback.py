@@ -21,6 +21,12 @@ import flow_pair as pair
 
 PLAYERS = ("flowhost", "flowguest")
 HOST = "127.0.0.1"
+# Confirm bind, pinger and HORIZON_TEST_LOOPBACK for each revision in
+# crates/horizon-client/src/lan/mod.rs before adding a new build.
+LOOPBACK_REVISIONS = {
+    "66610a21ef0f07dd79a9c333f58d96a10c3b4186",
+    "0632bb989214233e82dcd837950a521c15d97d02",
+}
 
 
 def prepare(args):
@@ -48,7 +54,7 @@ def prepare(args):
         # Loopback-only binding and multicast suppression verified in this
         # installed version's crates/horizon-client/src/lan/mod.rs.
         b.require(
-            server_id[0] == "66610a21ef0f07dd79a9c333f58d96a10c3b4186",
+            server_id[0] in LOOPBACK_REVISIONS,
             "verify the loopback-only switch on this build first",
         )
         args.output.mkdir()
@@ -122,6 +128,7 @@ def instance(
             # Both observers inspect the rendered hull and its boarding
             # state. Headless clients only receive the simulation packet.
             or getattr(args, "boats", False)
+            or getattr(args, "swimmers", False)
             or (args.permissions and label == "reload" and kind == PLAYERS[1])
         )
         width, height = getattr(args, "capture_size", (960, 540))
@@ -277,6 +284,11 @@ def main():
         parser.add_argument("--" + key, type=lambda p: Path(p).resolve())
     parser.add_argument("--port", type=int, default=46429)
     parser.add_argument(
+        "--swimmers",
+        action="store_true",
+        help="dedicated two-player wading, armor and resistance isolation in a fresh pool",
+    )
+    parser.add_argument(
         "--boats",
         action="store_true",
         help="dedicated boat load, restart, capsize and recovery test",
@@ -298,6 +310,8 @@ def main():
         parser.error("--lan requires --showcase and no dedicated-server flags")
     if not args.lan and not (args.config and args.server):
         parser.error("the dedicated test requires --server and --config")
+    if args.swimmers and (args.showcase or args.lan or args.permissions or args.boats):
+        parser.error("--swimmers requires a fresh dedicated test with no other scenarios")
     if args.permissions and not args.showcase:
         parser.error("--permissions requires --showcase")
     if args.boats and (not args.showcase or args.lan or args.permissions):
@@ -306,6 +320,14 @@ def main():
     try:
         if args.lan:
             lan(args, report)
+        elif args.swimmers:
+            from flow_waders import pair
+
+            with instance(args, "pair", "server"):
+                with connected(args, "swim") as (host, guest):
+                    pair(host, guest, report)
+                with connected(args, "rejoin") as (host, guest):
+                    pair(host, guest, report.setdefault("rejoin", {}), reload=True)
         elif args.boats:
             from flow_boats import exercise as boats
 

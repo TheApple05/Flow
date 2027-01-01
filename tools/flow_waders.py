@@ -93,8 +93,12 @@ def measure(c, report):
     report["measured"] = True
 
 
-def run(c, r, compare=False):
-    require(c.call("state")["gamemode"] == "creative", "requires a fresh world")
+ARMOR = (
+    ("feet", "boots"), ("legs", "leggings"), ("chest", "chestplate"), ("head", "helmet")
+)
+
+
+def prepare_lanes(c):
     c.command("weather clear 900")
     c.command("time set noon")
     c.command("gamemode spectator @s")
@@ -117,6 +121,66 @@ def run(c, r, compare=False):
     ):
         c.command(cmd)
     c.call("wait", 38)
+
+
+def pair(host, guest, report, *, reload=False):
+    """Run on the dedicated test server with two separately rendered clients."""
+    for c in (host, guest):
+        c.command("gamemode spectator @s")
+        station(c, 0.5, 192, 0.5)
+        c.call("wait-for", "loaded", "--timeout", 60)
+    if not reload:
+        prepare_lanes(host)
+        for slot, item in ARMOR:
+            host.command(f"item replace entity @s armor.{slot} with iron_{item}")
+    for cmd in ("gear true", "drag true", "trails true"):
+        host.command("flow shoreeffect " + cmd)
+    for c, z in ((host, 7.5), (guest, 10.5)):
+        station(c, -5.5, 176.05, z)
+        c.command("gamemode survival @s")
+    host.call("wait", 16)
+    mass = (11 + 18 * 4) * 7 * 4096
+    samples = report["pairs"] = {}
+
+    def observe(name, armored, bare):
+        a, b = resistance(host), resistance(guest)
+        state = status(guest)
+        samples[name] = {"host": a, "guest": b, "step": state["step"], "stored": state["stored"]}
+        require(state["stored"] == mass, f"{name} changed water volume")
+        require((a["drag"] > 0, a["ballast"] > 0) == armored, f"{name} host {a}")
+        require((b["drag"] > 0, b["ballast"] > 0) == bare, f"{name} guest {b}")
+        return state
+
+    both, weight, plain, off = (True, True), (False, True), (True, False), (False, False)
+    wet = observe("together", both, plain)
+    require(samples["together"]["host"]["drag"] > samples["together"]["guest"]["drag"],
+            "load did not change deep-water resistance")
+    with key(host, "w"), key(guest, "w"):
+        report["host_swim"] = tick_until(host, -3)
+        report["guest_swim"] = tick_until(guest, -3)
+    host.command("flow shoreeffect drag false")
+    guest.call("wait", 10)
+    moved = observe("just_weight", weight, off)
+    require(moved["strokes"] > wet["strokes"], "swimming left no strokes")
+    host.command("flow shoreeffect drag true")
+    host.command("flow shoreeffect gear false")
+    guest.call("wait", 10)
+    observe("just_drag", plain, plain)
+    host.command("flow shoreeffect gear true")
+    station(guest, -1.5, 180.05, 3.5)
+    guest.call("wait", 17)
+    observe("guest_dry", both, off)
+    station(host, -3.5, 180.05, 3.5)
+    host.call("wait", 36)
+    dry = observe("both_dry", off, off)
+    require(dry["coating"] == 0 and dry["drips"] > wet["drips"],
+            "carried water failed to drain on the bank")
+    report["ok"] = True
+
+
+def run(c, r, compare=False):
+    require(c.call("state")["gamemode"] == "creative", "requires a fresh world")
+    prepare_lanes(c)
     start = r["start"] = status(c)
     require(start["stored"] == (11 + 18 * 4) * 7 * 4096, "unexpected initial water")
     require(start["coating"] == 0, "body already wet")
@@ -144,9 +208,7 @@ def run(c, r, compare=False):
     require(not any(r["on_land"].values()), "resistance followed the player onto dry land")
     station(c, -5.5, 177.8, 9.5)
     bare = r["bare"] = status(c)
-    for slot, item in (
-        ("feet", "boots"), ("legs", "leggings"), ("chest", "chestplate"), ("head", "helmet")
-    ):
+    for slot, item in ARMOR:
         c.command(f"item replace entity @s armor.{slot} with iron_{item}")
     c.command("flow shoreeffect gear true")
     c.call("wait", 12)
