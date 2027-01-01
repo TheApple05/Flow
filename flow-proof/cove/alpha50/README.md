@@ -102,3 +102,33 @@ The [test](../../../tools/flow_waders.py) teleports between the deep swimming an
 On the [integrated LAN test](lan.json) a second process joined, operated the gates with the host, left and returned. Each server sample counted 4,488 eighths at the village and 800 in the sealed lab. The two clients saw 650 and 664 downstream during the second discharge. Both saw 679 on closure. Both saw 164 on the lab's final division. The lab still contained 800 after the guest returned.
 
 The shore continued while both gates were exercised. At step 1,110, starting water (13,070,336) plus spring supply (982,350) and coastal input (9,987,889) minus coastal output (9,895,126) gave 14,145,449 units. The measured store agreed exactly. Both clients ran on the same PC.
+
+## Dedicated restart
+
+The [standalone server](dedicated.json) used a fresh copy of the same world. The lab advanced from step 99 to 199 with the players away. The report counted 3 reunions by the time both clients returned after restart. The two operators agreed on all eight gate readings and retained all 4,488 eighths in the village and 800 in the lab.
+
+A raised stone tray caught 108,837 fresh units in 63 cells. Both clients, the stopped save and both returning clients agreed on the contents. The sealed shore held 14,202,020 units. Removing the tray left zero units above it and preserved the total. The source then restarted.
+
+The guest received no samples from the host's timing trace. Revoking operator status stopped new guest samples while the host continued recording. The guest could switch to Voxel locally but could no longer stop the waterfall or change gravity. With permission restored the guest changed gravity from 100 to 110 percent and restarted the graph. The test restored 100 percent gravity, stopped both traces and tested switching the spring off and on.
+
+## Ten seconds in Cascade Cove
+
+| [Realistic · looking up the channel](movie-channel.png) | [Smooth · village flood](movie-dam.png) |
+| --- | --- |
+| ![The curtain separates above the pool](movie-channel.png) | ![Water leaves through the open panel and spreads across the path](movie-dam.png) |
+
+The [game export](takes.json) runs at 24 frames per second, 1280 × 720, High, clear noon. The initial four seconds show the current flowing past both sides of the central rock. The camera cuts to the village where the gate opens at five seconds. At the end of the clip 457 eighths had passed downstream. The operator closed the gate after recording, with 471 eighths downstream and the same total of 4,488.
+
+The [file record](clip.json) gives the H.264 checksum, captions and cut times. All 240 frames decoded with 1/24 second spacing. Each shot uses consecutive in-game frames. The clip is silent. Export cadence does not measure game performance.
+
+## Sea crossing and waterline
+
+| [Above](plane-high-realistic.png) | [Level](plane-level-realistic.png) | [Under](plane-under-realistic.png) |
+| --- | --- | --- |
+| ![Pale straight edges on either side of the central swell](plane-high-realistic.png) | ![The wave rises above the camera](plane-level-realistic.png) | ![A flat blue band below the surface](plane-under-realistic.png) |
+
+On the [offshore route](coast.json), replacing the full width of the fourth water row with a wall took the incident strip from 336 quads to zero. Removing the wall [restored all 336](offshore-reopened.png). The tide switch also removed and restored that strip. These counts describe the drawn swell. A separate pressure and connectivity test is needed for a sealed bay in an ordinary world.
+
+The shore continued for 286 measured steps. All 12 crossings, covering four eye heights and three views each, held water packet 478 at server step 480. After release the simulation advanced 22 steps. The stopped save decoded at step 503. The measured 13,948,647 units equal the starting 13,070,336 plus 445,155 from the spring and 5,630,175 from the sea less 5,197,019 sent back.
+
+The camera test still shows straight pale strips beside the swell and a broad blue band underwater. Smoothing the join and matching the submerged light remain open.

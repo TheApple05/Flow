@@ -1,0 +1,35 @@
+{
+  "file": "Flow-Cascade-Cove.mp4",
+  "sha256": "8451995cbcb6e6eaa38cd00934ed618bd8175692147528b2b1e37fc642279b53",
+  "stream": {
+    "codec_name": "h264",
+    "width": 1280,
+    "height": 720,
+    "r_frame_rate": "24/1",
+    "duration": "10.000000",
+    "nb_frames": "240",
+    "tags": {}
+  },
+  "timeline": [
+    {
+      "session": "screen98",
+      "shot": "channel-realistic",
+      "starts": 0,
+      "frames": 96,
+      "caption": "Flow     Cascade Cove  -  Realistic",
+      "mean_luma_change": 6.4401,
+      "exact_repeats": 0,
+      "longest_exact_repeat": 0
+    },
+    {
+      "session": "screen98",
+      "shot": "dam-smooth",
+      "starts": 96,
+      "frames": 144,
+      "caption": "Flow     Village dam  -  Smooth",
+      "mean_luma_change": 0.0264,
+      "exact_repeats": 0,
+      "longest_exact_repeat": 0
+    }
+  ]
+}
