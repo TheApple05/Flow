@@ -37,7 +37,45 @@ def tick_until(c, x):
     raise RuntimeError(f"walk stopped at {pos}, wanted x >= {x}")
 
 
-def run(c, r):
+def measure(c, report):
+    """Keep the pool and camera fixed and alternate the drag treatment."""
+    rows = report["runs"] = []
+    for drag in (True, False, False, True):
+        c.command("gamemode spectator @s")
+        c.command(f"flow shoreeffect drag {str(drag).lower()}")
+        station(c, -5.5, 179.04, -1.5)
+        c.command("gamemode survival @s")
+        c.call("wait", 28)
+        s = status(c)
+        rows.append({"drag": drag, "start": s, "track": []})
+        path = rows[-1]["track"]
+
+        def observe():
+            player = c.call("state")["player"]
+            path.append({key: player[key] for key in (
+                "position", "block_pos", "velocity", "yaw", "pitch", "on_ground") if key in player})
+
+        observe()
+        with key(c, "w"):
+            for _ in range(6):
+                c.call("wait", 10)
+                observe()
+                if path[-1]["block_pos"][0] >= 1:
+                    break
+        end = rows[-1]["end"] = status(c)
+        row = rows[-1]
+        row["ticks"] = end["step"] - s["step"]
+        row["pushes"] = end["pushes"] - s["pushes"]
+        row["strides"] = end["strides"] - s["strides"]
+        x = [float(p.get("position", p["block_pos"])[0]) for p in path]
+        row["advance"] = round(x[-1] - x[0], 6)
+        require(end["stored"] == report["start"]["stored"] and not end["error"],
+                "lost water during walk")
+        require(row["ticks"] > 0 and row["advance"] > 0, "no movement")
+    report["measured"] = True
+
+
+def run(c, r, compare=False):
     require(c.call("state")["gamemode"] == "creative", "requires a fresh world")
     c.command("weather clear 900")
     c.command("time set noon")
@@ -64,6 +102,8 @@ def run(c, r):
     start = r["start"] = status(c)
     require(start["stored"] == (11 + 18 * 4) * 7 * 4096, "unexpected initial water")
     require(start["coating"] == 0, "body already wet")
+    if compare:
+        return measure(c, r)
     station(c, -5.5, 179.04, -1.5)
     c.command("gamemode survival @s")
     c.call("wait", 18)
@@ -118,12 +158,13 @@ def main():
     p.add_argument("--socket", required=True)
     p.add_argument("--out", type=Path, required=True)
     p.add_argument("--disposable", action="store_true", required=True)
+    p.add_argument("--measure", action="store_true", help="trace four forward walks with and without drag")
     args = p.parse_args()
     c = Client(args.ctl, args.socket)
     with args.out.open("x", encoding="utf8") as f:
         report = {}
         try:
-            run(c, report)
+            run(c, report, args.measure)
         finally:
             print(json.dumps(report, indent=2), file=f)
             c.command("gamemode spectator @s")

@@ -65,3 +65,22 @@ These are short, controlled changes of weather and temperature. Long catchments,
 | Closed horizontal trapdoor, then open | 8 | 0, then 8 |
 
 The waterlogged slab retained its original water. Only free water in the two measured cells counted toward transport. This checks directional permeability of the selected shapes. It leaves water storage inside arbitrary partial blocks open.
+
+
+## Two springs feeding the same pool
+
+[Flow 4791743](https://github.com/TheApple05/Flow/commit/479174388b761b406867ddf7be7ddb86a09dc91c) ran in [an unmodified 0632bb9 client](inland-4791743.json). [The valley](../../../tools/flow_tributaries.py) contains two ledges at Y 229 and 226, two falls and a shared pool at Y 218. The stock water had time to settle before inspection. This trial uses constructed terrain.
+
+[Preview](tributaries.json) found a single body containing 457 eighths of a block and proposed both supplies. Comparing every block before and after confirmed that preview left the valley intact. Inserting a piston invalidated that preview. A fresh inspection warned about redstone and still refused automatic conversion. Removing the piston and reviewing both supplies allowed both to run.
+
+| Interval | Springs | Steps | Stored at start | Stored at end | Added |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Upper spring removed | 1 | 25 | 487 | 537 | 50 |
+| [Reopened world](tributaries-reopen.json) | 1 | 25 | 563 | 613 | 50 |
+| Lower spring removed | 0 | 21 | 615 | 615 | 0 |
+
+The lower feed at (12, 226, 0) kept its rate of two eighths per step across a full client restart. With both springs removed, 457 original eighths plus 158 supplied eighths equaled 615 in the server ledger and in an independent sum of the live blocks. Neither the pool nor the moving water over the drops became a new spring.
+
+## Walking out of water
+
+[The first shallow walk](waders-stall.json) started with 2,379,776 units of water. Standing in the pool transferred six units to clothing. Holding the forward key from X −5.5 for at least 120 ticks left the player in block X −4, short of the test's X 1 target. The test stopped before it could verify the bank, armor or swimming. [The comparison](../../../tools/flow_waders.py) uses `--measure` for four walks with the same pool, comparing drag on, off, off and on. It records position, impulses and strides.
