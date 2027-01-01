@@ -3,6 +3,7 @@
 mod aperture;
 pub mod api;
 mod basin;
+mod bucket;
 mod catchment;
 mod coast;
 mod cycle;
@@ -714,6 +715,15 @@ impl Hooks for FlowMod {
                     s.fault = true;
                 }
             }
+        }
+    }
+    fn fill_bucket(&self, h: &mut dyn ServerHost, e: &mut FillBucketEvent<'_>) -> Flow {
+        if e.cancelled {
+            return Flow::Cancel;
+        }
+        match self.simulation.try_lock() {
+            Ok(mut s) => bucket::handle(h, e, &mut s),
+            Err(_) => Flow::Cancel,
         }
     }
     fn fluid_tick(&self, _: &dyn LevelHost, e: &mut FluidTickEvent<'_>) -> Flow {

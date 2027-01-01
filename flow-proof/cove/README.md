@@ -32,6 +32,12 @@ The [independent reader](../../tools/flow_water_check.py) counted 15,715,841 uni
 
 These results cover the simulated stores in the patch. The live appearance of beads, rain on a real roof and moisture after travel need separate in-game checks. Groundwater is local to the column and can seep to its neighbor. A continuous underground aquifer across the entire map remains open.
 
+### Surface details and buckets
+
+In wire version 2, a dry block carries a material code and four corner amounts in the bytes that wet columns use for velocity and mixing. A further four bits per cell indicate local freezing or snow. The [packet test](../../flow/src/shore/codec.rs) fills all 1,024 parcel slots and checks the decoded values and a maximum size below 18,000 bytes. All 17 isolated shore tests passed. The [shader](../../flow/assets/flow/shaders/pipeline/shore.wgsl) compiled with the matching Horizon bindings using Naga. Gameplay and Visuals remain separate packages. Clients and server in a gameplay session need matching versions.
+
+On an enabled shore, hold a single plain empty bucket in the main hand and leave the offhand empty. Crouch and use it on water to draw up to 256 units per use. Stand and use the measured bucket in the patch to return that amount. A final dip can contain less. The [server interaction](../../flow/src/bucket.rs) checks build and interaction rights, the hand and the selected column before updating inventory. The measured item carries the amount and freshwater portion. Return it to the shore before using ordinary bucket mechanics or removing Flow. Keep it out of dispensers and crafting grids. The inventory path is under test.
+
 ## Showcase survey
 
 [Terrain measurements](survey.json) · [Survey and clean export](../../tools/flow_showcase.py) · [Upstream integration](upstream.md)

@@ -367,11 +367,37 @@ impl Mesh {
             let z = i / W;
             let j = i + z;
             let vs = [j, j + W + 1, j + W + 2, j + 1].map(|k| self.grid[k]);
+            if c.frost > 0. {
+                let ice = vs.map(|v| {
+                    [
+                        v[0],
+                        if c.depth == 0. {
+                            c.height + 0.014
+                        } else {
+                            v[1] + 0.012
+                        },
+                        v[2],
+                    ]
+                });
+                self.quads
+                    .push(mat.quad(ice, ice.map(|p| [p[0], p[2]]), 6, [c.frost, 0., 0., 0.]));
+            }
             if c.depth == 0. {
-                if c.wet > 0.08 && c.height < 6. {
-                    let v = vs.map(|p| [p[0], c.height + 0.007, p[2]]);
-                    self.quads
-                        .push(mat.quad(v, v.map(|p| [p[0], p[2]]), 3, [c.wet, 0., 0., 0.]));
+                if (c.wet > 0.08 || c.beads != [0; 4]) && c.height < 10. {
+                    let v = [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]]
+                        .map(|[a, b]| [a as f32, c.height + 0.007, b as f32]);
+                    let [a, b, d, e] = c.beads;
+                    self.quads.push(mat.quad(
+                        v,
+                        v.map(|p| [p[0], p[2]]),
+                        3,
+                        [
+                            c.wet.max(0.10),
+                            c.substrate as f32 / 5.,
+                            (a | (b << 4)) as f32 / 255.,
+                            (d | (e << 4)) as f32 / 255.,
+                        ],
+                    ));
                 }
                 continue;
             }

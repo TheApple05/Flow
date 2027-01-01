@@ -56,13 +56,41 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let f=p*2.0-1.0;
         let r=dot(f,f);
         if r>0.94 { discard; }
-        return PipelineSurface(vec4<f32>((0.68+0.32*r-0.31*f.y)*mist,0.87),input.position);
+        let top=f+vec2<f32>(0.27,0.36);
+        let shine=pow(max(0.0,1.0-dot(top,top)),13.0);
+        let ring=smoothstep(0.44,0.94,r);
+        let lens=mix(vec3<f32>(0.037,0.27,0.31)*light,mist,0.34+0.56*ring-0.19*f.y);
+        return PipelineSurface(vec4<f32>(lens+shine*light,0.43+0.35*ring+0.2*shine),input.position);
     }
     if kind==3u {
         let edging=cove_noise(p*3.2);
+        let q=fract(p);
+        let packed=u32(round(select(info.y,info.z,q.y>=0.5)*255.0));
+        let count=f32((packed>>select(0u,4u,q.x>=0.5))&15u);
+        let anchor=vec2<f32>(0.37+0.28*edging,0.48+0.16*cove_noise(p.yx));
+        let bead=(fract(p*2.0)-anchor)/(0.08+0.053*sqrt(count));
+        let radius=dot(bead,bead);
+        let reflected=pow(1.0-abs(face.y),4.0);
+        let glass=abs(info.x-0.60)<0.09;
+        if count>0.5 && radius<1.0 && detail>0.05 {
+            let h=bead+vec2<f32>(0.28,0.31);
+            let rim=pow(radius,3.0);
+            let focus=pow(max(0.0,1.0-dot(h,h)),16.0);
+            let tint=vec3<f32>(0.04,0.21,0.24)+vec3<f32>(0.35*rim+focus+0.22*reflected);
+            return PipelineSurface(vec4<f32>(tint*light,0.46+focus*0.44+rim*0.09),input.position);
+        }
         if age<edging*0.4 { discard; }
-        let wet=vec3<f32>(0.012,0.038,0.048)+0.26*pow(1.0-abs(face.y),4.0)*light;
-        return PipelineSurface(vec4<f32>(wet,0.43*age),input.position);
+        let wet=vec3<f32>(0.012,0.038,0.048)+0.26*reflected*light;
+        return PipelineSurface(vec4<f32>(wet,select(0.39,0.12,glass)*age),input.position);
+    }
+    if kind==6u {
+        let q=p+0.13*cove_noise(p*2.3);
+        let crystals=cove_noise(q*1.91)*0.66+0.34*cove_noise(q*7.6);
+        let opacity=smoothstep(0.47,0.75,crystals+0.86*age-0.42);
+        if opacity<0.025 {discard;}
+        let line=1.0-smoothstep(0.002,0.035,abs(cove_noise(q*4.27)-0.5));
+        let pearl=vec3<f32>(0.34,0.65,0.78)+0.23*line*detail+0.2*pow(1.0-abs(face.y),3.0);
+        return PipelineSurface(vec4<f32>(pearl*light,opacity*(0.58+age*0.25)),input.position);
     }
     if kind==5u {
         let a=p*2.0-1.0;

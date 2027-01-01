@@ -275,7 +275,7 @@ impl Shore {
             (p.cell.iter().map(|c| c.occupied).sum::<f32>() * 1_000_000.).round() as u32
         )
     }
-    fn write(&self, h: &dyn ServerHost) -> bool {
+    pub(crate) fn write(&self, h: &dyn ServerHost) -> bool {
         h.world_data_files()
             .write(&path(), &codec::save(self))
             .is_ok()

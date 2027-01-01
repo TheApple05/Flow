@@ -7,7 +7,7 @@ use crate::surf::{
 use std::collections::BTreeSet;
 
 const SAVE: &[u8] = b"FCS\x02";
-const WIRE: &[u8] = b"FCV\x01";
+const WIRE: &[u8] = b"FCV\x02";
 
 struct Read<'a>(&'a [u8]);
 macro_rules! read_num {
@@ -304,6 +304,9 @@ pub(super) fn restore(bytes: &[u8]) -> Option<Shore> {
 
 #[derive(Clone, Copy, Default)]
 pub(super) struct Sample {
+    pub beads: [u8; 4],
+    pub substrate: u8,
+    pub frost: f32,
     pub height: f32,
     pub depth: f32,
     pub foam: f32,
@@ -328,7 +331,7 @@ pub(super) struct Picture {
 
 pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
     let p = &s.pool;
-    let mut out = Vec::with_capacity(32 + N * 7 + 8 * p.air.len());
+    let mut out = Vec::with_capacity(32 + N * 7 + N / 2 + 8 * p.air.len());
     out.extend_from_slice(WIRE);
     for x in s.origin {
         put!(out, x);
@@ -347,10 +350,30 @@ pub(super) fn snapshot(s: &Shore) -> Vec<u8> {
             0
         };
         let foam = if d > 0 { c.foam } else { c.wet };
+        if d == 0 {
+            // A dry face has no bulk velocity or salinity. Use the same
+            // three bytes for the material and four corner bead counts.
+            let [a, b, e, f] = c.film.corners.map(|n| n.min(15));
+            put!(
+                out,
+                y,
+                d,
+                (foam * 255.).round() as u8,
+                c.film.kind,
+                a | (b << 4),
+                e | (f << 4)
+            );
+            continue;
+        }
         let mix = ((c.fresh_fraction() * 15.).round() as u8) << 4
             | ((c.mud.clamp(0., 1.) * 15.).round() as u8);
         let [a, b] = c.velocity().map(|v| (v * 25.).round() as i8);
         put!(out, y, d, (foam * 255.).round() as u8, mix, a, b);
+    }
+    for pair in p.cell.chunks_exact(2) {
+        let frost =
+            |c: &Column| ((c.film.ice + c.film.snow + c.film.slush / 2).div_ceil(16)).min(15) as u8;
+        out.push(frost(&pair[0]) | (frost(&pair[1]) << 4));
     }
     put!(out, p.air.len() as u16);
     for d in &p.air {
@@ -380,19 +403,40 @@ pub(super) fn picture(bytes: &[u8]) -> Option<Picture> {
         let depth = r.u8()? as f32 / 16.;
         let foam = r.u8()? as f32 / 255.;
         let mix = r.u8()?;
-        let velocity = [r.u8()? as i8, r.u8()? as i8].map(|n| n as f32 / 25.);
+        let a = r.u8()?;
+        let b = r.u8()?;
         if !(-8.0..=63.0).contains(&height) {
             return None;
         }
+        if depth == 0. {
+            if mix > crate::film::HOT {
+                return None;
+            }
+            cells.push(Sample {
+                height,
+                wet: foam,
+                substrate: mix,
+                beads: [a & 15, a >> 4, b & 15, b >> 4],
+                ..Default::default()
+            });
+            continue;
+        }
+        let velocity = [a as i8, b as i8].map(|n| n as f32 / 25.);
         cells.push(Sample {
             height,
             depth,
-            foam: if depth > 0. { foam } else { 0. },
-            wet: if depth > 0. { 1. } else { foam },
+            foam,
+            wet: 1.,
             fresh: (mix >> 4) as f32 / 15.,
             mud: (mix & 15) as f32 / 15.,
             velocity,
+            ..Default::default()
         });
+    }
+    for pair in cells.chunks_exact_mut(2) {
+        let b = r.u8()?;
+        pair[0].frost = (b & 15) as f32 / 15.;
+        pair[1].frost = (b >> 4) as f32 / 15.;
     }
     let n = r.count(MAX_AIR)?;
     if r.0.len() != 8 * n {
@@ -482,6 +526,21 @@ mod tests {
         assert_eq!(save(&a), save(&b));
         assert_eq!(a.pool.error(), 0);
         assert!(a.pool.flow.impacts > 0);
+    }
+    #[test]
+    fn corner_beads_and_ice_share_the_packet_budget_with_a_full_storm() {
+        let mut s = running();
+        s.pool.cell[0] = Column::default();
+        s.pool.cell[0].film.kind = crate::film::GLASS;
+        s.pool.cell[0].film.corners = [1, 2, 5, 8];
+        s.pool.cell[1].film.ice = 160;
+        s.pool.air.resize(MAX_AIR, s.pool.air[0]);
+        let snap = snapshot(&s);
+        assert!(snap.len() < 18000);
+        let pic = picture(&snap).unwrap();
+        assert_eq!(pic.cells[0].beads, [1, 2, 5, 8]);
+        assert_eq!(pic.cells[0].substrate, crate::film::GLASS);
+        assert!((pic.cells[1].frost - 2. / 3.).abs() < 0.001);
     }
     #[test]
     fn messages_are_bounded_and_reject_extra_truncated_or_inconsistent_data() {
