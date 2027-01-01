@@ -10,6 +10,15 @@ pub(crate) mod material;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static AREA: Mutex<Option<Area>> = Mutex::new(None);
 static KEYS: OnceLock<Keys> = OnceLock::new();
+// Section workers have no property registry. Resolve the eight exact
+// water states on the main thread, in the same registry as the client.
+static FALLING: OnceLock<[BlockState; 8]> = OnceLock::new();
+
+fn falling(state: BlockState, fluid: impl FnOnce() -> bool) -> bool {
+    FALLING
+        .get()
+        .map_or_else(fluid, |keys| keys.contains(&state))
+}
 static WINDOWS: OnceLock<std::collections::HashSet<BlockKey>> = OnceLock::new();
 
 // A section mesh has no Host. Sample chunk palettes while the column is
@@ -70,13 +79,15 @@ impl Columns {
 pub fn report() -> String {
     match COLUMNS.lock() {
         Ok(m) => format!(
-            "Flow terrain columns={} dry={} candidates={} unknown={} reopened={} atlas={}",
+            "Flow terrain columns={} dry={} candidates={} unknown={} reopened={} atlas={} fall_sections={} fall_keys={}",
             m.masks.len(),
             m.dry,
             m.possible_water,
             m.unknown,
             m.reopened,
             u8::from(material::active()),
+            m.falls.sections(),
+            u8::from(FALLING.get().is_some()),
         ),
         Err(_) => "Flow terrain index unavailable".into(),
     }
@@ -103,8 +114,12 @@ pub fn column(h: &dyn Host, dimension: &str, pos: [i32; 2]) {
     if dimension != OVERWORLD || !CLIENT_READY.load(Ordering::Acquire) {
         return;
     }
-    // Another chunk packet can replace the column without an unload.
-    forget(pos);
+    // A mesh can finish before the full column packet. Invalidate the
+    // old palette immediately, but retain pending fall hints until the new
+    // section arrives. The client revalidates them against current blocks.
+    if let Ok(mut m) = COLUMNS.lock() {
+        m.masks.remove(&pos);
+    }
     let Some(&k) = KEYS.get() else {
         return;
     };
@@ -485,6 +500,14 @@ pub fn unload() {
 }
 pub fn sync(host: &mut dyn ClientHost, enabled: bool, clear: bool, next: Option<Area>) {
     let enabled = enabled && KEYS.get().is_some();
+    if enabled && FALLING.get().is_none() {
+        let states: Option<Vec<_>> = (8..=15)
+            .map(|i| host.block_state_id(&format!("minecraft:water[level={i}]")))
+            .collect();
+        if let Some(keys) = states.and_then(|v| v.try_into().ok()) {
+            let _ = FALLING.set(keys);
+        }
+    }
     let previous = if let Ok(mut area) = AREA.lock() {
         std::mem::replace(&mut *area, next)
     } else {
@@ -638,7 +661,7 @@ impl SectionGeometry for Water {
         let [ox, oy, oz] = origin;
         let mut window = Window::new(origin);
         let sheet = material::Sheet::current();
-        let track = VIEW_OVERWORLD.load(Ordering::Acquire) && Columns::bit(oy >> 4).is_some();
+        let track = Columns::bit(oy >> 4).is_some();
         let mut hints = Vec::new();
         let tile = |cx: &mut dyn SectionGeometryContext, positions, color, light| {
             let (id, uvs) = sheet.sample(color, positions, origin);
@@ -720,7 +743,9 @@ impl SectionGeometry for Water {
                     if track
                         && state.block() == keys.water
                         && sides.contains(&Boundary::Air)
-                        && level.fluid_state(p).is_some_and(|water| water.falling)
+                        && falling(state, || {
+                            level.fluid_state(p).is_some_and(|water| water.falling)
+                        })
                     {
                         let mut open = 0;
                         for (i, side) in sides.iter().enumerate() {
@@ -755,10 +780,7 @@ impl SectionGeometry for Water {
                 }
             }
         }
-        if track
-            && let Ok(mut m) = COLUMNS.lock()
-            && m.masks.contains_key(&[ox >> 4, oz >> 4])
-        {
+        if track && let Ok(mut m) = COLUMNS.lock() {
             m.falls.replace(origin, hints);
         }
     }

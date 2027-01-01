@@ -195,12 +195,15 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
         [_, s] if s == "terrain" => {
             let [inland, simple] = client.scene.submitted;
             return format!(
-                "{} inland={inland} simple={simple} beads={} exits={} line={} falling={}",
+                "{} inland={inland} simple={simple} beads={} exits={} line={} falling={} fall_near={} fall_faces={} surface_pipeline={}",
                 crate::terrain::report(),
                 client.scene.lens.visible,
                 client.scene.lens.exits,
                 client.scene.waterline_tiles,
-                client.scene.falls.submitted
+                client.scene.falls.submitted,
+                client.scene.falls.nearby,
+                client.scene.falls.faces.len(),
+                u8::from(client.pipeline.is_some())
             );
         }
         [_, s] if s == "export" || s == "import" => {

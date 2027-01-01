@@ -33,6 +33,9 @@ impl Hint {
 }
 
 impl Index {
+    pub(super) fn sections(&self) -> usize {
+        self.0.len()
+    }
     pub(super) fn replace(&mut self, origin: Pos, cells: Vec<Hint>) {
         let key = origin.map(|v| v >> 4);
         if cells.is_empty() {
@@ -93,6 +96,7 @@ pub(crate) struct Falls {
     cells: Vec<Sample>,
     pub(crate) faces: Vec<PipelineQuad>,
     pub(crate) submitted: usize,
+    pub(crate) nearby: usize,
 }
 
 fn face([x, y, z]: Pos, head: i32, side: usize, flags: u8) -> PipelineQuad {
@@ -126,6 +130,7 @@ impl Falls {
         sun: f32,
         foam: bool,
     ) {
+        self.nearby = 0;
         self.cells.clear();
         self.faces.clear();
         if !VIEW_OVERWORLD.load(Ordering::Acquire) || radius == 0 {
@@ -136,6 +141,7 @@ impl Falls {
         if let Ok(m) = COLUMNS.lock() {
             m.falls.near(&mut self.cells, eye, radius, area);
         }
+        self.nearby = self.cells.len();
         let limit = radius.clamp(1, 16) as usize * 16;
         if self.cells.len() > limit {
             self.cells.select_nth_unstable_by_key(limit, |s| {
@@ -147,8 +153,13 @@ impl Falls {
         // A delayed mesh job or an edit can leave an obsolete hint. Never
         // turn a source, a standing pool or a closed face into a waterfall.
         self.cells.retain_mut(|s| {
-            if level.block(host, s.p) != Some(keys.water)
-                || !level.fluid_state(host, s.p).is_some_and(|w| w.falling)
+            let Some(state) = level.block_state(host, s.p) else {
+                return false;
+            };
+            if state.block() != keys.water
+                || !super::falling(state, || {
+                    level.fluid_state(host, s.p).is_some_and(|w| w.falling)
+                })
             {
                 return false;
             }

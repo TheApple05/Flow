@@ -39,10 +39,17 @@ def census(c, report, name):
     water = {p: s for p, s in cells.items() if s.split("[")[0] == "water"}
     falling = {p for p, s in water.items() if re.search(r"level=(8|9|1[0-5])\b", s)}
     runs = [sum((x, y, z) in falling for y in range(-7, 19)) for x, z in COLUMNS]
+    air = {"air", "cave_air", "void_air"}
+    exposed = sum(
+        cells.get((x+dx, y, z+dz)) in air
+        for x, y, z in falling if abs(x-43) <= 8 and abs(z-32) <= 8
+        for dx, dz in ((1, 0), (0, 1), (-1, 0), (0, -1))
+    )
     digest = hashlib.sha256(json.dumps(sorted(water.items())).encode()).hexdigest()
     report[name] = {
         "water_blocks": len(water),
         "falling": len(falling),
+        "near_exposed_sides": exposed,
         "column_lengths": runs,
         "state_sha256": digest,
     }
@@ -51,11 +58,10 @@ def census(c, report, name):
     return water
 
 
-def compare(c, folder):
+def compare(c, folder, counts):
     """Same camera, unedited water. Leave the optics switch as we found it."""
     from flow_terrain import terrain
 
-    counts = {}
     c.call("key", "f1", "tap")
     try:
         for mode in ("smooth", "static", "realistic", "voxel", "restored"):
@@ -66,18 +72,18 @@ def compare(c, folder):
                 c.command("flowstyle " + ("smooth" if mode == "restored" else mode))
             c.call("wait", 12)
             counts[mode] = terrain(c)
+            print(mode, counts[mode], flush=True)
             c.call("wait", 3)
             c.call("screenshot", folder / f"{mode}.png")
             if mode == "smooth":
                 c.call("wait", 8)
                 c.call("screenshot", folder / "smooth-later.png")
             require((counts[mode]["falling"] > 0) == (mode != "static"),
-                    f"unexpected submitted falls in {mode}")
+                    f"unexpected submitted falls in {mode}: {counts[mode]}")
     finally:
         c.command("flowstyle smooth")
         c.command("flowstyle effect optics true")
         c.call("key", "f1", "tap")
-    return counts
 
 
 def run(args, report):
@@ -116,7 +122,8 @@ def run(args, report):
         c.call("wait", 160)
         same(c, "automatic")
         if args.optics:
-            report["views"] = compare(c, args.output)
+            report["views"] = {}
+            compare(c, args.output, report["views"])
             same(c, "after_styles")
         c.call("screenshot", args.output / "automatic.png")
     with launch(args, "reopened", args.client, checked) as c:
