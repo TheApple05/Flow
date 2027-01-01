@@ -26,3 +26,12 @@ Each row started at **15,728,640 units**. The ledger includes airborne water, so
 ## Scope
 
 The tide is a local sinusoidal open boundary with a 12,000-step period. Wind drives exposed faces and falling parcels. The forcing controls act on the managed shore, including its vertical curtain. A flat tank does not establish behavior throughout a long river, a whole ocean or a remote valley. A crest height limit applies to the imposed offshore signal. Interference, reflected waves and displaced water inside the basin can exceed that signal. No wave deletes water to meet the requested height.
+
+## Repeat on a copy of the showcase
+
+Run the [live forcing exercise](../../tools/flow_forcing.py) with an operator on an isolated world. The [plume exercise](../../tools/flow_plume.py) also changes water composition. Start from a fresh copy for comparisons. Both scripts store the readings before checking them and refuse to overwrite an existing report. The optional `--lockkeeper` argument on the second command requires the matching [example mod](../../flow-examples/README.md).
+
+```sh
+python tools/flow_forcing.py --disposable --ctl CTL --socket ENDPOINT --out forcing.json
+python tools/flow_plume.py --disposable --ctl CTL --socket ENDPOINT --out plume.json
+```
