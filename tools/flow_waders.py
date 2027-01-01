@@ -155,13 +155,28 @@ def pair(host, guest, report, *, reload=False):
     wet = observe("together", both, plain)
     require(samples["together"]["host"]["drag"] > samples["together"]["guest"]["drag"],
             "load did not change deep-water resistance")
+    # Starting at y=176.05 puts both survival players on the stone bed.
+    # Forward alone is a submerged walk. Check that separately, then
+    # kick off and keep moving while clear of the bottom.
     with key(host, "w"), key(guest, "w"):
-        report["host_swim"] = tick_until(host, -3)
-        report["guest_swim"] = tick_until(guest, -3)
+        report["host_walk"] = tick_until(host, -3)
+        report["guest_walk"] = tick_until(guest, -3)
+    floor = report["floor"] = status(host)
+    require(floor["strides"] > wet["strides"], "missing submerged steps")
+    with key(host, "w"), key(guest, "w"):
+        with key(host, "space"), key(guest, "space"):
+            host.call("wait", 15)
+            report["kick"] = {
+                "host": host.call("state")["player"]["block_pos"],
+                "guest": guest.call("state")["player"]["block_pos"],
+            }
+        report["host_swim"] = tick_until(host, 1)
+        report["guest_swim"] = tick_until(guest, 1)
     host.command("flow shoreeffect drag false")
     guest.call("wait", 10)
     moved = observe("just_weight", weight, off)
-    require(moved["strokes"] > wet["strokes"], "swimming left no strokes")
+    report["moved"] = moved
+    require(moved["strokes"] > floor["strokes"], "swimming left no strokes")
     host.command("flow shoreeffect drag true")
     host.command("flow shoreeffect gear false")
     guest.call("wait", 10)
