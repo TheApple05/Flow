@@ -15,6 +15,8 @@ mod crests;
 #[path = "frustum.rs"]
 mod frustum;
 use frustum::Frustum;
+#[path = "layout.rs"]
+mod layout;
 
 const ID: &str = "flow:shore";
 const TRACK: usize = 256;
@@ -23,6 +25,7 @@ struct Frame {
     now: Picture,
     prev: Option<Picture>,
     at: Instant,
+    layout: std::cell::OnceCell<layout::Layout>,
 }
 #[derive(Default)]
 struct Client {
@@ -100,6 +103,7 @@ impl IPayloadHandler for Receive {
             now,
             prev,
             at: Instant::now(),
+            layout: Default::default(),
         });
         Ok(())
     }
@@ -565,7 +569,7 @@ struct Mesh {
     quads: Vec<PipelineQuad>,
     floor: Vec<PipelineQuad>,
     tracks: Vec<Option<Thread>>,
-    previous: Vec<Option<[f32; 3]>>,
+    shelf: Vec<Rim>,
     connected: Vec<bool>,
 }
 #[derive(Clone, Copy)]
@@ -652,8 +656,8 @@ impl Mesh {
         let [x, y, z] = std::array::from_fn(|k| (camera[k] - f64::from(f.now.origin[k])) as f32);
         let i = crate::surf::cell_at(x, z)?;
         let at = [x.floor() as i32, y.floor() as i32, z.floor() as i32];
-        if f.now.ledges.contains_key(&at) {
-            return plane_at(Self::ledge_top(f, at, self.alpha).map(|v| v.point), x, z);
+        if let Some(rim) = f.ledge_top(at, self.alpha) {
+            return plane_at(rim.map(|v| v.point), x, z);
         }
         if self.cell.get(i)?.depth <= 0. {
             return None;
@@ -1163,42 +1167,11 @@ impl Mesh {
         }
     }
 
-    fn ledge_top(frame: &Frame, [x, y, z]: [i32; 3], alpha: f32) -> [Rim; 4] {
-        let cells = &frame.now.ledges;
-        let height = |p: &[i32; 3]| {
-            let c = cells.get(p)?;
-            let old = frame.prev.as_ref().and_then(|a| a.ledges.get(p));
-            let level = lerp(old.map_or(p[1] as f32, |b| b.height), c.height, alpha);
-            let air = lerp(old.map_or(0., |b| b.foam), c.foam, alpha);
-            Some((level.max(p[1] as f32 + 0.006), air))
-        };
-        // A shared world-space corner keeps a sloping pool watertight.
-        let corner = |[dx, dz]: [i32; 2]| {
-            let (u, v) = (x + dx, z + dz);
-            let mut sum = 0.;
-            let mut foam = 0.;
-            let mut count = 0.;
-            for i in [u - 1, u] {
-                for j in [v - 1, v] {
-                    if let Some((h, air)) = height(&[i, y, j]) {
-                        sum += h;
-                        foam += air;
-                        count += 1.;
-                    }
-                }
-            }
-            Rim {
-                point: [u as f32, sum / count, v as f32],
-                air: foam / count,
-            }
-        };
-        [[0, 0], [0, 1], [1, 1], [1, 0]].map(corner)
-    }
-
     fn ledges(&mut self, frame: &Frame, mat: Material, alpha: f32, wet_edges: bool) {
-        let cells = &frame.now.ledges;
-        for (&[x, y, z], c) in cells {
-            let rim = Self::ledge_top(frame, [x, y, z], alpha);
+        let plan = frame.layout();
+        plan.sample(alpha, &mut self.shelf);
+        for ((&[x, y, z], c), tile) in frame.now.ledges.iter().zip(&plan.tiles) {
+            let rim = tile.corners.map(|i| self.shelf[i]);
             let top = rim.map(|v| v.point);
             let uv = top.map(|p| [p[0], p[2]]);
             if mat.optics && top.iter().all(|p| p[1] < y as f32 + 0.008) {
@@ -1219,8 +1192,8 @@ impl Mesh {
             let air = rim.map(|v| v.air * mat.foam);
             let pigment = water_color(air, c.fresh, c.mud, c.velocity);
             self.quads.push(mat.packed(top, uv, 0, pigment));
-            for (edge, [dx, dz]) in [[-1, 0], [0, 1], [1, 0], [0, -1]].into_iter().enumerate() {
-                if cells.contains_key(&[x + dx, y, z + dz]) {
+            for (edge, [dx, _]) in super::codec::Spill::DIR.into_iter().enumerate() {
+                if tile.inside[edge] {
                     continue;
                 }
                 let a = top[edge];
@@ -1246,16 +1219,10 @@ impl Mesh {
     // while they still form a continuous path. Reuse every vertex where
     // two segments meet. A stopped outlet leaves its last drops in flight.
     fn rivulets(&mut self, f: &Frame, mat: Material, alpha: f32) -> Vec<bool> {
-        let mut trails = Vec::new();
-        for (i, b) in f.now.air.iter().enumerate() {
-            if let Some(key) = b.spill {
-                trails.push((key, b.age, i));
-            }
-        }
+        let trails = &f.layout().trails;
         if trails.is_empty() {
             return Vec::new();
         }
-        trails.sort_unstable();
         let mut drawn = vec![false; f.now.air.len()];
         let mut start = 0;
         while start < trails.len() {
@@ -1279,7 +1246,9 @@ impl Mesh {
             {
                 continue;
             }
-            let rim = Self::ledge_top(f, key.cell, alpha);
+            let Some(rim) = f.ledge_top(key.cell, alpha) else {
+                continue;
+            };
             let [dx, dz] = super::codec::Spill::DIR[key.face];
             let across = |[x, y, z]: [f32; 3], r: f32| {
                 let side = [dz as f32 * r, -dx as f32 * r];
@@ -1351,21 +1320,13 @@ impl Mesh {
         let now = &frame.now;
         self.tracks.clear();
         self.tracks.resize(TRACK * LANES, None);
-        self.previous.clear();
-        if let Some(prev) = &frame.prev {
-            self.previous.resize(TRACK * LANES, None);
-            for d in &prev.air {
-                if d.lane != FREE {
-                    self.previous[d.lane as usize * TRACK + d.age as usize] = Some(d.pos);
-                }
-            }
-        }
+        let previous = &frame.layout().previous;
         for d in &now.air {
             if d.lane == FREE {
                 continue;
             }
             let key = d.lane as usize * TRACK + d.age as usize;
-            let pos = match self.previous.get(key) {
+            let pos = match previous.get(key) {
                 Some(Some(old)) => mix3(*old, d.pos, alpha),
                 _ => d.pos,
             };
@@ -1924,6 +1885,7 @@ mod tests {
             }
             let next = picture(&super::super::codec::snapshot(&state)).unwrap();
             frame.prev = Some(std::mem::replace(&mut frame.now, next));
+            frame.layout.take();
             if ![225, 408, 480].contains(&step) {
                 continue;
             }
@@ -1952,17 +1914,24 @@ mod tests {
             }
             mat.style = 1;
             mat.optics = true;
-            let start = std::time::Instant::now();
-            for i in 0..512 {
-                let alpha = ((i * 19) % 64) as f32 / 63.;
-                mesh.assemble(black_box(&frame), mat, alpha);
-                black_box(&mesh);
+            // Exercise both one draw per packet and a typical sequence
+            // of eight interpolated draws. Include layout construction.
+            for refresh in [1, 8, 0] {
+                let start = std::time::Instant::now();
+                for i in 0..512 {
+                    if refresh != 0 && i % refresh == 0 {
+                        frame.layout.take();
+                    }
+                    let alpha = ((i * 19) % 64) as f32 / 63.;
+                    mesh.assemble(black_box(&frame), mat, alpha);
+                    black_box(&mesh);
+                }
+                println!(
+                    "Cove step={step} quads={count} digest={:016x} mean_ns={} refresh={refresh}",
+                    hash.finish(),
+                    start.elapsed().as_nanos() / 512
+                );
             }
-            println!(
-                "Cove step={step} quads={count} digest={:016x} mean_ns={}",
-                hash.finish(),
-                start.elapsed().as_nanos() / 512
-            );
         }
     }
 
@@ -1992,6 +1961,7 @@ mod tests {
             now: make(0.),
             prev: Some(make(-0.5)),
             at: Instant::now(),
+            layout: Default::default(),
         };
         let mat = Material {
             optics: true,
@@ -2128,6 +2098,7 @@ mod tests {
             let packet = super::super::codec::snapshot(&state);
             assert!(packet.len() < 18000);
             f.now = picture(&packet).unwrap();
+            f.layout.take();
             mesh.quads.clear();
             let joined = mesh.rivulets(&f, mat, 1.);
             let arcs = joined.iter().filter(|b| **b).count();
@@ -2226,9 +2197,11 @@ mod tests {
             vec![true, true, true, false, false]
         );
         f.now.air.drain(1..4);
+        f.layout.take();
         f.now.air[1].age = 13;
         assert_eq!(mesh.rivulets(&f, mat, 1.), vec![false; 2]);
         f.now.ledges.clear();
+        f.layout.take();
         assert_eq!(mesh.rivulets(&f, mat, 1.), vec![false; 2]);
     }
 
@@ -2333,6 +2306,7 @@ mod tests {
                 .all(|q| ((q.uv[0][0] as u32 / 64) >> 8) & 7 == 0)
         );
         f.now.ledges.clear();
+        f.layout.take();
         f.now.ledges.insert(
             [4, 22, 9],
             Sample {
