@@ -11,25 +11,34 @@ pub(super) struct Plankton {
     next: Vec<f32>,
 }
 
+// A flash is brief. At three ticks between samples an individual flash
+// can be shorter than one observation. This tail represents many flashes
+// across the width of a block and continues between observations.
+const FLASH_DECAY: f32 = 6.;
+
 fn excitation(
     c: Sample,
     old: Option<Sample>,
     [algae, organic, pollution, _]: [f32; 4],
     temp: f32,
+    interval: f32,
 ) -> f32 {
     if c.depth < 0.08 || c.frost >= 0.42 || c.fresh > 0.97 || !(5.0..38.).contains(&temp) {
         return 0.;
     }
-    // A uniform current by itself should not produce a luminous river.
-    let start = old.map_or(0., |b| {
-        let dv = [c.velocity[0] - b.velocity[0], c.velocity[1] - b.velocity[1]];
-        let speed = (dv[0].abs() + dv[1].abs() - 0.12).max(0.);
-        speed * 0.56 + (c.foam - b.foam).max(0.) * 2.4
-    });
+    let Some(b) = old else { return 0. };
+    // Use the change in motion and newly entrained air. Old foam rides
+    // the current without repeatedly exciting the same patch. A missed
+    // packet must not amplify a slow change in speed into an impact.
+    let dv = [0, 1].map(|i| c.velocity[i] - b.velocity[i]);
+    let acceleration = dv[0].hypot(dv[1]) / interval.max(0.10);
+    let impulse = ((acceleration - 2.8) * 0.25).clamp(0., 1.);
+    let bubbles = ((c.foam - b.foam - 0.055) * 2.4).clamp(0., 1.);
+    let start = impulse * impulse + bubbles * bubbles;
     let water = (1. - c.fresh) * (1. - pollution) * (1. - c.mud);
     let food = (3.6 * algae + 6.4 * organic).min(1.);
     let warm = ((temp - 5.) / 10.).clamp(0., 1.) * ((38. - temp) / 9.).clamp(0., 1.);
-    water * food * warm * (start + 0.25 * c.foam).min(1.)
+    water * food * warm * start.min(1.)
 }
 
 impl Plankton {
@@ -47,7 +56,7 @@ impl Plankton {
         });
         let dt = prev.map_or(0., |q| (p.step - q.step) as f32 * crate::surf::DT);
         let fading = prev.is_some_and(|q| self.step == Some(q.step)) && self.values.len() == N;
-        let decay = (-dt * 1.76).exp();
+        let decay = (-dt * FLASH_DECAY).exp();
         self.next.clear();
         self.next.reserve(N);
         for (i, &c) in p.cells.iter().enumerate() {
@@ -58,7 +67,7 @@ impl Plankton {
             let old = prev
                 .map(|p| p.cells[i])
                 .filter(|v| v.depth > 0. && v.touches(&c));
-            let energy = excitation(c, old, a, temp);
+            let energy = excitation(c, old, a, temp, dt);
             let left = if fading && c.depth > 0. && c.fresh < 0.97 && c.frost < 0.42 {
                 let u = (x as f32 - (c.velocity[0] * dt).clamp(-1., 1.)).clamp(0., (W - 1) as f32);
                 let v = (z as f32 - (c.velocity[1] * dt).clamp(-1., 1.)).clamp(0., (H - 1) as f32);
@@ -114,21 +123,90 @@ mod tests {
             velocity: [0.8, 0.5],
             ..Default::default()
         };
-        assert_eq!(excitation(c, Some(c), living, 20.), 0.);
+        assert_eq!(excitation(c, Some(c), living, 20., 0.15), 0.);
         let old = c;
         c.velocity[0] += 1.;
         c.foam = 0.22;
-        let value = excitation(c, Some(old), living, 20.);
+        let value = excitation(c, Some(old), living, 20., 0.15);
+        assert_eq!(excitation(c, Some(c), living, 20., 0.15), 0.);
+        assert_eq!(excitation(c, None, living, 20., 0.15), 0.);
+        let mut slower = c;
+        slower.velocity[1] -= 0.32;
+        assert_eq!(excitation(slower, Some(c), living, 20., 0.30), 0.);
         assert!(value > 0.7);
         for t in [-5., 0., 5., 40., 65.] {
-            assert_eq!(excitation(c, Some(old), living, t), 0.)
+            assert_eq!(excitation(c, Some(old), living, t, 0.15), 0.)
         }
-        assert_eq!(excitation(c, Some(old), [0.; 4], 20.), 0.);
-        assert_eq!(excitation(c, Some(old), [0.5, 0.2, 1., 0.], 20.), 0.);
+        assert_eq!(excitation(c, Some(old), [0.; 4], 20., 0.15), 0.);
+        assert_eq!(excitation(c, Some(old), [0.5, 0.2, 1., 0.], 20., 0.15), 0.);
         c.fresh = 0.5;
-        assert_eq!(excitation(c, Some(old), living, 20.), 0.5 * value);
+        assert_eq!(excitation(c, Some(old), living, 20., 0.15), 0.5 * value);
         c.fresh = 1.;
-        assert_eq!(excitation(c, Some(old), living, 20.), 0.);
+        assert_eq!(excitation(c, Some(old), living, 20., 0.15), 0.);
+    }
+
+    #[test]
+    fn splash_lights_a_local_wake_then_the_closed_pool_goes_dark() {
+        use super::super::{
+            Shore,
+            codec::{picture, snapshot},
+        };
+        use crate::surf::{Column, Pool, UNIT};
+
+        let mut pool = Pool::new(
+            (0..N)
+                .map(|i| {
+                    let mut c = Column::default();
+                    if (8..=24).contains(&(i % W)) && (12..=28).contains(&(i / W)) {
+                        c.bed = -3;
+                        c.mass = 3 * UNIT;
+                        c.mix.algae = 0.23;
+                        c.mix.organic = 0.07;
+                        c.mix.celsius = 20.;
+                    }
+                    c
+                })
+                .collect(),
+        );
+        pool.ocean = false;
+        pool.swell = 0.;
+        let mut shore = Shore::new([-16, 180, -20], pool);
+        let mut glow = Plankton::default();
+        let mut prev = picture(&snapshot(&shore)).unwrap();
+        let mut history = Vec::new();
+        for t in 1..=180 {
+            if t == 13 {
+                for x in [14, 16, 18] {
+                    shore.pool.disturb(x + W * 22, 3., [0.; 2]);
+                }
+            }
+            shore.pool.tick_with(|_| false);
+            assert_eq!(shore.pool.error(), 0);
+            if t % 3 != 0 {
+                continue;
+            }
+            let now = picture(&snapshot(&shore)).unwrap();
+            let lights = glow.observe(&now, Some(&prev), true);
+            let count = lights.iter().filter(|&&v| v > 0.025).count();
+            let power = lights.iter().sum::<f32>();
+            let peak = lights[16 + W * 22];
+            if t <= 12 {
+                assert_eq!(power, 0.);
+            }
+            history.push((t, count, power, peak));
+            prev = now;
+        }
+        let peak = history[4..9].iter().map(|v| v.2).fold(0., f32::max);
+        assert!(history[4].3 > 0.5 && peak > 2., "{history:?}");
+        // Outgoing waves are allowed to flare at the wall. After several
+        // crossings a weak oscillation should not light most of the pool.
+        assert!(
+            history
+                .iter()
+                .filter(|v| v.0 >= 120)
+                .all(|v| v.1 < 20 && v.2 < peak * 0.25),
+            "{history:?}"
+        );
     }
 
     fn pond(step: u64) -> Picture {
@@ -173,7 +251,7 @@ mod tests {
         let a = glow.observe(&peak, Some(&old), true)[i];
         assert!(a > 0.97);
         let out = glow.observe(&still, Some(&peak), true);
-        assert!((out[i] - a * (-1.76_f32 * 0.2).exp()).abs() < 0.00001);
+        assert!((out[i] - a * (-FLASH_DECAY * 0.2).exp()).abs() < 0.00001);
         assert_eq!(out[b], 0.);
         let cooled = out[i];
         // A second render of the same packet must not cool it twice.
@@ -183,7 +261,8 @@ mod tests {
         // A connected channel does carry the same trace downstream.
         still.cells[i + 1] = calm;
         glow.observe(&peak, Some(&old), true);
-        assert!(glow.observe(&still, Some(&peak), true)[b] > 0.54);
+        let advected = glow.observe(&still, Some(&peak), true)[b];
+        assert!((advected - 0.81 * cooled).abs() < 0.00001);
         old.step = 36;
         assert_eq!(glow.observe(&old, Some(&still), true)[i], 0.);
     }
