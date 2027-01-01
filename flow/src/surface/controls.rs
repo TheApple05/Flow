@@ -59,6 +59,11 @@ fn specs(mut visit: impl FnMut(&str, SettingSpec)) {
             "Local water in blocks. Zero follows quality. The server controls simulation distance.",
         ),
     );
+    visit(
+        "Appearance",
+        SettingSpec::range("drift","Drifting leaves and insects",0.,100.,1.,f64::from(s.drift))
+            .tooltip("Local density near trees and sheltered banks. Zero hides debris and insects. Quality sets the maximum."),
+    );
     for ((key, label), on) in EFFECTS.into_iter().zip(EFFECT_LABELS).zip(s.effects) {
         visit("Appearance", SettingSpec::toggle(key, label, on));
     }
@@ -97,7 +102,7 @@ impl Settings {
             (k, SettingValue::Range(n))
                 if n.is_finite()
                     && n.fract() == 0.
-                    && (k == "target" || k == "radius" || k.starts_with("level.")) =>
+                    && (matches!(k, "target" | "radius" | "drift") || k.starts_with("level.")) =>
             {
                 self.set(k, &n.to_string())
             }
@@ -113,6 +118,7 @@ impl Settings {
             ("quality", self.quality, old.quality),
             ("target", self.target, old.target),
             ("radius", self.radius, old.radius),
+            ("drift", self.drift, old.drift),
         ] {
             if a != b {
                 write(name, a.to_string());
@@ -163,7 +169,7 @@ pub(crate) fn changed(h: &dyn ClientHost, e: &SettingChangedEvent<'_>) {
             .setting_choice(key)
             .map(|v| SettingValue::Choice(v as usize)),
         k if EFFECTS.contains(&k) => h.setting_bool(k).map(SettingValue::Toggle),
-        k if k == "target" || k == "radius" || k.starts_with("level.") => {
+        k if matches!(k, "target" | "radius" | "drift") || k.starts_with("level.") => {
             h.setting_f64(k).map(SettingValue::Range)
         }
         _ => None,
@@ -219,6 +225,7 @@ mod tests {
         a.quality = 5;
         a.radius = 9;
         a.target = 144;
+        a.drift = 0;
         a.effects.fill(false);
         a.volume.fill(17);
         let mut b = Settings::default();
@@ -247,6 +254,8 @@ mod tests {
             "level.fall=101",
             "level.other=55",
             "radius=17",
+            "drift=101",
+            "drift=-1",
             "target=18",
             "target=243",
             "foam=false\nmode=creative",

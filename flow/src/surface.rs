@@ -38,6 +38,7 @@ struct Settings {
     quality: u8,
     target: u8,
     radius: u8,
+    drift: u8,
     effects: [bool; EFFECTS.len()],
     volume: [u8; crate::soundscape::NAMES.len()],
 }
@@ -48,6 +49,7 @@ impl Default for Settings {
             quality: 0,
             target: 60,
             radius: 0,
+            drift: 75,
             effects: [true; EFFECTS.len()],
             volume: [60, 55, 45, 30, 40, 25],
         }
@@ -71,6 +73,7 @@ impl Settings {
                     as u8
             }
             "target" => self.target = value.parse().ok().filter(|n| (20..=240).contains(n))?,
+            "drift" => self.drift = value.parse().ok().filter(|&n| n <= 100)?,
             "radius" => self.radius = value.parse().ok().filter(|n| *n <= MAX_RADIUS as u8)?,
             _ if key.starts_with("level.") => {
                 let ix = crate::soundscape::NAMES
@@ -118,6 +121,7 @@ impl Settings {
             STYLES[self.style as usize], QUALITIES[self.quality as usize]
         );
         let _ = writeln!(out, "target={}\nradius={}", self.target, self.radius);
+        let _ = writeln!(out, "drift={}", self.drift);
         for (name, on) in EFFECTS.into_iter().zip(self.effects) {
             let _ = writeln!(out, "{name}={on}");
         }
@@ -165,6 +169,7 @@ pub fn commands(e: &mut RegisterClientCommandsEvent<'_>) {
         "flowstyle effect",
         "flowstyle effect <name:word> <enabled:boolean>",
         "flowstyle volume <name:word> <percent:integer>",
+        "flowstyle drift <percent:integer>",
         "flowstyle status",
         "flowstyle terrain",
         "flowstyle export",
@@ -210,6 +215,15 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
         [_, s] if s == "reset" => {
             options = Settings::default();
             "Restored Flow's default appearance".to_owned()
+        }
+        [_, s] if s == "drift" => {
+            let Some(CommandArgumentValue::Integer(percent)) = cmd.argument("percent") else {
+                return "Choose a local drift density from 0 to 100".into();
+            };
+            if options.set("drift", &percent.to_string()).is_none() {
+                return "Choose a local drift density from 0 to 100".into();
+            }
+            format!("Flow · drifting leaves and insects {percent}%")
         }
         [_, s] if s == "volume" => {
             let (Some(CommandArgumentValue::String(name)), Some(CommandArgumentValue::Integer(v))) =
@@ -354,12 +368,15 @@ pub fn volume(key: &str) -> u8 {
         .position(|&name| name == key)
         .map_or(0, |i| s.volume[i])
 }
-pub fn live_quality() -> Option<u8> {
+pub fn live_quality() -> Option<(u8, u8)> {
     if !ENABLED.load(Ordering::Relaxed) {
         return None;
     }
     let c = CLIENT.try_lock().ok()?;
-    (c.scene.style != 0).then_some(c.scene.options.quality)
+    (c.scene.style != 0).then_some((
+        c.scene.options.quality,
+        c.settings.unwrap_or_default().drift,
+    ))
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) struct WaterEffects {

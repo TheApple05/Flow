@@ -25,8 +25,15 @@ struct Frame {
     now: Picture,
     prev: Option<Picture>,
     at: Instant,
+    frozen: bool,
     layout: std::cell::OnceCell<layout::Layout>,
 }
+impl Frame {
+    fn fresh(&self) -> bool {
+        self.frozen || self.at.elapsed().as_secs_f32() <= 4.
+    }
+}
+
 #[derive(Default)]
 struct Client {
     frame: Option<Frame>,
@@ -103,6 +110,7 @@ impl IPayloadHandler for Receive {
             now,
             prev,
             at: Instant::now(),
+            frozen: false,
             layout: Default::default(),
         });
         Ok(())
@@ -165,6 +173,7 @@ pub fn clear() {
         c.submitted = 0;
         c.mesh.bubbles = Default::default();
         c.mesh.banks = Default::default();
+        c.mesh.drift = Default::default();
         if let Ok(mut stream) = crate::terrain::CURRENT.lock() {
             *stream = Default::default();
         }
@@ -207,7 +216,7 @@ pub fn status() -> String {
     let Some(f) = c.frame.as_ref() else {
         return "idle".into();
     };
-    if f.at.elapsed().as_secs_f32() > 4. {
+    if !f.fresh() {
         return "expired".into();
     }
     let stream = if !f.now.distant {
@@ -220,7 +229,15 @@ pub fn status() -> String {
     } else {
         "pending"
     };
-    format!("{stream} step={} quads={}", f.now.step, c.submitted)
+    let drift = &c.mesh.drift;
+    format!(
+        "{stream} step={} quads={} drift={} held={} rings={}",
+        f.now.step,
+        c.submitted,
+        drift.items.len(),
+        drift.items.iter().filter(|p| p.held).count(),
+        drift.rings.len()
+    )
 }
 
 // Read only retained terrain. Far tiles can describe the unedited generator,
@@ -271,33 +288,38 @@ pub fn extend(h: &mut dyn ClientHost) {
         frame,
         light,
         terrain,
+        mesh,
         ..
     } = &mut *client;
     let Some(frame) = frame else {
         return;
     };
+    frame.frozen = h.tick_rate().is_some_and(|r| r.frozen);
     if frame.now.distant {
+        mesh.drift = Default::default();
         if !terrain.is_some_and(|(o, t, _)| o == frame.now.origin && t == frame.now.step) {
             *terrain = Some((frame.now.origin, frame.now.step, covered(h, &frame.now)));
         }
         return;
     }
     *terrain = None;
-    let Some(quality) = crate::surface::live_quality() else {
+    let Some((quality, density)) = crate::surface::live_quality() else {
         return;
     };
     if !crate::surface::effect("optics") {
         return;
     }
-    if frame.at.elapsed().as_secs_f32() > 4. {
+    if !frame.fresh() {
         return;
     }
     light.update(h, &frame.now, quality);
+    mesh.drift
+        .observe(&frame.now, &light.sites, quality, density, light.weather);
     if !OPTICS.listened(h) {
         return;
     }
     let Some(frame) = &client.frame else { return };
-    if frame.at.elapsed().as_secs_f32() > 4. {
+    if !frame.fresh() {
         return;
     }
     let Some(p) = h.local_player().and_then(|p| p.entity().position(h)) else {
@@ -486,11 +508,7 @@ pub fn fog(e: &mut RenderFogEvent<'_>) -> bool {
     let Ok(client) = CLIENT.try_lock() else {
         return false;
     };
-    let Some(frame) = client
-        .frame
-        .as_ref()
-        .filter(|f| f.at.elapsed().as_secs_f32() <= 4.)
-    else {
+    let Some(frame) = client.frame.as_ref().filter(|f| f.fresh()) else {
         return false;
     };
     let top = client.mesh.at_eye(frame, e.camera);
@@ -523,11 +541,7 @@ pub fn submersion(e: &mut CameraSubmersionEvent<'_>) {
     let Ok(client) = CLIENT.try_lock() else {
         return;
     };
-    let Some(f) = client
-        .frame
-        .as_ref()
-        .filter(|f| f.at.elapsed().as_secs_f32() <= 4.)
-    else {
+    let Some(f) = client.frame.as_ref().filter(|f| f.fresh()) else {
         return;
     };
     let top = client.mesh.at_eye(f, e.camera);
@@ -561,6 +575,7 @@ struct Mesh {
     observation: Option<([i32; 3], u64)>,
     alpha: f32,
     bubbles: super::bubbles::Cloud,
+    drift: super::drift::Drift,
     banks: banks::Banks,
     sheet: usize,
     frustum: Option<Frustum>,
@@ -1097,9 +1112,96 @@ impl Mesh {
         self.ledges(frame, mat, alpha, wet_edges);
         self.fall(frame, mat, alpha);
         self.air(frame, mat, alpha);
+        self.draw_drift(mat, alpha);
         if wet_edges {
             self.banks
                 .draw(&self.cell, &self.rims, mat, &mut self.quads);
+        }
+    }
+
+    fn draw_drift(&mut self, mat: Material, alpha: f32) {
+        if !mat.optics || self.drift.items.is_empty() && self.drift.rings.is_empty() {
+            return;
+        }
+        let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
+        let card = |[x, z]: [f32; 2],
+                    rise: f32,
+                    r: f32,
+                    angle: f32,
+                    variant: f32,
+                    tone: f32,
+                    fade: f32| {
+            let i = crate::surf::cell_at(x, z)?;
+            let c = self.cell[i];
+            if c.depth <= 0. || c.frost > 0.45 {
+                return None;
+            }
+            let d =
+                ((eye[0] - x).powi(2) + (eye[1] - c.height - rise).powi(2) + (eye[2] - z).powi(2))
+                    .sqrt();
+            if !(0.09..32.).contains(&d) || r / d < 0.0016 {
+                return None;
+            }
+            let plane = self.rims[i].map(|v| v.point);
+            let y = plane_at(plane, x, z)?;
+            let (sn, cs) = angle.sin_cos();
+            let mut corners = [[0.; 3]; 4];
+            let mut k = 0;
+            for [u, v] in [[-r, -r], [-r, r], [r, r], [r, -r]] {
+                let a = x + u * cs - v * sn;
+                let b = z + u * sn + v * cs;
+                let top = if rise > 0. {
+                    y + rise + u * (0.57 * sn) + v * 0.29
+                } else {
+                    let j = crate::surf::cell_at(a, b)?;
+                    let next = self.cell[j];
+                    if next.depth <= 0.
+                        || !c.touches(&next)
+                        || (next.height - c.height).abs() > 0.42
+                    {
+                        return None;
+                    }
+                    plane_at(self.rims[j].map(|m| m.point), a, b)?
+                };
+                corners[k] = [a, top + 0.014, b];
+                k += 1;
+            }
+            if self.frustum.as_ref().is_some_and(|f| f.excludes(&corners)) {
+                return None;
+            }
+            let opacity = fade * (1. - (d - 23.).max(0.) / 9.);
+            Some(mat.quad(
+                corners,
+                [[8., 0.], [8., 1.], [9., 1.], [9., 0.]],
+                7,
+                [variant / 5., tone, 0., opacity],
+            ))
+        };
+        if !self.drift.rings.is_empty() && crate::surface::effect("ripples") {
+            for w in &self.drift.rings {
+                let f = (w.age + self.drift.dt * alpha) / 0.72;
+                if f < 1.
+                    && let Some(quad) = card(w.p, 0., 0.04 + f * w.size, 0., 5., f, 1. - f)
+                {
+                    self.quads.push(quad);
+                }
+            }
+        }
+        for d in &self.drift.items {
+            let mut pos = std::array::from_fn(|k| lerp(d.old[k], d.p[k], alpha));
+            let rise = lerp(d.prev_rise, d.rise, alpha);
+            let angle = d.angle + d.spin * alpha;
+            if rise > 0. {
+                let sway = 0.19 * rise.min(1.);
+                pos[0] += sway * (3.17 * angle).sin();
+                pos[1] += sway * (2.36 * angle).cos();
+            }
+            let kind = d.form as usize;
+            let r = [0.148, 0.092, 0.214, 0.056, 0.138][kind] * (0.84 + 0.32 * d.tone);
+            let fade = ((d.age + alpha * self.drift.dt) * 2.5).min(1.) * (d.life - d.age).min(1.);
+            if let Some(quad) = card(pos, rise, r, angle, kind as f32, d.tone, fade) {
+                self.quads.push(quad);
+            }
         }
     }
 
@@ -1598,7 +1700,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     let elapsed = f.at.elapsed().as_secs_f32();
     let eye = e.view.camera;
     let limit = if f.now.distant { 1088. } else { 300. };
-    if elapsed > 4.
+    if (!f.frozen && elapsed > 4.)
         || (eye[0] - f64::from(x)).abs() > limit
         || (eye[2] - f64::from(z)).abs() > limit
         || (f.now.distant && !terrain.is_some_and(|(o, _, ok)| o == f.now.origin && ok))
@@ -1961,6 +2063,7 @@ mod tests {
             now: make(0.),
             prev: Some(make(-0.5)),
             at: Instant::now(),
+            frozen: false,
             layout: Default::default(),
         };
         let mat = Material {

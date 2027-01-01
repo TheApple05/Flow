@@ -60,6 +60,49 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let info=pow(clamp(input.color.rgb,vec3<f32>(0.0),vec3<f32>(1.0)),vec3<f32>(1.0/2.2));
     let age=input.color.a;
     let mist=vec3<f32>(0.84,0.95,0.96)*light;
+    // Other kind-seven quads use UVs from zero to one. These cards
+    // ride the same interpolated plane as the surrounding water.
+    if kind==7u && local.x>7.5 {
+        let form=u32(round(info.x*5.0));
+        let point=(p-vec2<f32>(8.0,0.0))*2.0-1.0;
+        let side=abs(point.y);
+        let x=point.x;
+        let tone=info.y;
+        if form==5u {
+            let delta=length(point)-0.74;
+            let wave=1.0-smoothstep(0.022,0.093,abs(delta));
+            let opacity=wave*age*0.64;
+            if opacity<0.015 {discard;}
+            let water=mix(vec3<f32>(0.06,0.18,0.19)*light,mist,0.35+0.53*smoothstep(-0.048,0.05,delta));
+            return PipelineSurface(vec4<f32>(water,opacity),input.position);
+        }
+        var pigment=vec3<f32>(0.0);
+        if form==0u {
+            let width=0.53-0.54*abs(x+0.06)-0.13*x+0.031*sin(24.0*x);
+            if side>width && !(x<0.0 && side<0.032) {discard;}
+            let vein=min(side,abs(fract(2.95*x-3.9*side)-0.5)*0.57);
+            pigment=mix(vec3<f32>(0.117,0.245,0.023),vec3<f32>(0.66,0.29,0.032),tone*tone);
+            pigment+=vec3<f32>(0.12,0.085,0.01)*(1.0-smoothstep(0.012,0.042,vein));
+            pigment*=0.73+0.4*smoothstep(-0.051,0.14,point.y);
+        } else if form==1u {
+            let petal=vec2<f32>((x-0.16)/0.79,(side-0.17)/0.47);
+            if dot(petal,petal)>1.0 || side>0.54*(x+0.79) {discard;}
+            pigment=mix(vec3<f32>(0.86,0.205,0.29),vec3<f32>(1.0,0.74,0.83),clamp(0.45+0.7*x+0.15*tone,0.0,1.0));
+        } else if form==2u {
+            let bark=abs(point.y-0.066*sin(5.0*x));
+            if bark>0.078 && !(x>0.0 && x<0.61 && abs(point.y-0.65*x)<0.049) {discard;}
+            pigment=vec3<f32>(0.275,0.126,0.036)*(0.48+0.55*tone+0.29*smoothstep(-0.02,0.04,point.y));
+        } else if form==3u {
+            if min(length(point),min(length(point-vec2<f32>(0.56,0.34)),length(point+vec2<f32>(0.19,0.54))))>0.21 {discard;}
+            pigment=vec3<f32>(0.85,0.61,0.073);
+        } else {
+            let leg=min(abs(x+0.58*side-0.05),min(abs(x-0.44*side-0.21),abs(x+0.49+0.35*side)));
+            let body=length(point*vec2<f32>(1.7,6.5));
+            if body>1.0 && (side>0.91 || leg>0.042) {discard;}
+            pigment=vec3<f32>(0.012,0.018,0.019)+vec3<f32>(0.08,0.132,0.168)*(1.0-smoothstep(0.1,0.57,body));
+        }
+        return PipelineSurface(vec4<f32>(pigment*light,age*0.97),input.position);
+    }
     if kind==7u {
         let pos=p*2.0-1.0;
         let r=length(pos);

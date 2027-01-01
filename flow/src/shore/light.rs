@@ -90,7 +90,8 @@ pub struct Field {
     positions: Vec<(i32, i32)>,
     last: Option<i64>,
     biome: [f32; 3],
-    weather: f32,
+    pub(super) weather: f32,
+    pub(super) sites: Vec<super::drift::Site>,
 }
 impl Field {
     pub fn resolve(&mut self, h: &dyn ClientHost) {
@@ -107,6 +108,7 @@ impl Field {
         self.row = 0;
         self.stamp = None;
         self.fringe.samples.clear();
+        self.sites.clear();
         self.actors.clear();
         self.dirty = 0;
     }
@@ -174,6 +176,7 @@ impl Field {
             self.clear();
             self.origin = Some(scene.origin);
             self.land.resize(SIDE * ROW_BYTES, 0);
+            self.sites.resize(N, Default::default());
             self.biome = [0.12, 0.44, 0.69];
         }
         let Some(t) = level.game_time(h) else { return };
@@ -215,14 +218,27 @@ impl Field {
         let mut palette = HashMap::new();
         let mut changed = false;
         for (k, column) in columns.into_iter().enumerate() {
+            let (u, v) = self.positions[k];
+            let at = crate::surf::cell_at((u - a) as f32, (v - c) as f32);
             let value = if let Some(p) = column {
-                let rgb = *palette.entry(p.block).or_insert_with(|| {
+                let (rgb, leaf) = *palette.entry(p.block).or_insert_with(|| {
                     let [r, g, b, _] = states
                         .map_color(p.block)
                         .and_then(|i| states.map_color_rgba((i << 2) | 2))
                         .unwrap_or([116, 117, 117, 255]);
-                    (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b)
+                    let tint = (u32::from(r) << 16) | (u32::from(g) << 8) | u32::from(b);
+                    let leaf = h
+                        .block_states()
+                        .backend()
+                        .block_metadata_name(p.block.block())
+                        .ok()
+                        .map_or(0, super::drift::foliage);
+                    (tint, leaf)
                 });
+                if let Some(i) = at {
+                    self.sites[i] =
+                        super::drift::Site::observe(leaf, &p.biome, (p.height - y) as f32);
+                }
                 [
                     (p.height - y) as f32,
                     rgb as f32,
@@ -230,6 +246,9 @@ impl Field {
                     f32::from(p.block_light) / 15.,
                 ]
             } else {
+                if let Some(i) = at {
+                    self.sites[i] = Default::default();
+                }
                 [-512., 0., 0., 0.]
             };
             let start = (self.row * SIDE + k) * 16;
