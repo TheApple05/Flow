@@ -176,6 +176,14 @@ If a mob stays in the pool while you prepare to release the shore, turn trails o
 
 In 0.2.0-alpha.4 the Developer page also shows the active detail level. Auto evaluates separate windows of at least one second and six frames. The chart keeps every spike. Only the adaptive decision sets aside the longest interval in each window. Three consecutive windows averaging more than 125% of budget step down to Low, then Potato. Six windows below 106% of budget restore one level. Select a preset manually to keep its detail fixed. Horizon reports the whole frame interval here, including waits. Flow cannot tell how much of that was CPU work, GPU work or memory pressure from this counter alone.
 
+### Read the live graphs
+
+In 0.2.0-alpha.44, open **Developer** at Cascade Cove or **Statistics** from the ordinary water settings panel. **Next graph** switches between the last 128 frame times, wet cells, airborne parcels, shore payloads, arrival gaps and shore array sizes. Each chart scales to its own peak. Point to a bar to read a value. Orange frame bars exceeded 33.33 ms.
+
+**Hold graphs** keeps a copy of all six histories. You can change charts while watching a wave or opening a gate from a second client. Water, frame sampling and Auto continue to run. **Resume graphs** returns to live data. Leaving the page releases the copy.
+
+The last five charts sample incoming shore updates. A distant view can contain fewer cells and arrive less often. Payload counts the shore message before transport overhead. Arrival gap uses the client render clock, so two deliveries in one frame can read zero. Array size counts the current decoded cell, parcel and ice elements. It excludes previous frames, ledge maps, unused capacity and graphics memory. Use separate server measurements for tick time and simulation cost. Flow Visuals only shows local frame times.
+
 To share appearance and sound, use **Water settings → Details → Sound → Export preset** or `/flowstyle export`. This writes `config/flow/appearance.cfg` in your game folder, replacing any previous export. Copy it to the same location in another instance, then choose **Import preset** or run `/flowstyle import`. Keep your current preset elsewhere if you want to return to it. Import starts from defaults and accepts up to 2,048 bytes of local preferences. Unknown settings, repeated keys and invalid values leave the current appearance unchanged. Server rules, operator permissions and world data stay local to their world.
 
 Open `/flowmenu` and choose **Water settings**. Each client can use `/flowstyle smooth`, `realistic`, `voxel` or `off`. Use `/flowstyle quality` followed by `auto`, `potato`, `low`, `balanced`, `high` or `cinematic`. Check the shader and active options with `/flowstyle status`. Use `/flowstyle reset` to restore defaults. Switching graphics off leaves server water running.

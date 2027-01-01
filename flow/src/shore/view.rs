@@ -95,6 +95,12 @@ impl IPayloadHandler for Receive {
             bytes.0.len(),
             now.cells.iter().filter(|c| c.depth > 0.).count(),
             now.air.len(),
+            // Live element bytes in the three transmitted vectors only. The
+            // ledge tree, allocator slack and previous frame are out of scope.
+            std::mem::size_of_val(now.cells.as_slice())
+                + std::mem::size_of_val(now.air.as_slice())
+                + std::mem::size_of_val(now.hanging.as_slice()),
+            now.distant,
         );
         let mut c = CLIENT.lock().map_err(|_| fail())?;
         let prev = c.frame.take().map(|f| f.now).filter(|p| {
@@ -179,6 +185,7 @@ fn acoustics(p: &Picture) {
     crate::soundscape::shore([fall, surf, spray, bubbles]);
 }
 pub fn clear() {
+    crate::menu::leave_shore();
     super::hulls::clear();
     super::travel::clear();
     crate::soundscape::shore(Default::default());

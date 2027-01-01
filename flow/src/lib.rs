@@ -1,5 +1,6 @@
 //! Flow owns operator-enabled Overworld water. The server's normal
 //! block updates replicate the finite levels to players and store them in saves.
+const SHORE_RECEIVER: bool = true;
 mod aperture;
 pub mod api;
 mod automatic;

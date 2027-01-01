@@ -25,6 +25,8 @@ impl Moment {
 use Moment as Instant;
 
 const MOD: &str = "flow";
+// Flow Visuals has no shore receiver and must never offer world commands.
+use crate::SHORE_RECEIVER;
 static GUIDE: LazyLock<Mutex<Guide>> = LazyLock::new(Default::default);
 static AUTO: AtomicU8 = AtomicU8::new(0);
 // Keep the graph raw. Adapt on separate, non-overlapping intervals so a
@@ -102,21 +104,115 @@ enum Page {
     Water,
     Developer,
 }
+// Per-session traces. Never accumulate per-frame heap allocations while playing.
+// Shore samples arrive at different rates from frame samples. Keep their time
+// axes separate and keep collecting while the user inspects a held copy.
+const SAMPLES: usize = 128;
+#[derive(Clone)]
+struct History {
+    values: [f32; SAMPLES],
+    next: usize,
+    count: usize,
+}
+impl Default for History {
+    fn default() -> Self {
+        Self {
+            values: [0.; SAMPLES],
+            next: 0,
+            count: 0,
+        }
+    }
+}
+impl History {
+    fn push(&mut self, v: f32) {
+        self.values[self.next] = v;
+        self.next = (self.next + 1) % SAMPLES;
+        self.count = (self.count + 1).min(SAMPLES);
+    }
+    fn get(&self, n: usize) -> f32 {
+        self.values[(self.next + SAMPLES - self.count + n) % SAMPLES]
+    }
+}
+#[derive(Clone, Copy, Default, PartialEq, Eq)]
+enum Chart {
+    #[default]
+    Frames,
+    Cells,
+    Parcels,
+    Payload,
+    Interval,
+    Storage,
+}
+impl Chart {
+    fn next(self) -> Self {
+        match self {
+            Self::Frames => Self::Cells,
+            Self::Cells => Self::Parcels,
+            Self::Parcels => Self::Payload,
+            Self::Payload => Self::Interval,
+            Self::Interval => Self::Storage,
+            Self::Storage => Self::Frames,
+        }
+    }
+    fn series(self, r: &Readings) -> (&History, &'static str) {
+        match self {
+            Self::Frames => (&r.frames, "Frame time (ms)"),
+            Self::Cells => (&r.cells, "Wet cells"),
+            Self::Parcels => (&r.parcels, "Airborne parcels"),
+            Self::Payload => (&r.data, "Shore update (KiB)"),
+            Self::Interval => (&r.gaps, "Arrival gap (ms)"),
+            Self::Storage => (&r.arrays, "Shore arrays (KiB)"),
+        }
+    }
+}
+#[derive(Clone, Default)]
+struct Readings {
+    frames: History,
+    cells: History,
+    parcels: History,
+    data: History,
+    gaps: History,
+    arrays: History,
+    last_packet: Option<Instant>,
+    updates: u64,
+    bytes: u64,
+    distant: bool,
+}
+impl Readings {
+    fn observe(
+        &mut self,
+        now: Instant,
+        bytes: usize,
+        cells: usize,
+        drops: usize,
+        arrays: usize,
+        distant: bool,
+    ) {
+        // Delivery measured on the render clock, never an estimate of server TPS.
+        if let Some(then) = self.last_packet.replace(now) {
+            self.gaps
+                .push(now.duration_since(then).as_secs_f32() * 1000.);
+        }
+        self.updates += 1;
+        self.bytes += bytes as u64;
+        self.cells.push(cells as f32);
+        self.parcels.push(drops as f32);
+        self.data.push(bytes as f32 / 1024.);
+        self.arrays.push(arrays as f32 / 1024.);
+        self.distant = distant;
+    }
+}
 struct Guide {
     page: Page,
     world: bool,
     pending: Option<String>,
     opening: u8,
     caption: String,
-    frames: [f32; 128],
-    next: usize,
-    count: usize,
+    chart: Chart,
+    live: Readings,
+    held: Option<Box<Readings>>,
     last: Option<Instant>,
     cadence: Cadence,
-    updates: u64,
-    bytes: u64,
-    wet: usize,
-    drops: usize,
     trial: Option<(Instant, usize, f64, f64)>,
     request: Option<Instant>,
 }
@@ -128,15 +224,11 @@ impl Default for Guide {
             pending: None,
             opening: 0,
             caption: String::new(),
-            frames: [0.; 128],
-            next: 0,
-            count: 0,
+            chart: Chart::Frames,
+            live: Readings::default(),
+            held: None,
             last: None,
             cadence: Cadence::default(),
-            updates: 0,
-            bytes: 0,
-            wet: 0,
-            drops: 0,
             trial: None,
             request: None,
         }
@@ -156,12 +248,23 @@ pub fn field(world: bool) {
         g.world = world;
     }
 }
-pub fn observe(bytes: usize, cells: usize, drops: usize) {
+impl Guide {
+    fn readings(&self) -> &Readings {
+        self.held.as_deref().unwrap_or(&self.live)
+    }
+    fn hold(&mut self) {
+        self.held = self.held.is_none().then(|| Box::new(self.live.clone()));
+    }
+}
+pub fn observe(bytes: usize, cells: usize, drops: usize, arrays: usize, distant: bool) {
     if let Ok(mut g) = GUIDE.lock() {
-        g.updates += 1;
-        g.bytes += bytes as u64;
-        g.wet = cells;
-        g.drops = drops;
+        g.live
+            .observe(Instant::now(), bytes, cells, drops, arrays, distant);
+    }
+}
+pub fn leave_shore() {
+    if let Ok(mut g) = GUIDE.lock() {
+        g.live.last_packet = None;
     }
 }
 fn frame_budget(target: u8, limit: u32) -> f32 {
@@ -195,10 +298,7 @@ pub fn frame(h: &dyn ClientHost, e: &RenderLevelStageEvent<'_>) {
     if !dt.is_finite() || dt <= 0. {
         return;
     }
-    let i = g.next;
-    g.frames[i] = dt as f32;
-    g.next = (i + 1) % 128;
-    g.count = (g.count + 1).min(128);
+    g.live.frames.push(dt as f32);
     if let Some((_, n, sum, max)) = &mut g.trial {
         *n += 1;
         *sum += dt;
@@ -224,6 +324,8 @@ pub fn open(h: &dyn ClientHost, e: &CommandEvent<'_>) -> bool {
         return false;
     }
     if let Ok(mut g) = GUIDE.lock() {
+        g.held = None;
+        g.chart = Chart::Frames;
         g.page = if g.world && path.len() == 1 {
             Page::Home
         } else {
@@ -339,7 +441,12 @@ const CONTACT: &[Button] = &[
     ("toggle/droplets", "Camera drops"),
     ("settings", "All settings"),
 ];
-const DEVELOPER: &[Button] = &[("report", "Water balance"), ("region", "Region status")];
+const DEVELOPER: &[Button] = &[
+    ("chart", "Next graph"),
+    ("hold", "Hold graphs"),
+    ("report", "Water balance"),
+    ("region", "Region status"),
+];
 
 impl Page {
     fn title(self) -> &'static str {
@@ -365,6 +472,9 @@ impl Page {
             Self::Contact => CONTACT,
             Self::Audio => AUDIO,
             Self::Water => WATER,
+            Self::Developer if !SHORE_RECEIVER => {
+                &[("hold", "Hold graphs"), ("settings", "Settings")]
+            }
             Self::Developer => DEVELOPER,
         }
     }
@@ -416,7 +526,15 @@ pub fn widgets(h: &dyn ClientHost, e: &mut ScreenWidgetsEvent<'_>) {
                 text = format!("[ {label} ]");
             }
         }
-        let row = if g.page == Page::Developer { 4 } else { n / 2 };
+        if id == "hold" && g.held.is_some() {
+            text = "Resume graphs".into();
+        }
+        let row = n / 2
+            + if g.page == Page::Developer {
+                if SHORE_RECEIVER { 3 } else { 4 }
+            } else {
+                0
+            };
         let rect = [
             x + margin + dx * (n % 2) as f32,
             y + 36. + stride * row as f32,
@@ -485,7 +603,9 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
                     ("auto", _) => "Auto",
                     _ => mode,
                 };
-                format!("Frame time in ms  ·  {q}")
+                let (_, title) = g.chart.series(g.readings());
+                let state = if g.held.is_some() { "Held" } else { q };
+                format!("{title}  ·  {state}")
             }
             Page::Audio => format!(
                 "{} active sources  ·  click to change",
@@ -500,50 +620,78 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
     let fit = ((w - 18.) / d.text_width(&line).max(1.)).min(1.);
     d.text_scaled(&line, [x + 9., y + 21.], 0xffb1d2da, false, fit);
     if g.page == Page::Developer {
-        let plot = (b - 68.) * 0.36;
-        let bar = (w - 18.) / 128.;
+        let readings = g.readings();
+        let (series, _) = g.chart.series(readings);
+        let plot = (b - 68.) * (if SHORE_RECEIVER { 0.6 } else { 0.8 }) - 23.;
+        let bar = (w - 18.) / SAMPLES as f32;
         d.fill([x + 9., y + 36., w - 18., plot], 0xa0000a10);
-        for n in 0..g.count {
-            let v = g.frames[(g.next + 128 - g.count + n) % 128];
-            let height = (v / 66.67).min(1.) * plot;
-            d.fill(
-                [
-                    x + 9. + n as f32 * bar,
-                    y + 36. + plot - height,
-                    bar,
-                    height,
-                ],
-                if v > 33.33 { 0xffffb464 } else { 0xff65e0ca },
-            );
-        }
-        let ms = g.frames[..g.count].iter().sum::<f32>() / g.count.max(1) as f32;
-        let frame = ((e.screen.mouse[0] - x - 9.) / bar).floor();
-        let hover = frame >= 0.
-            && frame < g.count as f32
+        let data = &series.values[..series.count];
+        let peak = data.iter().copied().fold(0.0_f32, f32::max);
+        let mean = data.iter().sum::<f32>() / series.count.max(1) as f32;
+        let cursor = ((e.screen.mouse[0] - x - 9.) / bar).floor();
+        let hover = cursor >= 0.
+            && cursor < series.count as f32
             && (y + 36. ..=y + 36. + plot).contains(&e.screen.mouse[1]);
-        let stats = if hover {
-            let n = frame as usize;
-            d.fill(
-                [x + 9. + frame * bar, y + 36., bar.max(1.), plot],
-                0x99ffffff,
-            );
-            let v = g.frames[(g.next + 128 - g.count + n) % 128];
-            format!("Frame {}  ·  {v:.2} ms  ·  mean {ms:.1}", n + 1)
-        } else {
-            format!("Mean {ms:.1} ms  ·  {} frames", g.count)
+        let tint = match g.chart {
+            Chart::Frames | Chart::Cells => 0xff65e0ca,
+            Chart::Parcels | Chart::Storage => 0xffbda6ff,
+            Chart::Payload | Chart::Interval => 0xff64bdeb,
         };
-        let lines = [
-            stats,
-            format!("{} wet cells  ·  {} parcels", g.wet, g.drops),
-            format!("{} updates  ·  {} KiB received", g.updates, g.bytes / 1024),
-        ];
-        for (i, l) in lines.iter().enumerate() {
+        for n in 0..series.count {
+            let v = series.get(n);
+            let height = (v / peak.max(0.001)) * plot;
+            let left = x + 9. + n as f32 * bar;
+            let color = if g.chart == Chart::Frames && v > 33.33 {
+                0xffffb464
+            } else {
+                tint
+            };
+            if height > 0. {
+                d.fill([left, y + 36. + plot - height, bar, height], color);
+            }
+            if hover && cursor as usize == n {
+                d.fill([left, y + 36., bar.max(1.), plot], 0xaaffffff);
+            }
+        }
+        let stats = if series.count == 0 {
+            "Waiting for samples".to_owned()
+        } else if hover {
+            let n = cursor as usize;
+            format!(
+                "Sample {} of {}  ·  {:.2}",
+                n + 1,
+                series.count,
+                series.get(n)
+            )
+        } else {
+            format!("Mean {mean:.2}  ·  Peak {peak:.2}  ·  n {}", series.count)
+        };
+        let context = if !SHORE_RECEIVER {
+            "Flow Visuals  ·  Local frames".to_owned()
+        } else if readings.last_packet.is_none() {
+            "No shore data in view".to_owned()
+        } else {
+            let range = if readings.distant { "Far" } else { "Near" };
+            let wet = readings.cells.get(readings.cells.count - 1);
+            let air = readings.parcels.get(readings.parcels.count - 1);
+            match g.chart {
+                Chart::Payload | Chart::Interval => format!(
+                    "{} updates  ·  {} KiB received",
+                    readings.updates,
+                    readings.bytes / 1024
+                ),
+                Chart::Storage => "Latest cell, parcel and ice arrays".to_owned(),
+                _ => format!("{range}  ·  {wet:.0} wet cells  ·  {air:.0} parcels"),
+            }
+        };
+        for (i, line) in [stats, context].iter().enumerate() {
+            let scale = ((w - 18.) / d.text_width(line).max(1.)).min(0.88);
             d.text_scaled(
-                l,
+                line,
                 [x + 9., y + 38. + plot + 9. * i as f32],
                 0xffdeeff6,
                 false,
-                0.86,
+                scale,
             );
         }
     }
@@ -560,6 +708,8 @@ pub fn replay(start: bool) {
                 time.elapsed().as_secs_f64(),
                 total / n.max(1) as f64
             );
+            g.chart = Chart::Frames;
+            g.held = None;
             g.page = Page::Developer;
             g.opening = 10;
         }
@@ -620,7 +770,19 @@ pub fn tick(h: &mut dyn ClientHost) {
     };
     if let Some(page) = page {
         if let Ok(mut g) = GUIDE.lock() {
+            g.held = None;
             g.page = page;
+            g.caption.clear();
+        }
+        return;
+    }
+    if matches!(id, "chart" | "hold") {
+        if let Ok(mut g) = GUIDE.lock() {
+            if id == "hold" {
+                g.hold()
+            } else {
+                g.chart = g.chart.next()
+            }
             g.caption.clear();
         }
         return;
@@ -719,6 +881,46 @@ mod tests {
             assert_eq!(a.sample(16.), None);
         }
         assert_eq!(a.sample(16.), Some(16.));
+    }
+    #[test]
+    fn charts_wrap_and_hold_without_stopping_live_samples() {
+        let mut g = Guide::default();
+        for n in 0..SAMPLES + 3 {
+            g.live.frames.push(n as f32);
+        }
+        assert_eq!(g.live.frames.count, SAMPLES);
+        assert_eq!(g.live.frames.get(0), 3.);
+        g.live.observe(Moment(10), 2048, 25, 7, 8192, false);
+        assert_eq!(g.live.gaps.count, 0);
+        g.hold();
+        g.live.observe(Moment(150_000_010), 1024, 10, 2, 4096, true);
+        g.live.frames.push(500.);
+        for expected in [130., 25., 7., 2., 8.] {
+            if g.chart == Chart::Interval {
+                assert_eq!(g.chart.series(g.readings()).0.count, 0);
+                g.chart = g.chart.next();
+            }
+            let (s, _) = g.chart.series(g.readings());
+            assert_eq!(s.get(s.count - 1), expected);
+            g.chart = g.chart.next();
+        }
+        assert!(g.chart == Chart::Frames);
+        assert_eq!(g.readings().updates, 1);
+        g.hold();
+        assert_eq!(g.readings().frames.get(SAMPLES - 1), 500.);
+        assert_eq!(g.readings().bytes, 3072);
+        assert_eq!(g.readings().gaps.get(0), 150.);
+        assert!(g.readings().distant);
+        assert!(server_action("chart").is_none() && server_action("hold").is_none());
+    }
+    #[test]
+    fn client_only_has_no_shore_commands_or_empty_traces() {
+        let buttons = Page::Developer.buttons();
+        assert_eq!(buttons.iter().any(|(id, _)| *id == "chart"), SHORE_RECEIVER);
+        assert_eq!(
+            buttons.iter().any(|(id, _)| server_action(id).is_some()),
+            SHORE_RECEIVER
+        );
     }
     #[test]
     fn widget_actions_have_bounded_command_vocabulary() {

@@ -89,6 +89,23 @@ def guide(c, record, shots):
     select(c, "Developer")
     report["developer"] = labels(c)
     snap("developer")
+    if "Next graph" in report["developer"]:
+        # A held chart is a local copy. Keep sampling the live world while the
+        # player flips through that copy, then verify that the solver ran.
+        select(c, "Hold graphs")
+        report["held"] = labels(c)
+        require("Resume graphs" in report["held"], "hold did not latch")
+        before = status(c)["step"]
+        for trace in ("cells", "parcels", "payload", "interval", "storage", "frames"):
+            select(c, "Next graph")
+            require("Resume graphs" in labels(c), "chart selection lost hold")
+            snap("held-" + trace)
+        after = status(c)["step"]
+        report["held_steps"] = [before, after]
+        require(after > before, "holding charts stopped the world")
+        select(c, "Resume graphs")
+        require("Hold graphs" in labels(c), "chart did not return to live data")
+        snap("resumed")
     select(c, "Cove")
     select(c, "Travel")
     report["locations"] = labels(c)
