@@ -12,6 +12,9 @@ use std::sync::{LazyLock, Mutex};
 mod banks;
 #[path = "crests.rs"]
 mod crests;
+#[path = "frustum.rs"]
+mod frustum;
+use frustum::Frustum;
 
 const ID: &str = "flow:shore";
 const TRACK: usize = 256;
@@ -537,6 +540,7 @@ struct Mesh {
     bubbles: super::bubbles::Cloud,
     banks: banks::Banks,
     sheet: usize,
+    frustum: Option<Frustum>,
     rims: Vec<[Rim; 4]>,
     cell: Vec<Sample>,
     quads: Vec<PipelineQuad>,
@@ -1021,6 +1025,11 @@ impl Mesh {
             if focus {
                 self.floor_light(mat, i, now.cells[i]);
             }
+            // Keep the simulation samples and all rim entries. Submersion,
+            // foam, banks and the corner of a visible neighbour still use them.
+            if self.frustum.as_ref().is_some_and(|f| f.excludes(&vs)) {
+                continue;
+            }
             // The shader receives one colour per quad. Pack the four shared
             // corner values in its high bits and four readings of composition
             // and current in its low bits. This removes cell boundaries
@@ -1384,6 +1393,9 @@ impl Mesh {
                 // Height is the vertical texture coordinate. Neighbours
                 // use the same value even as the water accelerates.
                 let v = [pa, pb, pc, pd];
+                if self.frustum.as_ref().is_some_and(|f| f.excludes(&v)) {
+                    return;
+                }
                 let uv = std::array::from_fn(|k| [u + u8::from(k >= 2) as f32, v[k][1] * 0.25]);
                 self.quads.push(mat.quad(
                     v,
@@ -1526,13 +1538,17 @@ impl Mesh {
             let dir = if speed[1] > 0. { 1. } else { -1. };
             let [sx, sy, sz] = speed.map(|v| v * stretch * dir);
             let h = scale * 1.23 + sy;
+            let corners = [
+                [x - a + sx, y + h, z + b + sz],
+                [x - a - sx, y - h, z + b - sz],
+                [x + a - sx, y - h, z - b - sz],
+                [x + a + sx, y + h, z - b + sz],
+            ];
+            if self.frustum.as_ref().is_some_and(|f| f.excludes(&corners)) {
+                continue;
+            }
             self.quads.push(mat.quad(
-                [
-                    [x - a + sx, y + h, z + b + sz],
-                    [x - a - sx, y - h, z + b - sz],
-                    [x + a - sx, y - h, z - b - sz],
-                    [x + a + sx, y + h, z - b + sz],
-                ],
+                corners,
                 [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
                 2,
                 [1., jet as f32 / 3., (speed[1].abs() / 32.).min(1.), 1.],
@@ -1540,7 +1556,7 @@ impl Mesh {
         }
     }
 }
-pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
+pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     if e.stage != RenderLevelStage::AfterOpaqueBlocks {
         return;
     }
@@ -1626,6 +1642,11 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
         storm,
     };
     let dt = f.prev.as_ref().map_or(1, |p| f.now.step - p.step);
+    mesh.frustum = if replacement.is_none() && !f.now.distant {
+        Frustum::current(host, &e.view, mat.origin)
+    } else {
+        None
+    };
     mesh.assemble(f, mat, (elapsed * 20. / dt as f32).min(1.));
     let n = mesh.quads.len().min(capacity);
     if n > 0 {

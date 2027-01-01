@@ -715,7 +715,7 @@ impl Hooks for FlowMod {
     }
     fn render_level_stage(&self, h: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         menu::frame(h, e);
-        shore::view::stage(e);
+        shore::view::stage(h, e);
         surface::stage(e);
     }
     fn register_commands(&self, _: &mut dyn ServerHost, e: &mut RegisterCommandsEvent<'_>) {
