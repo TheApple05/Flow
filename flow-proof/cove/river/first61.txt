@@ -1,0 +1,12 @@
+running 9 tests
+test shore::codec::tests::sea_header_is_bounded_and_cannot_alias_saved_water_or_a_ridge ... ok
+test shore::glow::tests::splash_lights_a_local_wake_then_the_closed_pool_goes_dark ... ok
+test shore::view::offshore::tests::all_resolutions_join_the_solved_rim_and_return_to_the_section_plane ... ok
+test shore::view::offshore::tests::exposed_sea_stops_at_the_first_shoal_or_unsurveyed_cell ... ok
+test shore::view::tests::distant_water_needs_the_actual_bay_and_a_crest_close_to_the_mouth ... ok
+test shore::view::tests::retained_tile_and_guard_do_not_alias_negative_cells_or_weather ... ok
+test surf::tests::full_runoff_cannot_interrupt_a_density_limited_spring ... ok
+test surface::controls::tests::native_settings_and_share_files_cover_the_same_local_controls ... ok
+test terrain::tests::cove_replaces_its_own_basin_and_free_fall_only ... ok
+
+test result: ok. 9 passed; 0 failed; 0 ignored; 0 measured; 246 filtered out; finished in 0.19s

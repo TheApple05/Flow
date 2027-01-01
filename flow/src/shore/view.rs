@@ -115,6 +115,7 @@ impl IPayloadHandler for Receive {
                 *s = [c.height, c.depth, v[0], v[1]];
             }
         }
+        c.mesh.floor_key = None;
         c.mesh.banks.see(&now);
         c.frame = Some(Frame {
             now,
@@ -758,11 +759,12 @@ struct Mesh {
     cell: Vec<Sample>,
     quads: Vec<PipelineQuad>,
     floor: Vec<PipelineQuad>,
+    floor_key: Option<(Material, Option<Frustum>, usize)>,
     tracks: Vec<Option<Thread>>,
     shelf: Vec<Rim>,
     connected: Vec<bool>,
 }
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq)]
 struct Material {
     optics: bool,
     depth_guard: bool,
@@ -1190,17 +1192,27 @@ impl Mesh {
     }
 
     fn assemble(&mut self, frame: &Frame, mat: Material, alpha: f32) {
-        self.observation = Some((frame.now.origin, frame.now.step));
+        let identity = (frame.now.origin, frame.now.step);
+        let same_picture = self.observation == Some(identity) && frame.layout.get().is_some();
+        self.observation = Some(identity);
         self.alpha = alpha;
         let wet_edges = mat.optics && crate::surface::effect("wetness");
         self.quads.clear();
-        self.floor.clear();
         self.connected.clear();
-        let focus = mat.optics
+        let focus = !frame.now.distant
+            && mat.optics
             && mat.effects & 16 != 0
             && !matches!(mat.quality, 1 | 4)
             && (0.014..0.486).contains(&mat.sun)
             && mat.storm < 0.92;
+        // The caustic receivers are tied to this observation's fixed
+        // bed and view. Interpolated water and the skirts are not. Strip
+        // any skirts appended by close_seams before reusing the bed.
+        let keep = self.floor_key.take().filter(|(m, f, n)| {
+            focus && same_picture && *m == mat && *f == self.frustum && *n <= self.floor.len()
+        });
+        self.floor.truncate(keep.map_or(0, |(_, _, n)| n));
+        let prepare_floor = focus && keep.is_none();
         self.rims.resize(N, [Rim::default(); 4]);
         self.cell.clear();
         let now = &frame.now;
@@ -1291,7 +1303,7 @@ impl Mesh {
                 }
                 continue;
             }
-            if focus {
+            if prepare_floor {
                 self.floor_light(mat, i, now.cells[i]);
             }
             // Keep the simulation samples and all rim entries. Submersion,
@@ -1306,6 +1318,9 @@ impl Mesh {
             let uv = [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]].map(|p| p.map(|v| v as f32));
             let packed = water_color(self.rims[i].map(|v| v.air), c.fresh, c.mud, c.velocity);
             self.quads.push(mat.packed(vs, uv, 0, packed));
+        }
+        if focus {
+            self.floor_key = Some((mat, self.frustum, self.floor.len()));
         }
         self.sea
             .draw(frame, mat, &self.rims, alpha, self.frustum, &mut self.quads);
@@ -1584,7 +1599,13 @@ impl Mesh {
         }
         // Stitch neighbouring jets along a common moving edge. After a rock
         // separates the paths, there is no neighbour and this seam tears.
-        let edge = |d: Thread, lane: usize, right: bool| {
+        let phase = (now.step % 8192) as f32
+            - (1. - alpha) * frame.prev.as_ref().map_or(0, |p| now.step - p.step) as f32;
+        // The right side of one jet and the left side of the next
+        // oscillate on the same seam. Reuse only the periodic offset.
+        // Position, width, breaks and the impact hem remain independent.
+        let mut previous = [(0u8, 0_f32); TRACK];
+        let mut edge = |d: Thread, lane: usize, right: bool| {
             let other = if right {
                 (lane + 1 < LANES).then_some(lane + 1)
             } else {
@@ -1593,12 +1614,19 @@ impl Mesh {
             let sign = if right { 1. } else { -1. };
             let seam = lane as f32 + if right { 1. } else { 0. };
             let age = d.age as f32;
-            let phase = (now.step % 8192) as f32
-                - (1. - alpha) * frame.prev.as_ref().map_or(0, |p| now.step - p.step) as f32;
             let spread = (age * 0.012).min(1.);
-            let f = ((age - phase) * 0.21 + seam * 4.62).sin() * 0.42
-                + ((age - phase) * 0.067 + seam * 2.056).cos()
-                + ((age - phase) * 0.48 + seam * 1.35).cos() * 0.22;
+            let saved = &mut previous[d.age as usize];
+            let f = if !right && saved.0 == lane as u8 + 1 {
+                saved.1
+            } else {
+                let v = ((age - phase) * 0.21 + seam * 4.62).sin() * 0.42
+                    + ((age - phase) * 0.067 + seam * 2.056).cos()
+                    + ((age - phase) * 0.48 + seam * 1.35).cos() * 0.22;
+                if right {
+                    *saved = (lane as u8 + 2, v);
+                }
+                v
+            };
             let mut pos = d.pos;
             if let Some(other) = other.and_then(|n| self.tracks[n * TRACK + d.age as usize])
                 && (other.pos[0] - pos[0]).abs() < 2.55
@@ -1630,7 +1658,7 @@ impl Mesh {
                 continue;
             }
             let u = lane as f32;
-            let edges = |d| [edge(d, lane, false), edge(d, lane, true)];
+            let mut edges = |d| [edge(d, lane, false), edge(d, lane, true)];
             let mut segment = |[pa, pd]: [[f32; 3]; 2], [pb, pc]: [[f32; 3]; 2], jet: u8| {
                 // Height is the vertical texture coordinate. Neighbours
                 // use the same value even as the water accelerates.
@@ -2716,6 +2744,30 @@ mod tests {
         mesh.ledges(&f, mat, 1., false);
         assert!(mesh.quads.is_empty());
     }
+    #[test]
+    fn bed_reuse_drops_moving_skirts_and_tracks_camera_and_survey() {
+        let (mut f, mut mat) = water_scene();
+        let mut mesh = Mesh::default();
+        mesh.assemble(&f, mat, 0.25);
+        let original = mesh.floor.len();
+        assert!(original > 0);
+        mesh.close_seams(mat, &[[-0.1, 0., 1., 1.]]);
+        assert!(mesh.floor.len() > original);
+        mesh.assemble(&f, mat, 0.75);
+        assert_eq!(mesh.floor.len(), original);
+        let eye = mat.eye;
+        mat.eye[1] = 120.;
+        mesh.assemble(&f, mat, 0.75);
+        assert!(mesh.floor.is_empty());
+        mat.eye = eye;
+        mesh.assemble(&f, mat, 1.);
+        assert_eq!(mesh.floor.len(), original);
+        f.now.step += 1;
+        f.now.cells.fill(Sample::default());
+        mesh.assemble(&f, mat, 1.);
+        assert!(mesh.floor.is_empty());
+    }
+
     #[test]
     fn joined_surface_uses_signed_world_coordinates_and_previous_levels() {
         let (f, mat) = water_scene();
