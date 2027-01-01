@@ -1,0 +1,242 @@
+//! Follow the visible hull through the moving sheet. The stock renderer
+//! masks the interior of a boat. A replacement model suppresses that mask.
+//! A small patch of the sheet follows the timber down to the keel instead
+//! of painting displaced water across the seats. No server water is removed.
+use super::hulls;
+use crate::surf::{H, N, W};
+use crate::surface::drift::plane_at;
+
+#[derive(Clone, Copy)]
+pub(super) struct Hull {
+    pub position: [f64; 3],
+    pub yaw: f32,
+    pub pitch: f32,
+    pub roll: f32,
+    pub water: f32,
+}
+
+#[derive(Clone, Copy)]
+struct Section {
+    keel: [f32; 3],
+    sin: f32,
+    cos: f32,
+    slope: [f32; 2],
+    dry: f32,
+}
+
+impl Section {
+    fn new(hull: Hull, origin: [f64; 3]) -> Self {
+        let (sin, cos) = hull.yaw.sin_cos();
+        // The same pivot and order as the kept model. Work in shore
+        // coordinates so a long trip from spawn loses no precision.
+        let mut keel = std::array::from_fn(|k| (hull.position[k] - origin[k]) as f32);
+        let normal_y = hull.pitch.cos() * hull.roll.cos();
+        keel[1] += 0.375 * (1. - 1. / normal_y.max(0.25));
+        Self {
+            keel,
+            sin,
+            cos,
+            slope: [-hull.roll.tan() / hull.pitch.cos(), hull.pitch.tan()],
+            dry: ((1. - hull.water) / 0.36).clamp(0., 1.)
+                * ((normal_y - 0.53) / 0.28).clamp(0., 1.),
+        }
+    }
+
+    fn contact(&self, [x, y, z]: [f32; 3]) -> f32 {
+        let dx = x - self.keel[0];
+        let dz = z - self.keel[2];
+        let across = dx * self.cos + dz * self.sin;
+        let along = dz * self.cos - dx * self.sin;
+        let bottom = self.keel[1] + self.slope[0] * across + self.slope[1] * along;
+        let height = y - bottom;
+        if !(0.0..1.04).contains(&height) {
+            return y;
+        }
+        // Rounded shoulders, with the opening inside both rails. The
+        // surface may wash over a heeling, flooded or submerged boat.
+        let q = [across.abs() - 0.34, along.abs() - 0.59];
+        let outside = (q[0].max(0.).powi(2) + q[1].max(0.).powi(2)).sqrt();
+        let distance = outside + q[0].max(q[1]).min(0.) - 0.16;
+        let apron = ((distance + 0.14) / 0.58).clamp(0., 1.);
+        let wall = ((distance + 0.19) / 0.21).clamp(0., 1.);
+        let rail = 0.24 * wall * wall * (3. - 2. * wall);
+        let wash = ((1.04 - height) / 0.29).clamp(0., 1.);
+        let blend = self.dry * wash * (1. - apron * apron * (3. - 2. * apron));
+        y - (height - rail).max(0.) * blend
+    }
+}
+
+// Each touched cell names at most the 24 boats the fleet can track.
+// An empty scene has no cell table to clear and no per-vertex work.
+#[derive(Default)]
+pub(super) struct Contacts {
+    boats: Vec<Section>,
+    cells: Vec<u32>,
+}
+
+const DIV: usize = 4;
+const ROW: usize = DIV + 1;
+type Quad = [[f32; 3]; 4];
+type UV = [[f32; 2]; 4];
+
+impl Contacts {
+    #[inline]
+    pub fn empty(&self) -> bool {
+        self.boats.is_empty()
+    }
+
+    pub fn observe(&mut self, origin: [f64; 3], detailed: bool) {
+        self.boats.clear();
+        hulls::take_drawn(|h| {
+            if detailed {
+                self.add(Section::new(h, origin));
+            }
+        });
+    }
+
+    fn add(&mut self, hull: Section) {
+        let [x, _, z] = hull.keel;
+        // The box, apron, and the largest allowed horizontal corner lean.
+        const R: f32 = 1.65;
+        if hull.dry <= 0.
+            || self.boats.len() >= crate::vessel::MAX
+            || x < -R
+            || x >= W as f32 + R
+            || z < -R
+            || z >= H as f32 + R
+        {
+            return;
+        }
+        if self.boats.is_empty() {
+            self.cells.resize(N, 0);
+            self.cells.fill(0);
+        }
+        let bit = 1u32 << self.boats.len();
+        self.boats.push(hull);
+        for j in (z - R) as usize..((z + R).ceil() as usize).min(H) {
+            for i in (x - R) as usize..((x + R).ceil() as usize).min(W) {
+                self.cells[j * W + i] |= bit;
+            }
+        }
+    }
+
+    pub fn refine(&self, i: usize, corners: Quad, mut draw: impl FnMut(Quad, UV)) -> bool {
+        if self.boats.is_empty() || self.cells[i] == 0 {
+            return false;
+        }
+        let mut points = [[0.; 3]; ROW * ROW];
+        let mut changed = false;
+        let mut uv = [[0.; 2]; ROW * ROW];
+        for k in 0..points.len() {
+            let u = (k % ROW) as f32 / DIV as f32;
+            let v = (k / ROW) as f32 / DIV as f32;
+            // Match the two original triangles, including both sloping
+            // sides. Neighbouring cells therefore share their edge.
+            let a = if v > u { 1 } else { 3 };
+            let p = std::array::from_fn(|axis| {
+                corners[0][axis] * (1. - u.max(v))
+                    + corners[a][axis] * (u - v).abs()
+                    + corners[2][axis] * u.min(v)
+            });
+            let mut mask = self.cells[i];
+            let mut y = p[1];
+            while mask != 0 {
+                y = y.min(self.boats[mask.trailing_zeros() as usize].contact(p));
+                mask &= mask - 1;
+            }
+            points[k] = [p[0], y, p[2]];
+            changed |= y != p[1];
+            uv[k] = [(i % W) as f32 + u, (i / W) as f32 + v];
+        }
+        if !changed {
+            return false;
+        }
+        for j in 0..DIV {
+            for x in 0..DIV {
+                let a = j * ROW + x;
+                let indices = [a, a + ROW, a + ROW + 1, a + 1];
+                draw(indices.map(|k| points[k]), indices.map(|k| uv[k]));
+            }
+        }
+        true
+    }
+
+    pub fn level(&self, i: usize, corners: Quad, x: f32, z: f32) -> Option<f32> {
+        let mut h = None;
+        if self.refine(i, corners, |quad, _| {
+            if h.is_none() {
+                h = plane_at(quad, x, z);
+            }
+        }) {
+            h
+        } else {
+            plane_at(corners, x, z)
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    fn hull(yaw: f32, water: f32, roll: f32) -> Section {
+        let base = [18_000_000., 56., -18_000_000.];
+        Section::new(
+            Hull {
+                position: [base[0] + 4.75, base[1] + 2.5, base[2] + 5.5],
+                yaw,
+                water,
+                roll,
+                pitch: 0.,
+            },
+            base,
+        )
+    }
+    fn tile(x: usize) -> Quad {
+        let x = x as f32;
+        [
+            [x, 3.2, 5.],
+            [x, 3.16, 6.],
+            [x + 1., 3.13, 6.],
+            [x + 1., 3.17, 5.],
+        ]
+    }
+    #[test]
+    fn interior_is_clear_without_drying_a_swamped_hull_or_the_neighbouring_lake() {
+        let h = hull(0., 0., 0.);
+        assert_eq!(h.contact([4.75, 3.22, 5.5]), 2.5);
+        assert_eq!(h.contact([4.75, 3.65, 5.5]), 3.65);
+        assert_eq!(h.contact([4.75, 2.40, 5.5]), 2.40);
+        assert_eq!(h.contact([6., 3.22, 5.5]), 3.22);
+        assert_eq!(hull(0., 1., 0.).contact([4.75, 3.22, 5.5]), 3.22);
+        assert_eq!(hull(0., 0., 1.05).contact([4.75, 3.22, 5.5]), 3.22);
+        let bow = [4.75, 3.22, 6.1];
+        assert!(h.contact(bow) + 0.13 < hull(std::f32::consts::FRAC_PI_2, 0., 0.).contact(bow));
+    }
+
+    #[test]
+    fn waterline_queries_and_contacts_share_the_seam_for_two_tilted_boats() {
+        let mut c = Contacts::default();
+        c.add(hull(0.65, 0., 0.12));
+        let mut other = hull(0., 0.2, -0.19);
+        other.keel[0] += 1.36;
+        c.add(other);
+        let i = W * 5 + 4;
+        assert!(c.level(i, tile(4), 4.75, 5.5).unwrap() < 2.52);
+        for v in 0..17 {
+            let z = 5. + v as f32 / 16.;
+            let a = c.level(i, tile(4), 5., z).unwrap();
+            let b = c.level(i + 1, tile(5), 5., z).unwrap();
+            assert!((a - b).abs() < 1e-5);
+        }
+        let mut count = 0;
+        assert!(c.refine(i, tile(4), |vs, uv| {
+            assert!(vs.iter().all(|p| p[1] <= 3.2 && p[1] > 2.2));
+            assert_eq!(vs.map(|p| [p[0], p[2]]), uv);
+            count += 1;
+        }));
+        assert_eq!(count, DIV * DIV);
+        assert!(!c.refine(i + 7, tile(11), |_, _| panic!("unrelated column")));
+        c.boats.clear();
+        assert!(!c.refine(i, tile(4), |_, _| panic!("stale hull")));
+    }
+}

@@ -24,6 +24,10 @@
 
 ## Next playable goal
 
+**Development build alpha.51.** The [alpha.50 observer](flow-proof/cove/alpha50/seated.png) saw water across a dry boat after boarding. The [stock renderer](https://github.com/horizon-rust/horizon/blob/0632bb989214233e82dcd837950a521c15d97d02/crates/horizon-client/src/game/entities/boats/mod.rs) normally draws a depth mask inside each upright boat. Replacing the model also replaces that step. The new [hull contact code](flow/src/shore/keel.rs) uses a rounded footprint, following the approach described in [Crest's water exclusion guide](https://crest.readthedocs.io/en/4.22/user/clipping.html). It fits the local water sheet to the boat that Horizon draws. A flooded, capsized or deeply submerged hull admits water. Rafts keep an open surface.
+
+This change only affects surface geometry, camera contact and floating detail. It leaves passenger control, draft forces and the server's stored volume unchanged. The SDK type check passed. Next, use the [two-player wave and recovery test](tools/flow_boats.py) to compare the seat, gunwales, boarding, bilge and total volume. Check the [rider's movement](https://github.com/horizon-rust/horizon/blob/0632bb989214233e82dcd837950a521c15d97d02/crates/horizon-client/src/game/network/remote_vehicles.rs) separately.
+
 **Current priority.** Keep the [alpha.50 water and multiplayer checks](flow-proof/cove/alpha50/README.md) as controls. Resolve the [waterline jump](flow-proof/cove/alpha50/README.md#sea-crossing-and-waterline) and the [seated boat](flow-proof/cove/alpha50/README.md#recovering-the-stranded-boat). Measure frame and tick costs before promotion. Repeat the circuit below with unchanged weather, camera, geometry and water totals.
 
 Start with one rock shelf, one section of the main fall, a tide pool and the exposed and sheltered sides of the same outcrop. Keep the old basin and village fixtures as controls.

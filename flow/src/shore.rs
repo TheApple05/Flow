@@ -7,6 +7,7 @@ mod codec;
 mod fringe;
 mod glow;
 pub mod hulls;
+mod keel;
 mod light;
 mod relief;
 pub(crate) mod route;

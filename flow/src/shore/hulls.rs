@@ -65,6 +65,7 @@ struct History {
     from: Pose,
     to: Pose,
     stamp: Moment,
+    drawn: Option<(super::keel::Hull, Moment)>,
 }
 impl History {
     fn sample(&self) -> Option<Pose> {
@@ -130,7 +131,20 @@ pub fn accept(b: &[u8]) -> Option<bool> {
                     .get(&id)
                     .and_then(History::sample)
                     .unwrap_or_default();
-                (id, History { from, to, stamp })
+                let drawn = d
+                    .poses
+                    .get(&id)
+                    .and_then(|h| h.drawn)
+                    .filter(|_| !to.unsafe_to_board);
+                (
+                    id,
+                    History {
+                        from,
+                        to,
+                        stamp,
+                        drawn,
+                    },
+                )
             })
             .collect();
         PRESENT.store(!d.poses.is_empty(), Ordering::Relaxed);
@@ -143,6 +157,22 @@ pub fn clear() {
         PRESENT.store(false, Ordering::Relaxed);
     }
 }
+// Only replace the water patch on a frame that actually used the
+// replacement renderer. The stock model supplies a patch of its own.
+pub(super) fn take_drawn(mut accept: impl FnMut(super::keel::Hull)) {
+    if PRESENT.load(Ordering::Relaxed)
+        && let Ok(mut deck) = DECK.try_lock()
+    {
+        for history in deck.poses.values_mut() {
+            if let Some((hull, stamp)) = history.drawn.take()
+                && stamp.elapsed().as_secs_f32() < 0.20
+            {
+                accept(hull);
+            }
+        }
+    }
+}
+
 pub fn reset_models() {
     if let Ok(mut d) = DECK.lock() {
         d.models.clear();
@@ -322,6 +352,22 @@ pub fn draw(e: &mut RenderNonLivingPreEvent<'_>) -> Flow {
             0x448caf,
         );
         draw.pop();
+    }
+    if !p.unsafe_to_board
+        && !e.kind.ends_with("_raft")
+        && let Some(transform) = draw.entity_transform()
+        && let Some(history) = deck.poses.get_mut(&e.entity.id)
+    {
+        let hull = super::keel::Hull {
+            position: transform.position_at(e.entity.partial),
+            yaw: e.entity.yaw.to_radians() - p.slip,
+            pitch: p.pitch,
+            roll: p.roll,
+            water: p.water,
+        };
+        if hull.position.iter().all(|x| x.is_finite()) && hull.yaw.is_finite() {
+            history.drawn = Some((hull, Moment::now()));
+        }
     }
     deck.draws = deck.draws.saturating_add(1);
     Flow::Cancel

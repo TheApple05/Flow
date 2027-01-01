@@ -35,10 +35,18 @@ def hull(c):
         return parse(feedback(c, f"hull {x} {y} {z}", "Flow hull"))
 
 
+def observer(c, command, key):
+    marker = c.call("events", "--limit", 1)["last"]
+    c.command(command)
+    c.call("wait-for", "chat", key, "--since", marker, "--timeout", 8)
+    for e in c.call("events", "--since", marker)["events"]:
+        if e["event"] == "chat" and key in e["text"]:
+            return parse(e["text"])
+    raise RuntimeError(f"missing {command} reply")
+
+
 def view(c):
-    row = c.command("flowboats").get("chat", [])
-    line = next((s for s in row if "Flow boats frames=" in s), "")
-    v = parse(line)
+    v = observer(c, "flowboats", "Flow boats frames=")
     require(
         v.get("frames", 0) > 0 and v.get("loaded", 0) > 0 and v.get("active") == 1,
         f"missing observer model {v}",
@@ -319,9 +327,13 @@ def board(c, g, out, folder):
     c.call("wait", 50)
     position = out["seated_position"] = follow(g, folder, "seated")["Pos"]
     out["seated"] = hull(g)
+    # The spectator has the boat and its seat in frame. Check the submitted
+    # water geometry separately from the server's unmodified gauge.
+    out["hull_cells"] = observer(g, "flowstyle status", "hull_cells=")["hull_cells"]
     x, _, z = map(math.floor, position)
     out["waterline"] = feedback(g, f"sample {x} 63 {z}", "Flow gauge")
     require(out["seated"]["riders"] == 1, "passenger lost after boarding")
+    require(out["hull_cells"], "the water surface did not follow the visible hull")
 
 
 def recovery(c, g, out, folder):

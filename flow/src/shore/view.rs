@@ -300,7 +300,7 @@ pub fn status() -> String {
         })
         .unwrap_or_default();
     format!(
-        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} offshore={} {motion}{coverage} beads={} icicles={}",
+        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} offshore={} {motion}{coverage} beads={} icicles={} hull_cells={}",
         f.now.step,
         c.submitted,
         c.mesh.veil.fog,
@@ -308,7 +308,8 @@ pub fn status() -> String {
         c.mesh.luminous,
         c.mesh.sea.count,
         c.mesh.hanging[0],
-        c.mesh.hanging[1]
+        c.mesh.hanging[1],
+        c.mesh.hull_cells
     )
 }
 
@@ -795,6 +796,8 @@ struct Mesh {
     observation: Option<([i32; 3], u64)>,
     alpha: f32,
     bubbles: super::bubbles::Cloud,
+    contacts: super::keel::Contacts,
+    hull_cells: usize,
     sea: offshore::Patch,
     drift: drift::Drift,
     veil: haze::Veil,
@@ -965,7 +968,7 @@ impl Mesh {
         if self.cell.get(i)?.depth <= 0. {
             return None;
         }
-        plane_at(self.rims[i].map(|v| v.point), x, z)
+        self.contacts.level(i, self.rims[i].map(|v| v.point), x, z)
     }
     // A wet ledge can be several blocks above a second sheet of water.
     // Share vertices only across a face with a common vertical interval.
@@ -1325,6 +1328,7 @@ impl Mesh {
         self.alpha = alpha;
         let wet_edges = mat.optics && crate::surface::effect("wetness");
         self.quads.clear();
+        self.hull_cells = 0;
         self.filaments.clear();
         self.connected.clear();
         let focus = !frame.now.distant
@@ -1455,7 +1459,15 @@ impl Mesh {
             // without expanding the mesh or allocating a texture per frame.
             let uv = [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]].map(|p| p.map(|v| v as f32));
             let packed = water_color(self.rims[i].map(|v| v.air), c.fresh, c.mud, c.velocity);
-            self.quads.push(mat.packed(vs, uv, 0, packed));
+            if self.contacts.empty()
+                || !self
+                    .contacts
+                    .refine(i, vs, |q, st| self.quads.push(mat.packed(q, st, 0, packed)))
+            {
+                self.quads.push(mat.packed(vs, uv, 0, packed));
+            } else {
+                self.hull_cells += 1;
+            }
         }
         if focus {
             self.floor_key = Some((mat, self.frustum, self.floor.len()));
@@ -2181,6 +2193,8 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     } else {
         None
     };
+    mesh.contacts
+        .observe(mat.origin, !f.now.distant && mat.builtin);
     mesh.assemble(f, mat, (elapsed * 20. / dt as f32).min(1.));
     let mut watch = Watch::new();
     let n = mesh.quads.len().min(capacity);
@@ -2232,7 +2246,8 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
                 if c.depth <= 0. || c.frost > 0.45 {
                     return None;
                 }
-                plane_at(mesh.rims[index].map(|v| v.point), x, z)
+                mesh.contacts
+                    .level(index, mesh.rims[index].map(|v| v.point), x, z)
             });
             if !matches!(quality, 1 | 4)
                 && replacement.is_none()
