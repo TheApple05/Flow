@@ -372,6 +372,7 @@ impl FlowMod {
             "preview"
                 | "inspect"
                 | "proposal"
+                | "route"
                 | "feed"
                 | "keep"
                 | "release"
@@ -718,6 +719,7 @@ impl Hooks for FlowMod {
         _: &mut mod_api::ClientLevelUnloadEvent<'_>,
     ) {
         shore::view::clear();
+        shore::route::clear();
         terrain::unload();
         soundscape::unload();
         menu::unload();
@@ -747,9 +749,10 @@ impl Hooks for FlowMod {
         surface::commands(e);
         menu::commands(e);
         shore::hulls::register(e);
+        shore::route::register(e);
     }
     fn command(&self, h: &mut dyn ClientHost, e: &mut CommandEvent<'_>) -> Flow {
-        if menu::open(h, e) || shore::hulls::inspect(h, e) {
+        if menu::open(h, e) || shore::hulls::inspect(h, e) || shore::route::inspect(h, e) {
             return Flow::Cancel;
         }
         surface::command(h, e)
@@ -787,6 +790,7 @@ impl Hooks for FlowMod {
         }
         shore::view::stage(h, e);
         surface::stage(h, e);
+        shore::route::draw(e);
         if e.stage == RenderLevelStage::AfterLevel {
             profile::boundary(false);
         }
@@ -797,6 +801,7 @@ impl Hooks for FlowMod {
             "flow preview <min:block_pos> <max:block_pos>",
             "flow inspect <index:integer>",
             "flow proposal <index:integer>",
+            "flow route <index:integer>",
             "flow adopt <mode:word>",
             "flow adoptfeeds <mode:word>",
             "flow mode <mode:word>",

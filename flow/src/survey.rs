@@ -41,7 +41,15 @@ pub struct Survey {
     pub storage: u32,
 }
 
-fn around([x, y, z]: Pos) -> [Pos; 6] {
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Node {
+    pub at: Pos,
+    pub parent: usize,
+    pub units: u8,
+    pub shared: bool,
+}
+
+pub fn around([x, y, z]: Pos) -> [Pos; 6] {
     [
         [x - 1, y, z],
         [x + 1, y, z],
@@ -105,13 +113,18 @@ fn receiving_pools(samples: &BTreeMap<Pos, Sample>) -> BTreeSet<Pos> {
 // Trace from each head once. A stream may descend a step or spread
 // horizontally, but a weak flow at a junction cannot feed a stronger
 // incoming branch. An unaccounted arm must hold conversion for review.
-fn downstream(samples: &BTreeMap<Pos, Sample>, heads: &BTreeMap<Pos, u8>) -> BTreeSet<Pos> {
+fn downstream(
+    samples: &BTreeMap<Pos, Sample>,
+    heads: &BTreeMap<Pos, u8>,
+    sources: impl IntoIterator<Item = Pos>,
+    mut visit: impl FnMut(Pos, Pos),
+) -> BTreeSet<Pos> {
     use Sample::*;
-    let mut reached: BTreeSet<_> = heads.keys().copied().collect();
+    let mut reached: BTreeSet<_> = sources.into_iter().collect();
     let mut queue: VecDeque<_> = reached.iter().copied().collect();
     while let Some(p) = queue.pop_front() {
         for q in around(p) {
-            if q[1] > p[1] || reached.contains(&q) {
+            if q[1] > p[1] || reached.contains(&q) || heads.contains_key(&q) {
                 continue;
             }
             let Some(&cell) = samples.get(&q) else {
@@ -127,6 +140,7 @@ fn downstream(samples: &BTreeMap<Pos, Sample>, heads: &BTreeMap<Pos, u8>) -> BTr
                     _ => {}
                 }
             }
+            visit(p, q);
             reached.insert(q);
             queue.push_back(q);
         }
@@ -221,7 +235,7 @@ impl Survey {
                     body.feeds.insert(p, rate.min(8));
                 }
             }
-            let covered = downstream(samples, &body.feeds);
+            let covered = downstream(samples, &body.feeds, body.feeds.keys().copied(), |_, _| {});
             if moving.iter().any(|p| !covered.contains(p)) {
                 body.flags |= UNKNOWN_SUPPLY;
             }
@@ -236,6 +250,37 @@ impl Survey {
             result.bodies.push(body);
         }
         result
+    }
+
+    /// A tree of possible downhill connections in this snapshot. Shared
+    /// water has an independent route from at least one other proposed head.
+    /// A still basin can have several such paths. Do not infer a velocity.
+    pub fn trace(&self, samples: &BTreeMap<Pos, Sample>, index: usize) -> Option<Vec<Node>> {
+        let &head = self.proposals.keys().nth(index.checked_sub(1)?)?;
+        let others = self.proposals.keys().copied().filter(|p| *p != head);
+        let shared = downstream(samples, &self.proposals, others, |_, _| {});
+        let mut nodes = vec![Node {
+            at: head,
+            parent: 0,
+            units: 8,
+            shared: false,
+        }];
+        let mut indices = BTreeMap::from([(head, 0)]);
+        downstream(samples, &self.proposals, [head], |from, at| {
+            let parent = indices[&from];
+            indices.insert(at, nodes.len());
+            let units = match samples[&at] {
+                Sample::Stream(n) => n,
+                _ => 8,
+            };
+            nodes.push(Node {
+                at,
+                parent,
+                units,
+                shared: shared.contains(&at),
+            });
+        });
+        Some(nodes)
     }
 
     pub fn can_confirm(&self) -> bool {
@@ -398,6 +443,29 @@ mod tests {
         assert!(!Survey::map(&r, &map).can_confirm());
     }
 
+    #[test]
+    fn downhill_paths_share_the_plunge_pool_and_never_climb_the_other_fall() {
+        let (r, map) = tributaries();
+        let plan = Survey::map(&r, &map);
+        for (index, head, other) in [(1, [0, 5, 0], [4, 2, 0]), (2, [6, 3, 0], [2, 3, 0])] {
+            let nodes = plan.trace(&map, index).unwrap();
+            assert_eq!(nodes[0].at, head);
+            assert!(!nodes.iter().any(|n| n.at == other || n.at == [6, 1, 0]));
+            assert_eq!(nodes.iter().filter(|n| n.shared).count(), 4);
+            assert!(
+                nodes
+                    .iter()
+                    .any(|n| n.at == [3, 1, 1] && n.shared && n.units == 7)
+            );
+            for (i, n) in nodes.iter().enumerate().skip(1) {
+                assert!(n.parent < i);
+                let parent = nodes[n.parent].at;
+                assert!(around(parent)[..5].contains(&n.at));
+                assert_eq!(n.shared, n.at[1] == 1);
+            }
+        }
+        assert!(plan.trace(&map, 0).is_none() && plan.trace(&map, 3).is_none());
+    }
     #[test]
     fn a_missing_tributary_head_cannot_hide_behind_the_main_feed() {
         let (r, mut map) = tributaries();

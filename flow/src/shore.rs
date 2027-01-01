@@ -9,6 +9,7 @@ mod glow;
 pub mod hulls;
 mod light;
 mod relief;
+pub(crate) mod route;
 pub(crate) mod travel;
 pub mod view;
 

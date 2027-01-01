@@ -222,6 +222,7 @@ pub struct Review {
     owner: Option<EntityRef>,
     range: Region,
     states: Vec<BlockState>,
+    samples: BTreeMap<Pos, Sample>,
     plan: Survey,
 }
 
@@ -344,6 +345,7 @@ fn read(host: &dyn ServerHost, range: Region, owner: Option<EntityRef>) -> Resul
         owner,
         range,
         states,
+        samples,
         plan,
     })
 }
@@ -364,7 +366,7 @@ impl Simulation {
     fn revalidate(&self, host: &dyn ServerHost, cmd: &CommandInvocation) -> ResultOf<&Review> {
         let r = self.reviewed(cmd)?;
         let now = read(host, r.range.clone(), cmd.entity)?;
-        if r.states != now.states || r.plan != now.plan {
+        if r.states != now.states || r.samples != now.samples || r.plan != now.plan {
             return Err("This site changed. Preview it again before applying");
         }
         Ok(r)
@@ -398,6 +400,20 @@ impl Simulation {
                 .plan
                 .proposal(index(cmd)?)
                 .ok_or("Outside the proposed feed list"),
+            "route" => {
+                if matches!(
+                    cmd.argument("index"),
+                    Some(CommandArgumentValue::Integer(0))
+                ) {
+                    return crate::shore::route::send(h, cmd, &[]);
+                }
+                let reviewed = self.revalidate(h, cmd)?;
+                let path = reviewed
+                    .plan
+                    .trace(&reviewed.samples, index(cmd)?)
+                    .ok_or("Outside the proposed feed list")?;
+                crate::shore::route::send(h, cmd, &path)
+            }
             "feed" => {
                 let r = self.region.as_ref().ok_or("Select a region first")?;
                 let (p, n) = r
