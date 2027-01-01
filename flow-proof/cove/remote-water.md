@@ -4,6 +4,24 @@ This branch tests [decision 29](../../Flow.md#29-water-beyond-loaded-chunks). It
 
 ## How to check it
 
+[Current field runner](../../tools/flow_expedition.py) · [Numerical control](unit-remote.txt) · [Ridge route](ridge.md)
+
+### Repeatable trips with stock Horizon
+
+Use separate empty output paths. The runner installs [the public world](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/CascadeCove.zip) into a new profile, caps offscreen rendering at 24 FPS and never opens an existing save. Use the game client, control executable and assets from the same stock Horizon build as the mod installation. Use the Python dependencies from [the world generator](../../tools/flow_cove.py).
+
+```powershell
+python tools/flow_expedition.py --client $client --ctl $ctl --resources $resources --showcase $cove --output $near --route loaded --ticks 360
+python tools/flow_expedition.py --client $client --ctl $ctl --resources $resources --showcase $cove --output $away --route distant --ticks 360
+python tools/flow_expedition.py --client $client --ctl $ctl --resources $resources --showcase $cove --output $ridge --route ridge --lod 32
+```
+
+For three full in-game days set `--ticks 72000` on both waterfall routes. Each batch requests at most 1,200 server ticks. The checks use the actual clock interval including any ticks between observations. Compare the feed per step, the interval balance, shelf water, impacts and recovery. Measure ocean exchanges separately. The two routes can have different start and end ticks. Do not compare final water levels as if they occurred at the same tick.
+
+After a normal close, the runner reads the saved water without asking the server for its total. It starts a second process from that save and checks that the remote clock stops when the player returns. Both the normal and distant intervals exercise the spring throughout the trip. A ridge observation requires a supported cliff and a positive draw count. The counters alone cannot show whether the cliff and water look connected. Inspect the views at full size. The CLI checks below remain available inside an existing **test** session.
+
+### Single-session checks
+
 1. Use a new copy of the [showcase](world.json) in the combined development build. Start near the main fall. Run `/flow surf`. The first survey should reach `mapped=1` before departure.
 2. Run `python tools/flow_cove_run.py --distant --ctl PATH --socket ENDPOINT --out travel.json --disposable`. The test places a stone shelf, waits for it to hold water and moves the observer 1,500 blocks away. It never requests a chunk ticket. It requires the server to report **distant**. Staying loaded fails the exercise.
 3. During a continuous distant interval, the shore step and remote step counts must advance together. Spring input must equal 885 units per simulated step. The overhead pool must keep receiving impacts while block writes and outgoing shore bytes stay fixed. After returning, remove the shelf and check for a lower impact, a fresh survey and no extra remote steps.

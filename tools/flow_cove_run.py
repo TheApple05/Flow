@@ -221,8 +221,36 @@ def ridge(c, report, frames=None):
             c.call("key", "f1", "tap")
 
 
-def travel(c, report):
-    """Leave an elevated waterfall on a disposable copy. Require actual unload."""
+def advance(c, report, first, ticks, loaded):
+    """Advance real server ticks in short batches. Keep every intermediate ledger."""
+    require(0 <= ticks <= 72000, "expect up to three days of sprint ticks")
+    frames = report["intervals"] = []
+    left = ticks
+    current = first
+    while left > 0:
+        count = min(left, 1200)
+        since = c.call("events", "--limit", 1)["last"]
+        c.command(f"tick sprint {count}")
+        try:
+            c.call("wait-for", "chat", "Sprint completed", "--since", since, "--timeout", 50)
+        except RuntimeError:
+            c.command("tick sprint stop")
+            raise
+        after = status(c, travelling=True)
+        frames.append(after)
+        steps = discharge(current, after)
+        require(steps >= count, "the sprint covered fewer water steps than requested")
+        require(after["distant"] != loaded, "observation changed during sprint")
+        expected = 0 if loaded else steps
+        require(after["remote_steps"] - current["remote_steps"] == expected, "wrong owner")
+        if not loaded:
+            require(all(after[k] == first[k] for k in ("writes", "bytes")), "remote output")
+        current = after
+        left -= count
+
+
+def travel(c, report, ticks=0, loaded=False):
+    """Run the same elevated waterfall nearby or after a verified unload."""
     c.call("wait-for", "loaded", "--timeout", 60)
     c.command("gamemode spectator @s")
     c.command("weather clear 12000")
@@ -237,29 +265,38 @@ def travel(c, report):
     report["start"] = before = status(c, travelling=True)
     require(before["mapped"] and before["perched"], "missing wet terrain record")
     try:
-        c.command("tp @s 1500.5 175 100.5")
         report["travel"] = []
-        for _ in range(9):
+        if loaded:
             c.call("wait", 110)
             row = status(c, travelling=True)
+            require(not row["distant"], "control unexpectedly unloaded")
             report["travel"].append(row)
-            if row["distant"] and row["remote_steps"] > before["remote_steps"]:
-                break
-        require(row["distant"], "the engine kept the patch loaded")
+        else:
+            c.command("tp @s 1500.5 175 100.5")
+            for _ in range(9):
+                c.call("wait", 110)
+                row = status(c, travelling=True)
+                report["travel"].append(row)
+                if row["distant"] and row["remote_steps"] > before["remote_steps"]:
+                    break
+            require(row["distant"], "the engine kept the patch loaded")
+        advance(c, report, row, ticks, loaded)
         c.call("wait", 202)
         report["away"] = after = status(c, travelling=True)
         n = discharge(row, after)
         require(
-            after["distant"] and after["remote_steps"] - row["remote_steps"] == n,
-            "distant clock mismatch",
+            after["distant"] != loaded
+            and after["remote_steps"] - row["remote_steps"] == (0 if loaded else n),
+            "wrong water clock",
         )
-        require(
-            after["writes"] == row["writes"] and after["bytes"] == row["bytes"],
-            "unloaded shore emitted blocks or packets",
-        )
+        if not loaded:
+            require(
+                after["writes"] == row["writes"] and after["bytes"] == row["bytes"],
+                "unloaded shore emitted blocks or packets",
+            )
         require(
             after["impacts"] > row["impacts"] and after["perched"] > 0,
-            "fall did not hit the distant shelf",
+            "fall did not hit the shelf",
         )
     finally:
         c.command(home)
