@@ -6,8 +6,8 @@ Follow the river over a 112-block fall. You can swim behind the water, change it
 
 ## Open the world
 
-1. Use a matching gameplay build and world. This branch targets **0.2.0-alpha.3** and is still in development. Keep the original world archive and begin with a fresh copy. Earlier packages and the client-only Visuals edition cannot run the showcase.
-2. With the game stopped, extract `CascadeCove.zip` into the instance's `saves` folder. Check that the path ends in `saves/CascadeCove/level.dat`. Keep the `horizon-mod-data` folder inside that same save. Give an existing copy a different name first.
+1. Use a matching client and server. For public play install [0.2.0-alpha.1](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.1). This branch targets **0.2.0-alpha.3** and still uses the original fresh world archive. Use a separate copy for each build. Client-only Visuals cannot run the showcase.
+2. With the game stopped, extract [CascadeCove.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/CascadeCove.zip) into the instance's `saves` folder. Check that the path ends in `saves/CascadeCove/level.dat`. Keep the `horizon-mod-data` folder inside that same save. Give an existing copy a different name first.
 3. Load Cascade Cove in singleplayer. In multiplayer the server needs the world and every participant needs the matching gameplay mod. Use operator permissions for the experiment controls.
 4. Open chat and enter `/flowmenu`. Choose **Explore** to start on the deck. The first water takes several seconds to fall from the lip. Use **Travel** to look around in Spectator. Return with **Back to deck**.
 
@@ -39,7 +39,7 @@ Open **Water settings → Details → More details** to change bubbles, mist, we
 
 ## Follow a plume
 
-On a disposable copy with the development build, stand on the deck and look into the water. Operator level 2 is required. Use `/flow composition 0 63 11` to read temperature, freshness, suspended material and algae. Try `/flow brush 0 63 11 4 silt 90`, then `/flow splash 0 63 11`. Follow the cloud from above and below. The current should carry some of it away. Calm water lets silt settle.
+On a disposable copy with the gameplay build, stand on the deck and look into the water. Operator level 2 is required. Use `/flow composition 0 63 11` to read temperature, freshness, suspended material and algae. Try `/flow brush 0 63 11 4 silt 90`, then `/flow splash 0 63 11`. Follow the cloud from above and below. The current should carry some of it away. Calm water lets silt settle.
 
 The brush acts on a disk of radius 0–8 within the managed shore. For a single column use `/flow mix 0 63 11 celsius 10`. Water temperature accepts −5 to 100 °C. Use whole percentages for `minerals`, `dissolved`, `organic`, `pollution`, `still`, `algae`, `silt` and `mud`. These edits leave water volume unchanged.
 

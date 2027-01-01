@@ -1,0 +1,26 @@
+{
+  "cpu": "11th Gen Intel(R) Core(TM) i9-11900K at 3.50GHz",
+  "physical_cores": 8,
+  "logical_cores": 16,
+  "ram_gib": 63.9,
+  "windows": "Microsoft Windows 10 IoT Enterprise LTSC",
+  "build": "19044",
+  "gpu": "NVIDIA GeForce RTX 3090, 24576 MiB, 616.92",
+  "graphics": "Vulkan",
+  "background_priority": "below normal",
+  "runner_thread_mask": "0x3c",
+  "rayon_threads": 2,
+  "resolution": "960x540",
+  "terrain": {
+    "gate": "--test-terrain",
+    "cove": "CascadeCove.zip"
+  },
+  "audio": "off",
+  "render_distance": 4,
+  "vsync": false,
+  "max_fps": "unlimited",
+  "game": "26.4.1",
+  "nightly": "nightly-2026-12-30-66610a2",
+  "runtime": "66610a21ef0f07dd79a9c333f58d96a10c3b4186",
+  "flow": "2676f816eb5a21794f4272f43737579490c6f505"
+}

@@ -1,14 +1,72 @@
 """Summarize the five paired trials produced by flow_perf.py."""
 
+import argparse
 import json
 import statistics
-import sys
 from pathlib import Path
 
+def interval(diffs):
+    # 95% two-sided Student t interval for five paired runs.
+    mean = statistics.mean(diffs)
+    half = 2.776445 * statistics.stdev(diffs) / len(diffs) ** 0.5
+    return mean, half
+
+
+def breakdown(scene, records):
+    """Report the cost of each additional feature on the same five trials."""
+    print("Phase means, milliseconds per frame (CPU and GPU overlap)")
+    for name, runs in records.items():
+        times = [runs[i][scene] for i in range(1, 6)]
+        if not all("phases_avg_ms" in t for t in times):
+            continue
+        values = {}
+        for key in ("cpu", "gpu"):
+            if all("avg_ms" in row.get(key, {}) for row in times):
+                values[key] = statistics.mean(row[key]["avg_ms"] for row in times)
+        for key in sorted(times[0]["phases_avg_ms"]):
+            values[key] = statistics.mean(row["phases_avg_ms"][key] for row in times)
+        if all("bytes" in row.get("after", {}) for row in runs.values()):
+            # This counter covers both timers, setup between them and live queries.
+            values["replicated_KiB_per_trial"] = statistics.mean(
+                (r["after"]["bytes"] - r["before"]["bytes"]) / 1024
+                for r in runs.values()
+            )
+        print(name, " ".join(f"{k}={v:.4f}" for k, v in values.items()))
+    print("Paired FPS change and extra time per frame (microseconds, 95% CI)")
+    for base, new in [
+        ("stock", "empty"),
+        ("empty", "disabled"),
+        ("empty", "flow"),
+        ("disabled", "simulation"),
+        ("simulation", "geometry"),
+        ("geometry", "flow"),
+        ("disabled", "flow"),
+        ("baseline", "flow"),
+    ]:
+        if not (base in records and new in records):
+            continue
+        pairs = [
+            tuple(records[k][i][scene]["avg_fps"] for k in (base, new))
+            for i in range(1, 6)
+        ]
+        if any(min(a, b) <= 0 for a, b in pairs):
+            raise ValueError("positive FPS needed for phase comparison")
+        pct, width = interval([100 * (b / a - 1) for a, b in pairs])
+        us, spread = interval([1e6 / b - 1e6 / a for a, b in pairs])
+        print(
+            f"{base} -> {new}: {pct:+.2f}% [{pct - width:+.2f}, {pct + width:+.2f}]"
+            f" {us:+.2f} us [{us - spread:+.2f}, {us + spread:+.2f}]"
+        )
+
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--breakdown", action="store_true", help="compare mode pairs and phases")
+parser.add_argument("summaries", nargs="+", type=Path)
+args = parser.parse_args()
 records = {}
 conditions = set()
-for filename in sys.argv[1:]:
-    for row in Path(filename).read_text(encoding="utf-8").splitlines():
+for filename in args.summaries:
+    for row in filename.read_text(encoding="utf-8").splitlines():
         value = json.loads(row)
         runs = records.setdefault(value["mode"], {})
         if value["run"] in runs:
@@ -78,9 +136,7 @@ for scene in ("clear", "storm") if scenario == "cove" else ("closed", "opening")
                 100 * (x / records["stock"][i][scene][metric] - 1)
                 for i, x in enumerate(items, 1)
             ]
-            mean = statistics.mean(diffs)
-            # 95% two-sided Student t interval with four degrees of freedom.
-            half = 2.776445 * statistics.stdev(diffs) / len(items) ** 0.5
+            mean, half = interval(diffs)
             band = {"avg_fps": 1, "low_1pct_fps": 3, "p99_ms": 3, "tick_p95_ms": 3}.get(
                 metric
             )
@@ -101,3 +157,5 @@ for scene in ("clear", "storm") if scenario == "cove" else ("closed", "opening")
                 f" worst {max(items) if metric.endswith('ms') else min(items):8.3f}"
                 f" paired {mean:+.2f}% [{mean - half:+.2f}, {mean + half:+.2f}]{label}"
             )
+    if args.breakdown:
+        breakdown(scene, records)

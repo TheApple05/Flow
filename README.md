@@ -1,16 +1,18 @@
 # Flow
 
-Experimental water physics for Horizon. Open a dam above a village, wade into the current or move the rock that splits a waterfall. Use a disposable world.
+Water physics for Horizon. Divert a 112-block waterfall, swim behind the curtain or open the dam above a village.
 
-**[Cascade Cove in development](flow-proof/cove/README.md)** · [Showcase guide](FLOW-SHOWCASE.md) · [Protect existing streams](flow-proof/cove/supplies.md)
+**[Download Flow.hmod](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow.hmod)** · **[Get Cascade Cove](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/CascadeCove.zip)** · [Install and back up](FLOW-GUIDE.md) · [Portable and client-only builds](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.1)
 
-The new showcase follows a river down a 112-block waterfall. The first in-game circuit covered all nine locations, both gates, measured buckets, player displacement and a sealed restart. Development results use the pinned stock SDK. The downloadable Alpha 3 below predates the cove.
+**0.2.0-alpha.1 · Windows x86-64 · Horizon 26.4.1 nightly `66610a2`**. Use a disposable save. The native build needs the official Horizon launcher. Ordinary worlds work without the showcase. Flow can move water permanently and the [FPS target remains open](flow-proof/cove/timings/README.md).
 
-[![The dam releases water and a boat into the village](flow-proof/alpha3/preview.png)](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.3/Flow-dam.mp4)
+[![Cascade Cove from the bank below the waterfall](flow-proof/cove/motion/curtain.png)](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow-Cascade-Cove.mp4)
 
-[Dam and coast tests](flow-proof/alpha3/README.md) · [Two players](flow-proof/dedicated.md) · [Performance measurements](flow-proof/uncapped.md) · [Compare stock water and Flow](https://github.com/TheApple05/Flow/releases/download/v0.1.0-alpha.1/comparison.mp4)
+[Watch the waterfall](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow-Cascade-Cove.mp4) · [Watch the dam beside stock](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.1/Flow-dam.mp4) · [Play the showcase](FLOW-SHOWCASE.md)
 
-**[Try the experimental mod](FLOW-GUIDE.md)** · [Roadmap and evidence](FLOW-ROADMAP.md) · [Full specification](Flow.md) · [Releases](https://github.com/TheApple05/Flow/releases)
+Open **Cascade Cove** and type `/flowmenu`. Choose **Explore**. From the deck, follow the water out to the sea. In Experiment, place a shelf under the fall and watch a second pool form. Remove it to see where the water goes.
+
+[Water and sound checks](flow-proof/cove/motion/README.md) · [Two players and a restart](flow-proof/cove/recovery/README.md) · [Protect existing streams](flow-proof/cove/supplies.md) · [Roadmap](FLOW-ROADMAP.md) · [Full specification](Flow.md)
 
 The `flow` branch carries the mod. The `main` branch tracks [upstream Horizon](https://github.com/horizon-rust/horizon). This is an independent Git fork with Horizon history. It is not an official Horizon distribution. The Horizon installation links below cover the base game. Only use Flow packages from this project's releases and test experimental builds on disposable worlds.
 
