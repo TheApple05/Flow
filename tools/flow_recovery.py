@@ -2,7 +2,8 @@
 
 Supply trusted unmodified stock and two launcher-built native clients. The old
 client writes a basin, a spring and two ordinary flowing water features. Only
-stopped copies of that world are ever opened in another version.
+stopped copies of that world are ever opened in another version. The test uses
+NumPy and nbtlib for its independent saved-water check.
 """
 
 import argparse
@@ -20,12 +21,57 @@ from flow_loopback import PLAYERS, instance
 WORLD = "Headwaters"
 
 
-def launch(args, phase, executable, profile):
+def confirm_copy(c, profile, prompt, report):
+    widgets = c.call("ui")["widgets"]
+    if not any(w["id"] == "back-up-and-open" and w["enabled"] for w in widgets):
+        return False
+    rows = [w["label"] for w in widgets if w["kind"] == "row"]
+    if len(rows) != 1 or rows[0] not in prompt:
+        raise ValueError(f"unexpected world prompt: {rows}")
+    c.call("screenshot", profile / "warning.png")
+    report["warning"] = rows[0]
+    c.call("click", "back-up-and-open")
+    return True
+
+
+def verify_backup(profile, original):
+    from zipfile import ZipFile
+
+    backups = list((profile / PLAYERS[0] / "backups").glob("*_Headwaters.zip"))
+    require(len(backups) == 1, "missing or ambiguous game backup")
+    expected = {
+        f"{WORLD}/{p.relative_to(original).as_posix()}": p
+        for p in original.rglob("*")
+        if p.is_file() and p.relative_to(original).as_posix() != "session.lock"
+    }
+    with ZipFile(backups[0]) as z:
+        require(sorted(z.namelist()) == sorted(expected), "backup file set")
+        for name, p in expected.items():
+            require(z.read(name) == p.read_bytes(), f"backup changed {name}")
+    return len(expected)
+
+
+def launch(args, phase, executable, profile, *, prompt=None, record=None):
     options = SimpleNamespace(
-        client=executable, ctl=args.ctl, resources=args.resources, lan=True, output=profile
+        client=executable,
+        ctl=args.ctl,
+        resources=args.resources,
+        lan=True,
+        output=profile,
     )
+
+    def confirm(c):
+        return confirm_copy(c, profile, prompt, record)
+
     print(phase, flush=True)
-    return instance(options, phase, PLAYERS[0], world=WORLD, seed=42)
+    return instance(
+        options,
+        phase,
+        PLAYERS[0],
+        world=WORLD,
+        seed=42,
+        before_join=confirm if prompt else None,
+    )
 
 
 def receipt(executable):
@@ -68,17 +114,68 @@ def fountain(c):
     return cells
 
 
+def saved_basin(folder):
+    """Count actual water eighths in the stopped 26.4.1 save, across four chunks."""
+    import io
+    import struct
+    import zlib
+    from functools import lru_cache
+
+    import nbtlib
+    from flow_showcase import REGIONS, packed
+
+    @lru_cache(maxsize=4)
+    def states(cx, cz):
+        path = folder / REGIONS / f"r.{cx // 32}.{cz // 32}.mca"
+        with path.open("rb") as stream:
+            stream.seek(4 * (32 * (cz % 32) + cx % 32))
+            ref = int.from_bytes(stream.read(4), "big")
+            require((ref >> 8) >= 2, "missing saved chunk")
+            stream.seek(4096 * (ref >> 8))
+            length, codec = struct.unpack(">IB", stream.read(5))
+            require(codec == 2 and 1 < length <= (ref % 256) * 4096 - 4, "bad chunk")
+            tag = nbtlib.File.parse(
+                io.BytesIO(zlib.decompress(stream.read(length - 1)))
+            )
+        require((tag["xPos"], tag["zPos"]) == (cx, cz), "wrong saved chunk")
+        return next(s["block_states"] for s in tag["sections"] if s["Y"] == 11)
+
+    lo, floor, near, hi, top, far = basin.INTERIOR
+    require(floor // 16 == top // 16 == 11, "basin section moved")
+    water = {}
+    for x in range(lo, hi + 1):
+        for z in range(near, far + 1):
+            st = states(x // 16, z // 16)
+            palette = st["palette"]
+            bits = max(4, (len(palette) - 1).bit_length())
+            for y in range(floor, top + 1):
+                off = (y % 16 * 16 + z % 16) * 16 + x % 16
+                state = palette[
+                    packed(st["data"], bits, off) if len(palette) > 1 else 0
+                ]
+                name = (
+                    state.get("id", state.get("")) if isinstance(state, dict) else state
+                )
+                if name != "minecraft:water":
+                    continue
+                props = state.get("properties", {}) if isinstance(state, dict) else {}
+                level = int(props.get("level", 0))
+                require(0 <= level < 8, "unexpected falling water in saved basin")
+                water[x, y, z] = 8 - level
+    return {"units": sum(water.values()), "sides": basin.sides(water)}
+
+
 def check_basin(c, original):
     c.call("wait", 16)
     check = {"reclosed": original["reclosed"]}
     basin.check_spring(c, None, check)
     spring = check["spring"]
+    # 0.1.0-alpha.3 persists block levels and sources but has no basin.bin.
+    # Check new inputs over the stopped world, including the final save ticks.
     require(
-        spring["units"] == basin.INITIAL + spring["supplied"],
+        spring["units"] + spring.get("sealed", 0) + spring["returned"]
+        == original["saved"]["units"] + spring["supplied"],
         "inherited basin is out of balance",
-    )
-    require(
-        spring["supplied"] >= original["inflow"]["supplied"], "inherited counter reset"
     )
     return spring
 
@@ -95,7 +192,9 @@ def run(args, report):
     report["new"] = receipt(args.new)
     require(report["old"]["source"] != report["new"]["source"], "same package")
     with args.stock.open("rb") as executable:
-        report["stock_client_sha256"] = hashlib.file_digest(executable, "sha256").hexdigest()
+        report["stock_client_sha256"] = hashlib.file_digest(
+            executable, "sha256"
+        ).hexdigest()
     require(not (args.stock.parent / "native-mods.json").exists(), "use stock Horizon")
     old, candidate, removed, restored = (
         args.output / name for name in ("old", "upgrade", "removed", "restored")
@@ -110,8 +209,29 @@ def run(args, report):
         basin.check_spring(c, None, initial)
     backup = old / PLAYERS[0] / "saves" / WORLD
     report["backup"] = snapshot(backup)
+    require(
+        report["old"]["flow"] == "0.1.0-alpha.3"
+        and not (backup / "horizon-mod-data/flow/basin.bin").exists(),
+        "expected the legacy water format",
+    )
+    saved = initial["saved"] = saved_basin(backup)
+    require(
+        saved["units"] >= initial["spring"]["units"]
+        and saved["sides"][1] == initial["spring"]["right"],
+        "old save lost water or leaked through the gate",
+    )
     upgraded = clone(backup, candidate)
-    with launch(args, "upgrade", args.new, candidate) as c:
+    version = report["new"]["flow"]
+    upgrade = report["upgrade_prompt"] = {}
+    with launch(
+        args,
+        "upgrade",
+        args.new,
+        candidate,
+        prompt={f"flow, saved with 0.1.0-alpha.3, now {version}"},
+        record=upgrade,
+    ) as c:
+        upgrade["verified_files"] = verify_backup(candidate, backup)
         report["upgraded"] = check_basin(c, initial)
         require(fountain(c) == original, "unmanaged fountain changed during upgrade")
         report["before_adoption"] = gated_stream(c)
@@ -137,7 +257,10 @@ def run(args, report):
         )
         require(
             end["units"] + end["sealed"] - start["units"] - start["sealed"]
-            == end["supplied"] - start["supplied"] - end["returned"] + start["returned"],
+            == end["supplied"]
+            - start["supplied"]
+            - end["returned"]
+            + start["returned"],
             "restarted spring balance",
         )
         report["enabled"] = [start, end]
@@ -145,7 +268,16 @@ def run(args, report):
         review.feedback(c, "disable", "Flow disabled")
         c.call("wait", 40)
     clone(upgraded, removed)
-    with launch(args, "stock", args.stock, removed) as c:
+    removal = report["removal_prompt"] = {}
+    with launch(
+        args,
+        "stock",
+        args.stock,
+        removed,
+        prompt={f"flow, version {version} (code mod)", f"flow, version {version}"},
+        record=removal,
+    ) as c:
+        removal["verified_files"] = verify_backup(removed, upgraded)
         c.call("wait", 100)
         require(fountain(c) == original, "fountain changed after removal")
         report["stock_cells"] = gated_stream(c)
@@ -168,7 +300,9 @@ def run(args, report):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for param in ("old", "new", "stock", "ctl", "resources", "output"):
-        parser.add_argument("--" + param, type=lambda x: Path(x).resolve(), required=True)
+        parser.add_argument(
+            "--" + param, type=lambda x: Path(x).resolve(), required=True
+        )
     args = parser.parse_args()
     args.output.mkdir()
     report = {}
