@@ -1,0 +1,54 @@
+{
+  "client": {
+    "original": "f2bac7225a92dd3fd1480c48cfa1f64a511ca7970a6b57a664fc05d2e5af9a97",
+    "reinstalled": "ce33b79fbf4af3869d1063bb4cb1c222da42e3e9e9d9a4ede8e08258acab8cd7",
+    "original_bytes": 8475267,
+    "new_bytes": 8469482,
+    "same_text": false,
+    "different_sections": [
+      ".text",
+      ".data",
+      ".rdata",
+      ".rustc",
+      "/4",
+      ".pdata",
+      ".xdata",
+      ".edata",
+      ".idata",
+      ".reloc",
+      "/14",
+      "/29",
+      "/41",
+      "/55",
+      "/67"
+    ],
+    "original_link_timestamp": 1798823572,
+    "new_link_timestamp": 1798830140
+  },
+  "server": {
+    "original": "09365a1d6eae6957aa1cdc6c7d34eeb6858df20adf2a3ce51a04b4f5c6ab8525",
+    "reinstalled": "93bddc2e23c0ddfc75cf93c02aff7ad499747c715fc1ef99c83d68d264b83b9b",
+    "original_bytes": 8475515,
+    "new_bytes": 8469623,
+    "same_text": false,
+    "different_sections": [
+      ".text",
+      ".data",
+      ".rdata",
+      ".rustc",
+      "/4",
+      ".pdata",
+      ".xdata",
+      ".edata",
+      ".idata",
+      ".reloc",
+      "/14",
+      "/29",
+      "/41",
+      "/55",
+      "/67"
+    ],
+    "original_link_timestamp": 1798823635,
+    "new_link_timestamp": 1798830218
+  }
+}

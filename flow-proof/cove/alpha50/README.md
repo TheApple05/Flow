@@ -10,6 +10,19 @@ The [tag](https://github.com/TheApple05/Flow/tree/fec5173fb7a0ec1b52c889129295cf
 
 GitHub reported the expected size and SHA-256 for each of the ten uploaded files. Downloading all ten without an account returned 139,281,116 bytes. The [verification report](public.json) matches the pre-upload report byte for byte. The [verifier](../../../tools/flow_verify.py) compared 563 files in the source archive with Git, including 80 gameplay files. It checked the native archive and client-only variant, wire layouts, metadata, guides and showcase. Compare `Flow.hmod` with SHA-256 `5a255e8251df3dc15dac675efae2e345cda35ad74285915f917cd734e727d961`. The [checksum file](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/SHA256SUMS.txt) itself hashes to `d9b31c9c7dbd847dc9006db1a874d7645e2e063911576caa4fa0a909f0ea8a4f`.
 
+## Rebuilding the public package
+
+On a separate Windows x86-64 installation of Horizon launcher 0.2.178, we used the [public download](#public-download) and a new launcher directory with an empty native cache. The launcher downloaded the stock nightly, fetched its own compiler and built only Flow. The game resources came from an existing prepared copy of the same 26.4.1 installation. This exercise covers the native installation path. Account sign-in and resource preparation remain separate steps.
+
+| Target | Launcher build time | Expected source | Missing mods |
+| --- | ---: | --- | ---: |
+| Client | 97 seconds | matched | 0 |
+| Dedicated server | 86 seconds | matched | 0 |
+
+Both [build records](download-build.json) report `0632bb989214233e82dcd837950a521c15d97d02` for Horizon and `8c7097f47e4831a6e81b59158e1dbfcdddf7fde0971fb771246ba9c92dfd3714` for the native source. A second instance installed the release with `mods add-github`. Its stored package, release tag, commit and checksum matched the public files.
+
+Compare the **downloaded archive** to the release checksum. The [compiled DLLs](native-comparison.json) from the original test and the independent rebuild differed in size and in multiple sections, including code. The cause remains unknown. The build records establish the same input revision. They do not establish byte-for-byte reproducibility.
+
 ## Source and tests
 
 The checkpoint uses an independent copy of [the public world](../world.json) on Windows x86-64. The SDK in the mod manifest is [66610a2](https://github.com/horizon-rust/horizon/releases/tag/sdk-66610a21ef0f07dd79a9c333f58d96a10c3b4186). The target game is Horizon 26.4.1 nightly [0632bb9](https://github.com/horizon-rust/horizon/tree/0632bb989214233e82dcd837950a521c15d97d02). The [upstream ledger](../upstream.md) tracks development separately.
