@@ -284,6 +284,12 @@ def main():
         parser.add_argument("--" + key, type=lambda p: Path(p).resolve())
     parser.add_argument("--port", type=int, default=46429)
     parser.add_argument(
+        "--recover-to-stock",
+        type=lambda p: Path(p).resolve(),
+        metavar="STOCK_CLIENT",
+        help="displace water, restore, release and play a copy with stock client and server",
+    )
+    parser.add_argument(
         "--swimmers",
         action="store_true",
         help="dedicated two-player wading, armor and resistance isolation in a fresh pool",
@@ -335,11 +341,17 @@ def main():
         not (args.showcase or args.resume_capsize) or args.lan or args.permissions
     ):
         parser.error("--boats requires a dedicated showcase or a stopped capsize trial")
+    if args.recover_to_stock and (args.showcase or args.swimmers or args.boats):
+        parser.error("--recover-to-stock requires a fresh dedicated server by itself")
     report = prepare(args)
     report["ok"] = False
     try:
         if args.lan:
             lan(args, report)
+        elif args.recover_to_stock:
+            from flow_recovery import displaced
+
+            displaced(args, report, connected)
         elif args.swimmers:
             from flow_waders import pair
 

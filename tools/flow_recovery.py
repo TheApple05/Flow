@@ -352,6 +352,151 @@ def run(args, report):
     report["ok"] = True
 
 
+def displaced(args, report, connected):
+    """Restore a full, sealed displacement and remove Flow on a stopped copy."""
+    stock = args.recover_to_stock
+    require(not (stock.parent / "native-mods.json").exists(), "use stock Horizon")
+    with stock.open("rb") as executable:
+        report["stock_client_sha256"] = hashlib.file_digest(
+            executable, "sha256"
+        ).hexdigest()
+
+    def copy_world(src, name, *, remove=False):
+        profile = SimpleNamespace(**vars(args))
+        profile.output = args.output / name
+        dest = profile.output / "session"
+        dest.mkdir(parents=True)
+        for file in ("server.properties", "ops.json", "whitelist.json", "eula.txt"):
+            shutil.copyfile(template / file, dest / file)
+        shutil.copytree(src, dest / "world")
+        require(snapshot(dest / "world") == snapshot(src), "save copy differs")
+        if remove:
+            # The stock Horizon client executable includes the dedicated
+            # engine. Give it and the players only the stock resources.
+            profile.client = profile.server = stock
+            profile.resources = stock.parent / ".local/horizon-client/26.4.1"
+        return profile
+
+    sealed = {12, 19}
+    full = sealed | {15}
+    released = sealed | {16}
+
+    def visit(host, guest):
+        for c in (host, guest):
+            c.command("gamemode spectator @s")
+            c.command("tp @s 15.5 182 5.5")
+            c.call("wait", 15)
+            c.call("wait-for", "loaded", "--timeout", 45)
+
+    def check(name, host, guest, expected, held, *, stock=False):
+        host.call("wait", 20)
+        row = report.setdefault("readings", {})[name] = {}
+        for label, c in (("host", host), ("guest", guest)):
+            wet = basin.volume(c.blocks((11, 179, 0, 20, 179, 0)))
+            row[label] = sorted([x, v] for (x, _, _), v in wet.items())
+            require(
+                wet == {(x, 179, 0): 8 for x in expected},
+                f"{label} saw {wet} at {name}",
+            )
+        if not stock:
+            line = row["status"] = review.feedback(host, "status", "reserve=")
+            fields = dict(item.split("=", 1) for item in line.split() if "=" in item)
+            require(fields["fault"] == "false" and fields["skipped"] == "0", line)
+            row["held"] = int(fields["reserve"])
+            require(row["held"] == held, line)
+            require(
+                sum(wet.values()) + row["held"] == 24, "missing or duplicated transfer"
+            )
+            row["protected"] = review.feedback(guest, "owner 12 179 0", "Horizon")
+
+    template = args.output / "session"
+    origin = template / "world"
+    with instance(args, "fill", "server"), connected(args, "fill") as (host, guest):
+        visit(host, guest)
+        # A sealed source predates conversion. The other two become finite.
+        host.command("fill 11 177 -1 20 180 1 stone")
+        host.command("setblock 12 179 0 water")
+        review.feedback(host, "auto true", "auto=true")
+        for x in (15, 19):
+            host.command(f"setblock {x} 179 0 water")
+        check("full", host, guest, full, 0)
+        review.feedback(guest, "owner 15 179 0", "Flow finite water")
+        host.command("setblock 15 179 0 stone")
+        check("sealed", host, guest, sealed, 8)
+    report["backup"] = snapshot(origin)
+    # Decode the stopped ownership file independently of the in-game report.
+    data = (origin / "horizon-mod-data/flow/displaced.bin").read_bytes()
+    version, count, length = struct.unpack_from("<BII", data)
+    require(
+        (version, count, length) == (2, 1, 14) and len(data) == 36,
+        "unexpected held file",
+    )
+    owner = report["owned_cell"] = struct.unpack_from("<iiiB", data, 9)
+    credit = report["held_cell"] = struct.unpack_from("<iiiB", data, 23)
+    require(
+        owner == (19, 179, 0, 8) and data[22] == 1 and credit == (15, 179, 0, 8),
+        "wrong saved transfer",
+    )
+    restored = copy_world(origin, "restored")
+    with (
+        instance(restored, "load", "server"),
+        connected(restored, "load") as (host, guest),
+    ):
+        visit(host, guest)
+        check("restored", host, guest, sealed, 8)
+        review.feedback(guest, "owner 19 179 0", "Flow finite water")
+        # The only free cell is on the other side of the chunk boundary.
+        host.command("setblock 16 179 0 air")
+        host.command("flow wake 15 179 0")
+        check("returned", host, guest, released, 0)
+        review.feedback(guest, "owner 16 179 0", "Flow finite water")
+        review.feedback(host, "disable", "auto=false")
+        check("disabled", host, guest, released, 0)
+        review.feedback(guest, "owner 16 179 0", "Horizon")
+        review.feedback(host, "enable", "auto=true")
+        check("reenabled", host, guest, released, 0)
+        review.feedback(guest, "owner 16 179 0", "Horizon")
+        review.feedback(host, "disable", "auto=false")
+
+    closed = restored.output / "session/world"
+    report["disabled"] = snapshot(closed)
+    require(
+        (closed / "horizon-mod-data/flow/displaced.bin").read_bytes() == b"\x01",
+        "unexpected remaining ownership or held water",
+    )
+    removed = copy_world(closed, "removed", remove=True)
+    with (
+        instance(removed, "stock", "server"),
+        connected(removed, "stock") as (host, guest),
+    ):
+        visit(host, guest)
+        check("stock", host, guest, released, 0, stock=True)
+        for c in (host, guest):
+            require(
+                c.blocks((16, 178, 0, 16, 178, 0)).get((16, 178, 0)) == "stone",
+                "stock save lost the floor",
+            )
+        host.command("setblock 16 178 0 air")
+        host.call("wait", 40)
+        for label, c in (("host", host), ("guest", guest)):
+            column = c.blocks((16, 178, 0, 16, 179, 0))
+            report[label + "_drop"] = [column.get((16, y, 0), "") for y in (179, 178)]
+            top, below = report[label + "_drop"]
+            require(
+                basin.volume({(16, 179, 0): top}) == {(16, 179, 0): 8}
+                and below.split("[")[0] == "water",
+                f"no ordinary flow for {label}: {column}",
+            )
+    require(
+        snapshot(closed) == report["disabled"] and snapshot(origin) == report["backup"],
+        "operation wrote to a stopped backup",
+    )
+    print(
+        "Two-player displacement, backup restore and stock server removal passed",
+        flush=True,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     for param in ("old", "new", "stock", "ctl", "resources", "output"):
