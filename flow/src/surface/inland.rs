@@ -49,6 +49,84 @@ fn write(bytes: &mut Vec<u8>, value: [f32; 4]) {
         bytes.extend_from_slice(&v.to_le_bytes());
     }
 }
+// The outer swell ends on Horizon's resting sheet. Let the nearby
+// reflection approach that same sheet from the other side. Walk through
+// loaded water only. A rock, a cave pool or another elevation breaks the
+// connection. One dry border also prevents wraparound at the survey edge.
+pub(super) fn join(
+    area: crate::terrain::Area,
+    columns: &[(i32, i32)],
+    side: usize,
+    water: &mut [Option<Water>],
+) {
+    if side == 0 || side > WIDTH || !area.reach.iter().any(|&r| r > 0) {
+        return;
+    }
+    let stride = side + 2;
+    let index = |i: usize| stride + 1 + i + 2 * (i / side);
+    let mut distance = [0u8; (WIDTH + 2) * (WIDTH + 2)];
+    // 0 dry, 1 outside the transition, 7 in the surveyed sea.
+    for (i, (&(x, z), w)) in columns.iter().zip(water.iter()).enumerate() {
+        if w.is_some_and(|w| w.y.floor() as i32 == area.water_y) {
+            distance[index(i)] = if area.excludes([x, area.water_y, z]) {
+                7
+            } else {
+                1
+            };
+        }
+    }
+    for level in (3..=7).rev() {
+        let mut changed = false;
+        for r in 1..=side {
+            for k in r * stride + 1..=r * stride + side {
+                if distance[k] != level {
+                    continue;
+                }
+                for j in [k - 1, k + 1, k - stride, k + stride] {
+                    if distance[j] == 1 {
+                        distance[j] = level - 1;
+                        changed = true;
+                    }
+                }
+            }
+        }
+        if !changed {
+            break;
+        }
+    }
+    // The fifth step covers a corner whose nearest wet neighbour
+    // lies diagonally across it. Ignore a diagonal behind two dry faces.
+    for (i, w) in water.iter_mut().enumerate() {
+        let k = index(i);
+        if (2..=6).contains(&distance[k])
+            && let Some(w) = w
+        {
+            w.optics.seam = [
+                (k - 1, k - stride),
+                (k - 1, k + stride),
+                (k + 1, k + stride),
+                (k + 1, k - stride),
+            ]
+            .map(|(a, b)| {
+                let sides = distance[a].max(distance[b]);
+                let diagonal = if sides > 0 { distance[a + b - k] } else { 0 };
+                distance[k].max(sides).max(diagonal).saturating_sub(3)
+            });
+        }
+    }
+}
+
+// Three bits per corner in the integer part, with the original turbidity
+// in the low interval. No additional samples or buffer space per column.
+fn material(optics: super::Optics) -> f32 {
+    let corners = optics
+        .seam
+        .into_iter()
+        .rev()
+        .fold(0u16, |bits, c| (bits << 3) | u16::from(c));
+    f32::from(corners) * 2. + optics.turbidity
+}
+
 fn bank(terrain: [f32; 4], leaves: Option<[f32; 2]>, water: Option<Water>) -> [[f32; 4]; 2] {
     let [height, rgb, sky, lamp] = terrain;
     let [crown, tint] = leaves.unwrap_or([-2048., 0.]);
@@ -56,13 +134,16 @@ fn bank(terrain: [f32; 4], leaves: Option<[f32; 2]>, water: Option<Water>) -> [[
         let bed = w.optics.bed.map_or(rgb, color);
         return [
             [w.y as f32 - w.optics.depth, bed, sky, lamp],
-            [crown, tint, w.optics.depth.max(0.001), w.optics.turbidity],
+            [crown, tint, w.optics.depth.max(0.001), material(w.optics)],
         ];
     }
     [[height, rgb, sky, lamp], [crown, tint, 0., 0.]]
 }
 
 impl Field {
+    pub(super) fn detailed(&self) -> bool {
+        !self.data.is_empty()
+    }
     pub(super) fn clear(&mut self) {
         self.data.clear();
         self.sites.clear();
@@ -206,6 +287,22 @@ impl Field {
 mod tests {
     use super::*;
     use crate::surface::Optics;
+    #[test]
+    fn edge_samples_preserve_the_direction_and_silt_in_the_existing_bank_word() {
+        for seam in [[4, 4, 3, 3], [4, 3, 2, 3], [0; 4], [4; 4]] {
+            for turbidity in [0., 0.13, 0.782, 1.] {
+                let v = material(Optics {
+                    seam,
+                    turbidity,
+                    ..Optics::default()
+                });
+                let tag = (v * 0.5) as u32;
+                assert_eq!([0, 3, 6, 9].map(|n| ((tag >> n) & 7u32) as u8), seam);
+                assert!((v - 2. * tag as f32 - turbidity).abs() < 0.0003);
+            }
+        }
+    }
+
     #[test]
     fn a_canopy_over_a_pool_leaves_the_original_bed_and_water_depth_intact() {
         let ground = [65., color([40, 90, 130]), 0.7, 0.04];

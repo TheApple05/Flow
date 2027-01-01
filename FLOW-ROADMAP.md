@@ -28,6 +28,10 @@
 
 This change only affects surface geometry, camera contact and floating detail. It leaves passenger control, draft forces and the server's stored volume unchanged. The SDK type check passed. Next, use the [two-player wave and recovery test](tools/flow_boats.py) to compare the seat, gunwales, boarding, bilge and total volume. Check the [rider's movement](https://github.com/horizon-rust/horizon/blob/0632bb989214233e82dcd837950a521c15d97d02/crates/horizon-client/src/game/network/remote_vehicles.rs) separately.
 
+**Where the moving sea ends.** The [alpha.50 view](flow-proof/cove/alpha50/plane-high-realistic.png) has a pale wedge to the left of the swell. In a fixed strip across its edge, all 88 rows have a change of at least 32 levels on a 0–255 scale. The median of the largest four-pixel differences per row is 77.33 levels of mean RGB. This test covers the high eye only. The [waterline test](tools/flow_coast_views.py) checks the other heights separately.
+
+The [nearby reflection](flow/src/surface/inland.rs) now fades across four connected sea blocks toward the same resting sheet as the swell. The detailed shader interpolates the strength at shared corners. The smaller shader uses a tile average. The SDK type check and Naga compilation passed. Check the bend, beaches and rocks in the game on the same held wave before accepting the change.
+
 **Current priority.** Keep the [alpha.50 water and multiplayer checks](flow-proof/cove/alpha50/README.md) as controls. Resolve the [waterline jump](flow-proof/cove/alpha50/README.md#sea-crossing-and-waterline) and the [seated boat](flow-proof/cove/alpha50/README.md#recovering-the-stranded-boat). Measure frame and tick costs before promotion. Repeat the circuit below with unchanged weather, camera, geometry and water totals.
 
 Start with one rock shelf, one section of the main fall, a tide pool and the exposed and sheltered sides of the same outcrop. Keep the old basin and village fixtures as controls.

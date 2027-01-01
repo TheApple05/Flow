@@ -270,6 +270,38 @@ def scan_horizon(path):
                 adjacent_peak=max(jumps[8:11]), other_peak=max(jumps[:8]+jumps[11:]))
 
 
+def scan_inlet(path):
+    """Follow the pale port-side wedge at the fixed high eye in the Cove.
+
+    Measure across four pixels within a strip on either side of the
+    observed boundary. Keep the same strip even if the line disappears.
+    """
+    from statistics import median
+
+    from PIL import Image
+
+    with Image.open(path) as im:
+        require(im.size == (1024, 576), "unexpected viewport")
+        pixels = im.convert("RGB")
+    steps = []
+    for y in range(336, 424):
+        x = round(512 - 3.25 * (y - 288))
+        row = range(max(2, x - 60), x + 61)
+        steps.append(
+            max(
+                abs(sum(pixels.getpixel((i - 2, y))) - sum(pixels.getpixel((i + 2, y))))
+                / 3
+                for i in row
+            )
+        )
+    return {
+        "rows": len(steps),
+        "median": round(median(steps), 2),
+        "above_31": sum(s >= 32 for s in steps),
+        "peak": round(max(steps), 2),
+    }
+
+
 def transect(c, output, result):
     """Move a level eye through one frozen swell. Do not infer immersion from the feet."""
     group = result["transect"] = dict(poses=[])
@@ -316,6 +348,8 @@ def transect(c, output, result):
                 c.call("screenshot", path)
                 group["poses"].append(dict(file=path.name, eye=pose, fov=70, packet=step, draw=draw,
                                            outside=outside, scan=scan_horizon(path)))
+                if name == "high":
+                    group["poses"][-1]["inlet"] = scan_inlet(path)
                 require(status(c) == frozen, "style changed water during transect")
     finally:
         c.call("camera", "off")

@@ -504,6 +504,7 @@ struct Optics {
     bed: Option<[u8; 3]>,
     tint: [u8; 3],
     turbidity: f32,
+    seam: [u8; 4],
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Substrate {
@@ -554,6 +555,7 @@ impl Optics {
             bed,
             tint,
             turbidity: turbidity.min(1.0),
+            seam: [0; 4],
         }
     }
 }
@@ -858,7 +860,7 @@ impl WaterScene {
             "minecraft:gravel",
         ]
         .map(|s| host.block_key(s));
-        let next: Vec<_> = columns
+        let mut next: Vec<_> = columns
             .iter()
             .map(|column| {
                 column
@@ -918,6 +920,9 @@ impl WaterScene {
         if next.len() != side * side {
             self.water.clear();
             return;
+        }
+        if let Some(area) = self.shore {
+            inland::join(area, &self.columns, side, &mut next);
         }
         if detailed {
             self.banks.scan(host, origin, side, &columns, &next);
@@ -1415,10 +1420,16 @@ impl WaterScene {
             if fade <= 0.0 {
                 continue;
             }
-            let points = [(0, 0), (0, 1), (1, 1), (1, 0)].map(|(dx, dz)| {
+            let points = std::array::from_fn::<_, 4, _>(|corner| {
+                let (dx, dz) = [(0, 0), (0, 1), (1, 1), (1, 0)][corner];
                 let (point, inside) = self.corner(x + dx, z + dz, w.y);
                 let index = slot(self.origin, self.side, x + dx, z + dz)
-                    .filter(|&idx| inside && idx > self.side && idx % self.side != 0)
+                    .filter(|&idx| {
+                        inside
+                            && w.optics.seam[corner] < 4
+                            && idx > self.side
+                            && idx % self.side != 0
+                    })
                     .unwrap_or(0);
                 (point, index)
             });
@@ -1491,7 +1502,15 @@ impl WaterScene {
                     self.caustics.push(tile);
                 }
             }
+            // The smaller pipeline has no per-pixel bank samples. Use
+            // the average across this tile only on that path.
+            let cover = if self.banks.detailed() {
+                1.
+            } else {
+                1. - f32::from(o.seam.into_iter().sum::<u8>()) / 16.
+            };
             let alpha = (fade
+                * cover
                 * if transparency {
                     153.0 + 60.0 * o.turbidity + 42.0 * (o.depth * 0.12).min(1.0)
                 } else {
@@ -2192,6 +2211,7 @@ mod tests {
             bed: Some([120, 80, 40]),
             tint: [40, 140, 160],
             turbidity: 0.0,
+            ..Optics::default()
         };
         s.water[i] = Some(w);
         s.water[j].as_mut().unwrap().optics = Optics {
@@ -2247,6 +2267,50 @@ mod tests {
             ],
         );
         scene
+    }
+
+    #[test]
+    fn the_ocean_reflection_meets_the_same_undisturbed_edge_from_both_sides() {
+        let area = crate::terrain::Area {
+            min: [-32, -2, -39],
+            max: [-1, 2, 0],
+            lip: None,
+            reach: [3; 32],
+            water_y: 0,
+        };
+        let mut s = pond();
+        s.shore = Some(area);
+        let cell = |x, z| slot([-8, -8], 17, x, z).unwrap();
+        let mut water = s.water.clone();
+        inland::join(area, &s.columns, s.side, &mut water);
+        let face = |x, z| water[cell(x, z)].unwrap().optics.seam;
+        assert_eq!(face(0, 1), [4, 4, 3, 3]);
+        assert_eq!(face(-3, 4), [4, 3, 3, 4]);
+        assert_eq!(face(3, 1), [1, 1, 0, 0]);
+        assert_eq!(face(4, 1), [0; 4]);
+        // Follow shared corners around the end of the inlet.
+        for z in 1..7 {
+            for x in 0..6 {
+                let [_, sw, se, ne] = face(x, z);
+                let east = face(x + 1, z);
+                let south = face(x, z + 1);
+                assert_eq!([ne, se], [east[0], east[1]]);
+                assert_eq!([sw, se], [south[0], south[3]]);
+            }
+        }
+        let mut separated = s.water.clone();
+        for z in -8..=8 {
+            separated[cell(0, z)] = None;
+        }
+        separated[cell(0, 1)] = s.water[cell(0, 1)].map(|w| Water { y: w.y + 1., ..w });
+        inland::join(area, &s.columns, s.side, &mut separated);
+        assert_eq!(separated[cell(0, 1)].unwrap().optics.seam, [0; 4]);
+        assert_eq!(separated[cell(1, 1)].unwrap().optics.seam, [0; 4]);
+        s.water = water;
+        s.cache_patches();
+        let patch = s.patches.iter().find(|p| p.cell == cell(0, 1)).unwrap();
+        assert_eq!(&patch.indices[..2], &[0, 0]);
+        assert!(patch.indices[2..].iter().all(|&i| i != 0));
     }
 
     #[test]

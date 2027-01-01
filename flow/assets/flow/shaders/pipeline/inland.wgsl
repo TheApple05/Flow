@@ -101,7 +101,8 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let bottom=banks[home];
     let surface=banks[home+1];
     let depth=surface.z;
-    let turbidity=clamp(surface.w,0.0,1.0);
+    let corners=u32(surface.w*0.5);
+    let turbidity=clamp(surface.w-f32(corners)*2.0,0.0,1.0);
     let open=smoothstep(0.5,7.0,depth);
     let encoded_flow=u32(tags.x);
     let roughness=1.0-f32((encoded_flow>>5u)&15u)/15.0;
@@ -188,7 +189,15 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let edges=min(position.xz, vec2<f32>(banks[0].w)-position.xz);
     let margin=min(edges.x,edges.y);
     let ring=clamp(floor(margin),1.0,3.0)/3.0;
-    let weight=smoothstep(1.0,4.0,margin);
+    var weight=smoothstep(1.0,4.0,margin);
+    // At the surveyed sea the moving sheet ends on the terrain
+    // material. Approach it continuously from this side as well.
+    if corners!=0u {
+        let d=vec4<f32>((vec4<u32>(corners)>>vec4<u32>(0u,3u,6u,9u))&vec4<u32>(7u));
+        let f=fract(position.xz);
+        let contact=mix(mix(d.x,d.y,f.y),mix(d.w,d.z,f.y),f.x);
+        weight*=1.0-smoothstep(0.0,4.0,contact);
+    }
     // The base tint already includes its own alpha. Remove just that
     // factor, then apply the true optical opacity once in this pass.
     let tint=select(1.0,clamp((153.0+60.0*turbidity+42.0*min(1.0,depth*0.12))/255.0,0.6,1.0),transparent);
