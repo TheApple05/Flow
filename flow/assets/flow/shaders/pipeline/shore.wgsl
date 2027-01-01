@@ -49,6 +49,14 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let plane=cross(dpdx(input.position),dpdy(input.position));
     let normal=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
     let geom=select(normal,-normal,normal.y<0.0);
+    // The same vertices, projected with a single fixed light. The
+    // diagnostic has no time-varying color, sky, mist, foam or noise.
+    if style==0u {
+        if kind==2u && length(local*2.0-1.0)>1.0 {discard;}
+        let diffuse=abs(dot(geom,vec3<f32>(-0.465,0.795,0.389)));
+        let gray=vec3<f32>(0.31,0.56,0.66)*(0.19+0.81*diffuse);
+        return PipelineSurface(vec4<f32>(gray,1.0),input.position);
+    }
     let info=pow(clamp(input.color.rgb,vec3<f32>(0.0),vec3<f32>(1.0)),vec3<f32>(1.0/2.2));
     let age=input.color.a;
     let mist=vec3<f32>(0.84,0.95,0.96)*light;

@@ -90,6 +90,7 @@ Open `/flowmenu` and choose **Water settings**. Each client can use `/flowstyle 
 
 - `/flowstyle effect <name> true` or `false` controls `biome`, `depth`, `transparency`, `refraction`, `underwater`, `caustics`, `sediment`, `mud`, `algae`, `storms`, `foam`, `ripples`, `spray`, `bubbles`, `mist` or `wetness`.
 - `/flowstyle volume <name> <percent>` sets `fall`, `surf`, `creek`, `spray`, `bubbles` or `rainfall` from 0 to 100.
+- For a clear view of the moving geometry, open **Water settings → Details → More details → Optics** or run `/flowstyle effect optics false`. A fixed light shows the shape of the water, including breaking fronts, sheets and detached drops. Set it to `true` to restore the saved effects. This is a local diagnostic. The server keeps running.
 
 ## Automatic physics and recovery
 

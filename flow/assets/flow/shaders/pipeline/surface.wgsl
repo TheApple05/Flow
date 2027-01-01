@@ -20,6 +20,10 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
     let plane = cross(dpdx(input.position), dpdy(input.position));
     let geometric = plane * inverseSqrt(max(dot(plane, plane), 1e-20));
     let up = select(-geometric, geometric, geometric.y >= 0.0);
+    if ((bits & 128u) != 0u) {
+        let diffuse=abs(dot(up,vec3<f32>(-0.465,0.795,0.389)));
+        return vec4<f32>(vec3<f32>(0.31,0.56,0.66)*(0.19+0.81*diffuse),1.0);
+    }
     let eye = normalize(frame.eye - input.position);
     let a = dot(p, vec2<f32>(35.0, 13.0)) - t * 2.63;
     let b = dot(p, vec2<f32>(-22.0, 59.0)) - t * 3.35;

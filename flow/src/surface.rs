@@ -10,7 +10,7 @@ const ID: &str = "flow:surface";
 
 const STYLES: [&str; 4] = ["off", "smooth", "realistic", "voxel"];
 const QUALITIES: [&str; 6] = ["auto", "low", "balanced", "high", "potato", "cinematic"];
-const EFFECTS: [&str; 16] = [
+const EFFECTS: [&str; 17] = [
     "biome",
     "depth",
     "transparency",
@@ -27,6 +27,7 @@ const EFFECTS: [&str; 16] = [
     "bubbles",
     "mist",
     "wetness",
+    "optics",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -322,7 +323,7 @@ pub(crate) fn water_effects() -> Option<WaterEffects> {
     let scene = &client.scene;
     let on = |s| scene.options.enabled(s);
     (scene.style > 0).then(|| WaterEffects {
-        underwater: on("underwater"),
+        underwater: on("underwater") && on("optics"),
         sediment: on("sediment"),
         algae: on("algae"),
         mud: on("mud"),
@@ -994,7 +995,8 @@ pub fn tick(host: &mut dyn ClientHost) {
         ENABLED.store(false, Ordering::Relaxed);
         return;
     }
-    let detailed = client.inland.is_some() && !matches!(options.quality, 1 | 4);
+    let detailed =
+        options.enabled("optics") && client.inland.is_some() && !matches!(options.quality, 1 | 4);
     let Client {
         splash,
         bubble,
@@ -1089,6 +1091,7 @@ pub fn tick(host: &mut dyn ClientHost) {
         let point = scene.foam[now.rem_euclid(scene.foam.len() as i64) as usize];
         if let Some(key) = *bubble
             && options.enabled("bubbles")
+            && options.enabled("optics")
             && graphics.particles != 2
             && now.rem_euclid(if graphics.particles == 0 { 2 } else { 5 }) == 0
             && scene
@@ -1169,7 +1172,8 @@ impl WaterScene {
         if let Some(bank) = self.lift.first_mut() {
             *bank = 0.0;
         }
-        let caustics = self.options.enabled("caustics");
+        let optics = self.options.enabled("optics");
+        let caustics = optics && self.options.enabled("caustics");
         let transparency = self.options.enabled("transparency");
         for (cell, &(x, z)) in self.columns.iter().enumerate() {
             let Some(w) = self.sample(x, z) else { continue };
@@ -1224,7 +1228,10 @@ impl WaterScene {
             // Integer offsets in 512-unit UV bands carry per-face material
             // data in the stock position/UV/colour layout.
             let flags = f32::from(
-                w.light.min(15) * 4 + u8::from(self.style == 2) + 64 * u8::from(self.style == 3),
+                w.light.min(15) * 4
+                    + u8::from(self.style == 2)
+                    + 64 * u8::from(self.style == 3)
+                    + 128 * u8::from(!optics),
             );
             if caustics && w.light >= 8 && o.bed.is_some() && (0.15..7.0).contains(&o.depth) {
                 let floor = (w.y - f64::from(o.depth)).round() + 0.005;
@@ -1335,8 +1342,8 @@ impl WaterScene {
     // simulation. Preserve the full quad batch between those changes.
     fn materials(&mut self) {
         self.highlights.clear();
-        let refraction = self.options.enabled("refraction");
-        let foam_on = self.options.enabled("foam");
+        let refraction = self.options.enabled("optics") && self.options.enabled("refraction");
+        let foam_on = self.options.enabled("optics") && self.options.enabled("foam");
         for patch in &self.patches {
             if self.dirty && self.stale[patch.cell] {
                 continue;
@@ -1367,7 +1374,10 @@ impl WaterScene {
     fn sheets(&mut self, time: f64, partial: f32) {
         if self.material_eye.is_none() || (self.dirty && self.material_eye != Some(self.eye)) {
             self.materials();
-        } else if self.material_eye != Some(self.eye) && self.options.enabled("refraction") {
+        } else if self.material_eye != Some(self.eye)
+            && self.options.enabled("optics")
+            && self.options.enabled("refraction")
+        {
             for (i, patch) in self.patches.iter().enumerate() {
                 if let Some(w) = self.water[patch.cell] {
                     let [r, g, b] = self.refract(patch.corners[0], w);
@@ -1583,7 +1593,7 @@ pub fn fog(e: &mut RenderFogEvent<'_>) {
         return;
     };
     let s = &client.scene;
-    if s.style == 0 || !s.options.enabled("underwater") {
+    if s.style == 0 || !s.options.enabled("underwater") || !s.options.enabled("optics") {
         return;
     }
     let [x, y, z] = e.camera;
@@ -1631,7 +1641,7 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
         return;
     }
     let partial = e.view.partial_tick.clamp(0.0, 1.0);
-    if !scene.ripples.is_empty() {
+    if !scene.ripples.is_empty() && scene.options.enabled("optics") {
         scene.rings(partial);
         let len = scene.crests.len().min(free);
         if len > 0 {
@@ -1652,8 +1662,9 @@ fn draw(e: &mut RenderLevelStageEvent<'_>) {
                 f32::from(scene.options.enabled("refraction")),
                 f32::from(scene.options.enabled("ripples")),
             ];
-            let enhanced =
-                inland.and_then(|new| scene.banks.prepare(e, new, scene.origin, scene.side, sky));
+            let enhanced = inland
+                .filter(|_| scene.options.enabled("optics"))
+                .and_then(|new| scene.banks.prepare(e, new, scene.origin, scene.side, sky));
             if enhanced.is_none_or(|new| {
                 e.draw
                     .pipeline_quads(new, &scene.highlights[..count])
@@ -1676,6 +1687,10 @@ mod tests {
         assert_eq!(prefs.radius(4, true, 0), 8);
         assert_eq!(prefs.radius(16, true, 2), 8);
         assert!(!prefs.enabled("foam"));
+        assert!(prefs.enabled("ripples"));
+        assert!(prefs.enabled("optics"));
+        prefs.set("optics", "false").unwrap();
+        assert!(!prefs.enabled("optics"));
         assert!(prefs.enabled("ripples"));
         prefs.set("quality", "medium").unwrap();
         assert_eq!(prefs.radius(3, false, 2), 12);

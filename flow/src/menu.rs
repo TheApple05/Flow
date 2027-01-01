@@ -280,6 +280,7 @@ const CONTACT: &[Button] = &[
     ("toggle/wetness", "Wet edges"),
     ("toggle/depth", "Depth color"),
     ("toggle/refraction", "Refraction"),
+    ("toggle/optics", "Optics"),
     ("optics", "Back"),
 ];
 const DEVELOPER: &[Button] = &[("report", "Water balance"), ("region", "Region status")];

@@ -166,6 +166,9 @@ pub fn extend(h: &mut dyn ClientHost) {
     let Some(quality) = crate::surface::live_quality() else {
         return;
     };
+    if !crate::surface::effect("optics") {
+        return;
+    }
     if frame.at.elapsed().as_secs_f32() > 4. {
         return;
     }
@@ -433,6 +436,7 @@ struct Mesh {
 }
 #[derive(Clone, Copy)]
 struct Material {
+    optics: bool,
     origin: [f64; 3],
     eye: [f64; 3],
     style: u8,
@@ -465,8 +469,14 @@ impl Material {
         let [a, b, c, d] = params.map(shade);
         let color = (a << 24) | (b << 16) | (c << 8) | d;
         let vertex = corners.map(|p| std::array::from_fn(|k| self.origin[k] + f64::from(p[k])));
-        let flags =
-            self.style as usize + 4 * self.effects as usize + 256 * kind + 2048 * self.flags;
+        // Style zero in a submitted quad means a geometry inspection.
+        // A player who turns Flow off never submits any of these quads.
+        let flags = 256 * kind
+            + if self.optics {
+                self.style as usize + 4 * self.effects as usize + 2048 * self.flags
+            } else {
+                0
+            };
         let time = (self.sun * 1023.).round() + 1024. * (self.storm * 7.).round();
         let tex = uv.map(|[u, v]| [u + 64. * flags as f32, v + 64. * time]);
         PipelineQuad::new(vertex, tex, color)
@@ -576,7 +586,7 @@ impl Mesh {
     fn assemble(&mut self, frame: &Frame, mat: Material, alpha: f32) {
         self.observation = Some((frame.now.origin, frame.now.step));
         self.alpha = alpha;
-        let wet_edges = crate::surface::effect("wetness");
+        let wet_edges = mat.optics && crate::surface::effect("wetness");
         self.quads.clear();
         self.rims.resize(N, [Rim::default(); 4]);
         self.cell.clear();
@@ -772,7 +782,7 @@ impl Mesh {
 
     fn air(&mut self, frame: &Frame, mat: Material, alpha: f32) {
         let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
-        let budget = if !crate::surface::effect("bubbles") || eye[1].abs() > 16. {
+        let budget = if !mat.optics || !crate::surface::effect("bubbles") || eye[1].abs() > 16. {
             0
         } else {
             match mat.quality {
@@ -1026,10 +1036,11 @@ impl Mesh {
                 }
             }
         }
-        let spray = mat.effects & 2 != 0;
+        let spray = !mat.optics || mat.effects & 2 != 0;
         // A bridge can catch the whole sheet above the height field.
         // Track the real collision there even without a pool underneath.
-        if crate::surface::effect("mist")
+        if mat.optics
+            && crate::surface::effect("mist")
             && now.discharge >= 2
             && let Some([x, y, z]) = plume.or(now.impact)
         {
@@ -1135,7 +1146,13 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
         replacement,
         mesh,
     } = &mut *c;
-    let (Some(f), Some(handle)) = (frame.as_ref(), replacement.or(*pipeline)) else {
+    let enabled = crate::surface::effect("optics");
+    let shader = if enabled {
+        replacement.or(*pipeline)
+    } else {
+        *pipeline
+    };
+    let (Some(f), Some(handle)) = (frame.as_ref(), shader) else {
         return;
     };
     let [x, y, z] = f.now.origin;
@@ -1164,6 +1181,7 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
         return;
     }
     let mat = Material {
+        optics: enabled,
         origin: f.now.origin.map(f64::from),
         foam: optics.as_ref().map_or(1., |m| m.foam),
         lit_mist: f
@@ -1197,7 +1215,8 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
     if n > 0 {
         let mut start = 0;
         let boundary = mesh.sheet.min(n);
-        if replacement.is_none()
+        if enabled
+            && replacement.is_none()
             && boundary > 0
             && let Some(lit) = light.prepare(e, &f.now, optics.as_ref(), quality)
             && e.draw.pipeline_quads(lit, &mesh.quads[..boundary]).is_ok()
@@ -1352,6 +1371,7 @@ mod tests {
             at: Instant::now(),
         };
         let mat = Material {
+            optics: true,
             origin: f.now.origin.map(f64::from),
             eye: [3., 70., 2.],
             style: 1,
@@ -1371,5 +1391,18 @@ mod tests {
         assert_eq!(q.corners[1], mesh.quads[15 + W].corners[0]);
         assert_eq!(q.corners[0][0], -1.);
         assert!((q.corners[0][1] - 62.768).abs() < 0.0001);
+        let vertices: Vec<_> = mesh.quads.iter().map(|q| q.corners).collect();
+        mesh.assemble(
+            &f,
+            Material {
+                optics: false,
+                ..mat
+            },
+            0.5,
+        );
+        assert_eq!(
+            vertices,
+            mesh.quads.iter().map(|q| q.corners).collect::<Vec<_>>()
+        );
     }
 }

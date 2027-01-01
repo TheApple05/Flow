@@ -29,6 +29,37 @@ VIEWS = {
 
 def record(c, opts, report):
     require(c.call("state").get("player"), "enter the disposable Cove first")
+    if opts.style == "stock":
+        return capture(c, opts, report)
+    style = "smooth" if opts.style == "geometry" else opts.style
+    optics = opts.style != "geometry"
+    previous = settings(c)
+    try:
+        c.command("flowstyle " + style)
+        c.command("flowstyle quality " + opts.quality)
+        if optics != previous[2]:
+            c.command("flowstyle effect optics " + str(optics).lower())
+        actual = settings(c)
+        require(actual == (style, opts.quality, optics), "renderer settings did not apply")
+        report["optics"] = optics
+        return capture(c, opts, report)
+    finally:
+        c.command("flowstyle " + previous[0])
+        c.command("flowstyle quality " + previous[1])
+        if optics != previous[2]:
+            c.command("flowstyle effect optics " + str(previous[2]).lower())
+        require(settings(c) == previous, "could not restore original view")
+
+
+def settings(c):
+    for line in c.command("flowstyle status").get("chat", []):
+        m = re.search(r"Flow · (\w+) · quality (\w+) .*disabled effects (.+)", line)
+        if m:
+            return m[1], m[2], "optics" not in m[3].split(", ")
+    raise RuntimeError("cannot read Flow client settings")
+
+
+def capture(c, opts, report):
     c.command("gamemode spectator @s")
     c.command("time set " + ("12200" if opts.light == "sunset" else opts.light))
     c.command("weather " + opts.weather + " 600")
@@ -37,9 +68,6 @@ def record(c, opts, report):
     c.call("wait", 8)
     c.call("wait-for", "loaded", "--timeout", 50)
     c.call("look-at", *target)
-    if opts.style != "stock":
-        c.command("flowstyle " + opts.style)
-        c.command("flowstyle quality " + opts.quality)
     c.call("wait", 100)
     report.update(
         view=opts.view,
@@ -128,7 +156,7 @@ def main():
     p.add_argument("--weather", choices=("clear", "rain", "thunder"), default="clear")
     p.add_argument(
         "--style",
-        choices=("smooth", "realistic", "voxel", "off", "stock"),
+        choices=("smooth", "realistic", "voxel", "geometry", "off", "stock"),
         default="smooth",
     )
     p.add_argument(

@@ -116,6 +116,8 @@ For footage, use a fresh copy of the world in a stock offscreen single-player in
 python tools/flow_take.py --ctl HORIZON_CTL --socket ENDPOINT --name fall --view curtain --style smooth --frames 96 --fps 24 --report fall.json --disposable
 ```
 
+Use `--style geometry` for an opaque view of the same Smooth vertices under fixed light. Compare `crest`, `curtain` and `shelf` with matching camera and quality. The capture tool checks the client's style, quality and optics setting before recording and restores all three on exit. The diagnostic keeps the moving mesh and detached parcels, hides mist and decorative bubbles, and skips the custom reflections and refraction passes.
+
 Run [performance comparisons](../../tools/flow_perf.py) separately. Each trial opens an independent process. Use `--preview` with a separate output folder for framing. Omit `--showcase` for the gate. Add it to measure the Cove from the same position in clear weather and rain. The harness copies a pristine world into every game, verifies impact and rainfall counters with Flow active and keeps recording out of timed trials. Use `--wasm PATH` only for the portable build. An absent tick-time measurement leaves parity unverified.
 
 ```sh
