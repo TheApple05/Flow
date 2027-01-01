@@ -92,7 +92,7 @@ def wait_for(process, check, what, seconds=75):
 
 
 @contextmanager
-def instance(args, label, kind):
+def instance(args, label, kind, *, world="CascadeCove", seed=743712):
     server = kind == "server"
     integrated = args.lan and kind == PLAYERS[0]
     directory = args.output / ("session" if server else kind)
@@ -116,7 +116,7 @@ def instance(args, label, kind):
             else ["--headless"]
         )
         join = (
-            ["--world", "CascadeCove", "--creative", "--seed", "743712"]
+            ["--world", world, "--creative", "--seed", str(seed)]
             if integrated
             else ["--server", f"{HOST}:{args.port}"]
         )

@@ -95,7 +95,22 @@ def return_to_stream(c, report):
     report["ok"] = True
 
 
-def run(c, report, resume=False):
+def build(c):
+    for cmd in (
+        "weather clear",
+        "fill " + corners(BOX) + " stone",
+        "fill -12 229 0 -5 233 0 air",
+        "fill -7 218 -2 2 233 2 air",
+        "fill 6 218 -2 11 233 2 air",
+        "setblock 9 217 1 sea_lantern",
+        "setblock 8 229 0 water",
+        "setblock -12 229 0 water",
+    ):
+        c.command(cmd)
+    c.call("wait", 220)
+
+
+def run(c, report, resume=False, *, existing=False):
     require(
         c.call("state")["gamemode"] in ("creative", "spectator"),
         "use a new creative save",
@@ -110,18 +125,8 @@ def run(c, report, resume=False):
     if resume:
         return return_to_stream(c, report)
     c.command("flow auto false")
-    for cmd in (
-        "weather clear",
-        "fill " + corners(BOX) + " stone",
-        "fill -12 229 0 -5 233 0 air",
-        "fill -7 218 -2 2 233 2 air",
-        "fill 6 218 -2 11 233 2 air",
-        "setblock 9 217 1 sea_lantern",
-        "setblock 8 229 0 water",
-        "setblock -12 229 0 water",
-    ):
-        c.command(cmd)
-    c.call("wait", 220)
+    if not existing:
+        build(c)
     original = c.blocks(BUILD)
     require(any(v.startswith("water") for v in original.values()), "missing fountain")
     report["build"] = feedback(c, "preview " + corners(BUILD), "build")
