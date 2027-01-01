@@ -36,6 +36,7 @@ enum Page {
     Experiments,
     Sky,
     Optics,
+    Contact,
     Audio,
     Water,
     Developer,
@@ -269,7 +270,17 @@ const OPTICS: &[Button] = &[
     ("toggle/mud", "Mud"),
     ("toggle/transparency", "Clarity"),
     ("toggle/storms", "Storms"),
+    ("contact", "More details"),
+];
+const CONTACT: &[Button] = &[
     ("toggle/sediment", "Sediment"),
+    ("toggle/algae", "Algae"),
+    ("toggle/mist", "Mist"),
+    ("toggle/bubbles", "Bubbles"),
+    ("toggle/wetness", "Wet edges"),
+    ("toggle/depth", "Depth color"),
+    ("toggle/refraction", "Refraction"),
+    ("optics", "Back"),
 ];
 const DEVELOPER: &[Button] = &[("report", "Water balance"), ("region", "Region status")];
 
@@ -281,6 +292,7 @@ impl Page {
             Self::Experiments => "Experiment",
             Self::Sky => "Weather & light",
             Self::Optics => "Water details",
+            Self::Contact => "Water and air",
             Self::Audio => "Sound",
             Self::Water => "Water settings",
             Self::Developer => "Developer",
@@ -293,6 +305,7 @@ impl Page {
             Self::Experiments => EXPERIMENT,
             Self::Sky => SKY,
             Self::Optics => OPTICS,
+            Self::Contact => CONTACT,
             Self::Audio => AUDIO,
             Self::Water => WATER,
             Self::Developer => DEVELOPER,
@@ -306,7 +319,9 @@ impl Page {
         };
         match self {
             Self::Water => [home, ("optics", "Details"), ("exit", "Done")],
-            Self::Optics => [("water", "Water"), ("audio", "Sound"), ("exit", "Done")],
+            Self::Optics | Self::Contact => {
+                [("water", "Water"), ("audio", "Sound"), ("exit", "Done")]
+            }
             Self::Audio => [home, ("optics", "Details"), ("exit", "Done")],
             Self::Developer => [
                 if world { home } else { ("water", "Water") },
@@ -411,7 +426,7 @@ pub fn draw(h: &dyn ClientHost, e: &mut ScreenRenderBackgroundEvent<'_>) {
                 "{} active sources  ·  click to change",
                 crate::soundscape::active()
             ),
-            Page::Water | Page::Optics => {
+            Page::Water | Page::Optics | Page::Contact => {
                 let (s, q) = surface::selection();
                 format!("{s}  /  {q}   ·   Local appearance")
             }
@@ -517,6 +532,7 @@ pub fn tick(h: &mut dyn ClientHost) {
         "experiments" => Some(Page::Experiments),
         "sky" => Some(Page::Sky),
         "optics" => Some(Page::Optics),
+        "contact" => Some(Page::Contact),
         "audio" => Some(Page::Audio),
         "water" => Some(Page::Water),
         "developer" => Some(Page::Developer),

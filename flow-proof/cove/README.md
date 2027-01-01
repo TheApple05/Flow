@@ -10,6 +10,14 @@ In an isolated Rust test, a copy of the earlier sealed save at step 5,078 upgrad
 
 The display message averages dissolved color by water volume over four-block squares. A coarser temperature field controls visibility underwater. The client receives no authority to change either. With 1,024 parcels and impact coordinates the maximum observation was **17,999 bytes**. The independent run covered 27 checks across transport, buckets, contacts, decoding and visibility. The stock native SDK accepted both project variants and Naga compiled the updated lagoon shader. These results still need a visual comparison in play. The atmospheric and ground stores do not yet preserve every dissolved tracer separately.
 
+## Bubbles and waterfall spray
+
+The renderer seeds bubbles from sampled whitewater and a fall that actually reaches the pool. The initial downward motion gives way to buoyancy. Currents move the bubbles, two touching bubbles can merge by volume and a burst produces a short ring. The last bubbles keep rising after the feed shuts. These are local tracers of entrained air. Their number changes with graphics settings. They never enter the server's water balance. Small splashes also use the game's bubble particle near ordinary falls.
+
+The mist plume follows the impact, amount of water, height of the fall and sideways deflection. The upper light tier checks nearby cliffs along the sun direction. Dense illuminated mist can show part of a primary rainbow. The shader uses an angular approximation with red on the outside and blue inside, following [Practical Meteorology, chapter 22](https://www.eoas.ubc.ca/books/Practical_Meteorology/prmet/Ch22-Optics.pdf#page=7). It is not a full spectral model.
+
+The local tests check coalescence, duplicate observations, detail budgets, cutoff and the high shelf. The focused suite passed 38 checks, and the two mod variants passed the SDK type check. Naga accepted the bubble and mist shader. Validate actual visibility above and below the water, with a shelf and without it, before marking the appearance complete.
+
 ## Native SDK checks
 
 The Windows SDK for stock Horizon `66610a21ef0f07dd79a9c333f58d96a10c3b4186` ran 96 tests with warnings denied and a single test thread. All passed after a regression test exposed a truncated settings record. The tests include legacy saves, region protections, gate storage, partial blocks, rain, groundwater, sub-block films and the extension protocol. In-game checks are recorded separately.

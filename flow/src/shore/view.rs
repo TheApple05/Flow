@@ -120,6 +120,7 @@ pub fn clear() {
     crate::soundscape::shore(Default::default());
     if let Ok(mut c) = CLIENT.lock() {
         c.frame = None;
+        c.mesh.bubbles = Default::default();
         c.light.clear();
         c.replacement = None;
         c.optics = None;
@@ -342,6 +343,7 @@ struct Rim {
 
 #[derive(Default)]
 struct Mesh {
+    bubbles: super::bubbles::Cloud,
     sheet: usize,
     rims: Vec<[Rim; 4]>,
     cell: Vec<Sample>,
@@ -358,6 +360,7 @@ struct Material {
     sun: f32,
     storm: f32,
     foam: f32,
+    lit_mist: bool,
     flags: usize,
 }
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
@@ -475,6 +478,7 @@ impl Mesh {
     }
 
     fn assemble(&mut self, frame: &Frame, mat: Material, alpha: f32) {
+        let wet_edges = crate::surface::effect("wetness");
         self.quads.clear();
         self.rims.resize(N, [Rim::default(); 4]);
         self.cell.clear();
@@ -529,7 +533,7 @@ impl Mesh {
                     .push(mat.quad(ice, ice.map(|p| [p[0], p[2]]), 6, [c.frost, 0., 0., 0.]));
             }
             if c.depth == 0. {
-                if (c.wet > 0.08 || c.beads != [0; 4]) && c.height < 10. {
+                if wet_edges && (c.wet > 0.08 || c.beads != [0; 4]) && c.height < 10. {
                     let v = [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]]
                         .map(|[a, b]| [a as f32, c.height + 0.007, b as f32]);
                     let [a, b, d, e] = c.beads;
@@ -664,6 +668,71 @@ impl Mesh {
         }
         self.sheet = self.quads.len();
         self.fall(frame, mat, alpha);
+        self.air(frame, mat, alpha);
+    }
+
+    fn air(&mut self, frame: &Frame, mat: Material, alpha: f32) {
+        let eye: [f32; 3] = std::array::from_fn(|k| (mat.eye[k] - mat.origin[k]) as f32);
+        let budget = if !crate::surface::effect("bubbles") || eye[1].abs() > 16. {
+            0
+        } else {
+            match mat.quality {
+                4 => 24,
+                1 => 60,
+                2 => 138,
+                5 => 448,
+                _ => 246,
+            }
+        };
+        self.bubbles.observe(&frame.now, eye, budget);
+        for b in &self.bubbles.points {
+            let [x, y, z] = mix3(b.before, b.p, alpha);
+            let dx = eye[0] - x;
+            let dy = eye[1] - y;
+            let dz = eye[2] - z;
+            let flat = dx.hypot(dz);
+            let distance = flat.hypot(dy);
+            if distance < 0.105 || distance > 27. || b.radius / distance < 0.00085 {
+                continue;
+            }
+            let fade = (b.age * 5. + 0.13).min(1.) * (1. - (distance - 17.).max(0.) * 0.1).max(0.);
+            let (corners, ring) = if b.burst > 0. {
+                let radius = b.radius * 1.45 + 0.38 * b.burst;
+                (
+                    [
+                        [x - radius, y, z - radius],
+                        [x - radius, y, z + radius],
+                        [x + radius, y, z + radius],
+                        [x + radius, y, z - radius],
+                    ],
+                    b.burst / 0.37,
+                )
+            } else {
+                let r = b.radius;
+                let f = flat.max(0.0001);
+                let right = [dz / f * r, 0., -dx / f * r];
+                let scale = r * (1.07 + 0.14 * (b.seed * 38. + b.age * 5.).sin()) / distance;
+                let up = [-dx * dy / f * scale, flat * scale, -dz * dy / f * scale];
+                let corner = |a: f32, v: f32| {
+                    std::array::from_fn(|i| [x, y, z][i] + right[i] * a + up[i] * v)
+                };
+                (
+                    [
+                        corner(-1., 1.),
+                        corner(-1., -1.),
+                        corner(1., -1.),
+                        corner(1., 1.),
+                    ],
+                    0.,
+                )
+            };
+            self.quads.push(mat.quad(
+                corners,
+                [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
+                7,
+                [fade, ring, (b.radius * 10.).min(1.), b.seed],
+            ));
+        }
     }
 
     fn fall(&mut self, frame: &Frame, mat: Material, alpha: f32) {
@@ -801,7 +870,7 @@ impl Mesh {
         let spray = mat.effects & 2 != 0;
         // A bridge can catch the whole sheet above the height field.
         // Track the real collision there even without a pool underneath.
-        if spray
+        if crate::surface::effect("mist")
             && now.discharge >= 2
             && let Some([x, y, z]) = plume.or(now.impact)
         {
@@ -810,13 +879,18 @@ impl Mesh {
             let dx = mat.eye[0] - mat.origin[0] - f64::from(x);
             let dz = mat.eye[2] - mat.origin[2] - f64::from(z);
             let norm = dx.hypot(dz).max(0.001);
-            for k in 0..if mat.quality == 1 { 3 } else { 8 } {
+            let fall = now.mouth.map_or(0., |p| (p[1] - y).max(0.));
+            let force = (fall / 100.).sqrt().min(1.23) * if now.discharge == 2 { 0.54 } else { 1. };
+            let drift = now.mouth.map_or(0., |p| (x - p[0]) * 0.15).clamp(-1.5, 1.5);
+            for k in 0..if matches!(mat.quality, 1 | 4) { 3 } else { 8 } {
                 let f = k as f32;
                 let side = (f * 1.62).sin();
-                let px = x + side * 3.45;
-                let pz = z + (f * 2.54).cos() * 1.9 + 1.4;
-                let py = y + 0.93 + 0.57 * (f * 2.).sin();
-                let r = 1.63 + 0.27 * (f * 0.96).cos();
+                let time = (now.step % 24000) as f32 * 0.05;
+                let phase = time * 0.47 + f * 2.54;
+                let px = x + side * 3.45 * force + drift * (1.15 + 0.55 * phase.sin());
+                let pz = z + ((f * 2.54).cos() * 1.9 + 1.4 + 0.21 * phase.cos()) * force;
+                let py = y + (0.93 + 0.57 * (f * 2.).sin() + 0.21 * phase.sin()) * force;
+                let r = (1.63 + 0.27 * (f * 0.96).cos()) * force.max(0.28);
                 let a = (dz / norm) as f32 * r * 1.64;
                 let b = (dx / norm) as f32 * r * 1.64;
                 let h = r * 1.15;
@@ -829,7 +903,12 @@ impl Mesh {
                     ],
                     [[0., 0.], [0., 1.], [1., 1.], [1., 0.]],
                     5,
-                    [f / 8., 1., 1., 1.],
+                    [
+                        f / 8.,
+                        if mat.lit_mist { 1. } else { 0. },
+                        force.min(1.),
+                        1.,
+                    ],
                 ));
             }
         }
@@ -928,6 +1007,10 @@ pub fn stage(e: &mut RenderLevelStageEvent<'_>) {
     let mat = Material {
         origin: f.now.origin.map(f64::from),
         foam: optics.as_ref().map_or(1., |m| m.foam),
+        lit_mist: f
+            .now
+            .impact
+            .is_some_and(|[x, y, z]| light.sunlit([x, y + 1.25, z], sun)),
         flags: optics.as_ref().map_or(0, |m| {
             let code = |f: f32| {
                 if f < 0.25 {
@@ -1091,6 +1174,7 @@ mod tests {
             storm: 0.,
             foam: 1.,
             flags: 0,
+            lit_mist: false,
         };
         let mut mesh = Mesh::default();
         mesh.assemble(&f, mat, 0.5);

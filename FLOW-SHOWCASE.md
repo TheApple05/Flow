@@ -35,6 +35,8 @@ To generate a fresh archive from this source checkout, use Python 3.11 or later 
 
 The nine views share one world. The continuous surf model currently covers the central pool. The dedicated dam and lab simulate bounded volumes. Reaching a viewpoint does not establish full physics across the entire watershed. The [development roadmap](FLOW-ROADMAP.md) tracks those remaining checks.
 
+Open **Water settings → Details → More details** to change bubbles, mist, wet edges, depth color, refraction, algae and sediment. These are local preferences. A managed shore supplies the moving wet line and heavy impact mist.
+
 ## Follow a plume
 
 On a disposable copy with the development build, stand on the deck and look into the water. Operator level 2 is required. Use `/flow composition 0 63 11` to read temperature, freshness, suspended material and algae. Try `/flow brush 0 63 11 4 silt 90`, then `/flow splash 0 63 11`. Follow the cloud from above and below. The current should carry some of it away. Calm water lets silt settle.

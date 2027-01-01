@@ -206,6 +206,32 @@ impl Field {
         }
     }
 
+    // Use the same sun path and cached cliff heights as the reflection
+    // pass. Without sufficient samples, omit direct spray lighting.
+    pub fn sunlit(&self, p: [f32; 3], sun: f32) -> bool {
+        if !self.filled {
+            return false;
+        }
+        let (dy, dx) = (sun * std::f32::consts::TAU).sin_cos();
+        if dy < 0.065 {
+            return false;
+        }
+        for k in 1..=32 {
+            let distance = k as f32;
+            let x = (p[0] + 16. + dx * distance).floor() as i32;
+            let z = (p[2] + 12. - 0.105 * distance).floor() as i32;
+            if !(0..SIDE as i32).contains(&x) || !(0..SIDE as i32).contains(&z) {
+                return true;
+            }
+            let i = (z as usize * SIDE + x as usize) * 16;
+            let h = f32::from_le_bytes(self.land[i..i + 4].try_into().unwrap());
+            if h <= -511. || h > p[1] + dy * distance {
+                return false;
+            }
+        }
+        true
+    }
+
     pub fn prepare(
         &mut self,
         e: &mut RenderLevelStageEvent<'_>,
@@ -292,6 +318,21 @@ impl Field {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn the_same_cliff_shadows_spray_at_dawn_but_not_at_noon() {
+        let mut field = Field::default();
+        let p = [16., 1., 10.];
+        assert!(!field.sunlit(p, 0.08));
+        field.filled = true;
+        field.land = vec![0; SIDE * ROW_BYTES];
+        for z in 0..SIDE {
+            let i = (z * SIDE + 36) * 16;
+            field.land[i..i + 4].copy_from_slice(&13f32.to_le_bytes());
+        }
+        assert!(!field.sunlit(p, 0.055));
+        assert!(field.sunlit(p, 0.25));
+        assert!(!field.sunlit(p, 0.75));
+    }
     #[test]
     fn rows_and_tracer_planes_have_separate_aligned_writes() {
         assert_eq!(HEADER, 20);

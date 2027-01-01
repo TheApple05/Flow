@@ -10,7 +10,7 @@ const ID: &str = "flow:surface";
 
 const STYLES: [&str; 4] = ["off", "smooth", "realistic", "voxel"];
 const QUALITIES: [&str; 6] = ["auto", "low", "balanced", "high", "potato", "cinematic"];
-const EFFECTS: [&str; 13] = [
+const EFFECTS: [&str; 16] = [
     "biome",
     "depth",
     "transparency",
@@ -24,6 +24,9 @@ const EFFECTS: [&str; 13] = [
     "foam",
     "ripples",
     "spray",
+    "bubbles",
+    "mist",
+    "wetness",
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -508,6 +511,7 @@ struct WaterScene {
 struct Client {
     settings: Option<Settings>,
     splash: Option<ParticleKey>,
+    bubble: Option<ParticleKey>,
     pipeline: Option<RenderPipelineRef>,
     inland: Option<RenderPipelineRef>,
     scene: WaterScene,
@@ -568,8 +572,10 @@ pub fn visibility(h: &mut dyn ClientHost) {
 }
 pub fn register(r: &mut dyn Registrar) {
     let splash = r.particle_key("minecraft:splash");
+    let bubble = r.particle_key("minecraft:bubble");
     if let Ok(mut client) = CLIENT.lock() {
         client.splash = Some(splash);
+        client.bubble = Some(bubble);
     }
 }
 
@@ -989,7 +995,12 @@ pub fn tick(host: &mut dyn ClientHost) {
         return;
     }
     let detailed = client.inland.is_some() && !matches!(options.quality, 1 | 4);
-    let Client { splash, scene, .. } = &mut *client;
+    let Client {
+        splash,
+        bubble,
+        scene,
+        ..
+    } = &mut *client;
     if host.is_paused() {
         return;
     }
@@ -1076,6 +1087,21 @@ pub fn tick(host: &mut dyn ClientHost) {
     }
     if !scene.foam.is_empty() {
         let point = scene.foam[now.rem_euclid(scene.foam.len() as i64) as usize];
+        if let Some(key) = *bubble
+            && options.enabled("bubbles")
+            && graphics.particles != 2
+            && now.rem_euclid(if graphics.particles == 0 { 2 } else { 5 }) == 0
+            && scene
+                .shore
+                .is_none_or(|a| !a.excludes(point.map(|v| v.floor() as i32)))
+        {
+            let (dx, dz) = (now as f64 * 2.399963).sin_cos();
+            host.add_particle(
+                &ParticleOptions::simple(key),
+                [point[0] + dx * 0.21, point[1] - 0.38, point[2] + dz * 0.21],
+                [dx * 0.025, 0.015, dz * 0.025],
+            );
+        }
         // A continuous fall aerates the pool even in between splash impulses.
         for &[fx, _, fz] in &scene.foam {
             if let Some(i) = slot(

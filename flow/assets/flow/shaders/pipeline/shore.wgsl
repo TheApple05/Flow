@@ -52,6 +52,25 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let info=pow(clamp(input.color.rgb,vec3<f32>(0.0),vec3<f32>(1.0)),vec3<f32>(1.0/2.2));
     let age=input.color.a;
     let mist=vec3<f32>(0.84,0.95,0.96)*light;
+    if kind==7u {
+        let pos=p*2.0-1.0;
+        let r=length(pos);
+        if r>1.0 {discard;}
+        if info.x>0.0 {
+            let lace=cove_noise(3.0*pos+vec2<f32>(info.z*18.0,t*0.3));
+            let rim=1.0-smoothstep(0.035,0.19,abs(r-0.74+0.16*(lace-0.5)));
+            let opacity=age*rim*(1.0-info.x)*smoothstep(0.19,0.58,lace);
+            if opacity<0.032 {discard;}
+            return PipelineSurface(vec4<f32>(mist,opacity),input.position);
+        }
+        let highlight=1.0-smoothstep(0.02,0.32,length(pos-vec2<f32>(-0.32,-0.43)));
+        let lens=0.055+0.71*smoothstep(0.56,0.95,r);
+        let fresnel=clamp(lens+0.65*highlight,0.0,1.0);
+        let glimmer=vec3<f32>(0.56,0.89,1.0)*highlight;
+        let color=mix(vec3<f32>(0.014,0.085,0.116)*light,mist,fresnel)+glimmer*light;
+        let opacity=age*(0.18+0.76*fresnel)*(1.0-smoothstep(0.86,1.0,r));
+        return PipelineSurface(vec4<f32>(color,opacity),input.position);
+    }
     if kind==2u {
         let f=p*2.0-1.0;
         let r=dot(f,f);
@@ -105,7 +124,14 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let cloud=(1.0-smoothstep(0.03,1.0,dot(a,a)))*(0.25+0.62*n+0.19*fine);
         let haze=cloud*smoothstep(0.3,4.0,span)*smoothstep(0.0,1.8,depth);
         if haze<0.045 {discard;}
-        return PipelineSurface(vec4<f32>(mist,0.44*haze),input.position);
+        // The primary bow is centered opposite the sun. Its red edge has
+        // the larger viewing angle. Keep the light inside the spray.
+        let radius=dot(face,sun);
+        let bands=(vec3<f32>(radius)-vec3<f32>(0.742,0.753,0.766))*104.0;
+        let bow=exp(-bands*bands)*info.x*noon*(1.0-storm)*smoothstep(0.16,0.60,haze);
+        let shade=mix(0.72,1.0,info.x);
+        let color=mist*shade+0.65*bow;
+        return PipelineSurface(vec4<f32>(color,0.44*haze*info.y),input.position);
     }
     if kind==1u {
         // Material time follows a parcel released with 1 block/s of downward

@@ -2,6 +2,7 @@
 //! players. Stock water blocks are the coarse collision and swimming proxy.
 //! The authoritative fractional state (including airborne water) is saved
 //! separately. No preset or graphics state is read by this code.
+mod bubbles;
 mod codec;
 mod light;
 pub mod view;
