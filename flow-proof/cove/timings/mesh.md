@@ -35,3 +35,15 @@ On a native client, run `/flowstyle profile start` in the world. Wait for 240 fr
 The readings are CPU microseconds per observed frame. `held` counts assemblies at the end of interpolation. `grid` covers the liquid samples, rising bubbles and corner solver. `surface` covers cells, ice, wet patches and caustic receivers. `sea` covers the extension and crests. `shelves`, `fall` and `bank` cover perched water, falling sheets with spray, and bubbles with damp banks. `prepare` covers the lighting field and external seams when that shader is available. `submit` includes the host calls to draw the surfaces. `spray` covers drift and atmospheric effects after submission. `inland` and `lens` cover the separate after-level passes.
 
 The [timing tool](../../../tools/flow_perf.py) accepts `--profile --single flow --showcase CascadeCove.zip` alongside the usual client, resource and output arguments. Each of five conditions has five separate windows. Keep these readings separate from frame-rate trials. They include instrumentation overhead, omit parts of the host and cannot measure GPU time.
+
+## Alpha.28 shelf reuse
+
+The [alpha.27](https://github.com/TheApple05/Flow/commit/c12e52f3209de6ae90639f8332e4fc9569fb81ee) and [alpha.28](https://github.com/TheApple05/Flow/commit/1d51c93261c86170cb7abe0fbbd0558d99fc0ff0) native SDK builds passed [five alternating pairs](shelf28.json). Each run included 512 Smooth assemblies per scene and refresh policy. The three geometry counts remained 97,657, 120,870 and 110,006. The corresponding digests matched at all refresh intervals.
+
+| Step | Refresh every frame | Refresh every eighth frame | Reuse |
+| --- | ---: | ---: | ---: |
+| 225 | −19.94 ± 8.17% | −33.32 ± 14.86% | −33.15 ± 19.06% |
+| 408 | −17.75 ± 25.72% | −24.57 ± 19.84% | −29.54 ± 10.51% |
+| 480 | −23.60 ± 16.32% | −30.43 ± 13.22% | −32.58 ± 14.81% |
+
+Negative changes mean less CPU time. The margins are 95% half-widths in percentage points calculated over the five pairs. With reuse, the means fell from 251 to 160, 230 to 159 and 260 to 170 µs. Rebuilding every frame at step 408 remains inconclusive. These measurements exclude client validation, draw submission, transfer and shaders. [Full game results through alpha.26](river/README.md) still miss the target.
