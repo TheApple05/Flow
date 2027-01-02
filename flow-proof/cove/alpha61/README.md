@@ -34,3 +34,32 @@ The [stock host and Visuals guest](client-only.json) agreed on all 800 eighths t
 | ![Previous tank](../alpha60/visuals-guest-1-smooth.png) | ![Visible color steps on the open face](visuals-guest-1-smooth.png) |
 
 **Visual failure.** The side has a bright lip and a dark base, but the face has horizontal stripes. The median RGB of columns 186–225 in the original 960 × 540 Smooth capture changes from (167, 208, 231) at row 266 to (82, 151, 189) at 307. Distinct steps start at rows 271, 280, 289, 298 and 307. The 16 × 16 texture maps only six rows to that part of the column. The host already lays out 1,323 layers at 64 × 64 and the guest 1,324 at the same size. Use the available rows in the existing sprite and compare those same pixels before accepting a revision.
+
+## Travel and the coast
+
+The [camera route](coast.json) used a 1,024 × 576 client at seven chunks. Each viewpoint held one packet through Smooth, Realistic, Voxel, geometry and the return to Smooth. The channel also switched wetness off. The returning draw counts matched the initial ones at all five places, and supply advanced another 28 steps after each hold. The [channel](channel-realistic.png) and [crest](crest-smooth.png) show the existing waterfall and waves. These checks cover counts and water balance. Pixels can still change as time passes.
+
+The [same route](https://github.com/TheApple05/Flow/blob/aa4fb60359de6248086f4079c505b7d3ea0b3c9a/tools/flow_coast_views.py) visited three inland sites and returned to the Cove with zero balance error at step 1,085. Disk state at 1,086 held 13,768,329 eighths, equal to 13,070,336 + 961,110 + 9,608,859 − 9,871,976.
+
+| View | Radius on Auto / High | Inland quads on Auto / High | Observation |
+| --- | --- | --- | --- |
+| [Mirror Lake](lake-smooth-auto.png) | 12 / 16 | 358 / 539 | The centre of the view is about 31 horizontal blocks away. Even [Realistic High](lake-realistic-high.png) leaves much of the far water flat. The bed steps dominate the reflection. |
+| [Creek](creek-smooth-auto.png) | 12 / 16 | 92 / 122 | The canopy frames a narrow run. Little motion reads on the surface in this still. |
+| [Lagoon](lagoon-smooth-auto.png) | 12 / 16 | 508 / 686 | The underwater sand changes colour. Repeated bright lines are visible in the foreground. |
+
+The advanced inland draw was active in all nine views. Increasing the quality setting alone did not solve the lake problem.
+
+## Two operators at the dam
+
+[Two clients and a dedicated server](dedicated.json) retained 4,488 eighths over two openings and two closings. The downstream counts matched at 165, 314, 783 and 879. The chest boat moved 7.8125 blocks downstream. After restart the dam remained live, the boat was present and the Cove reported zero balance error.
+
+[Near operator](sluice-1-near.png) · [Opposite bank](sluice-1-far.png)
+
+At the first opening both clients saw 3, 2, 5, 2 and 3 eighths along the sill at x = −98, y = 68, z = 16…20 with air on the outlet side. A visible part of the sheet is missing. The observations below occur during play. The camera reports are not simultaneous with the sill reads or each other.
+
+| First opening | Recent hints | Still water blocks | Matched type | Exposed cells | Drawn faces |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Near | 16 | 13 | 13 | 12 | 5 |
+| Opposite | 28 | 27 | 27 | 21 | 5 |
+
+One survivor can emit several faces. Each exposed cell should contribute at least one. [The current path](https://github.com/TheApple05/Flow/blob/2bd9088f39036a6ffc09283912e41f6f12a790a2/flow/src/terrain/falls.rs#L280-L316) can still reject a partial cap after the water and open-side tests. Compare the known level of the water block directly with the height used by the section renderer. Preserve rejection of stale hints, dry cells and newly closed faces.
