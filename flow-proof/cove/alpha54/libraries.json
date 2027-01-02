@@ -1,0 +1,30 @@
+[
+  {
+    "target": "client",
+    "source": "64446cb35d76bb9558bca064ba2869ed1e207f17db308cc23bed2eae3d66ce49",
+    "library": "mod_flow.dll",
+    "sha256": "c5aea9106980fb140d2de4a5594191a3d216264b6efe39df257b11ee4aba3888",
+    "profile": "optimized",
+    "triple": "x86_64-pc-windows-gnu",
+    "rust": "1.99.1",
+    "launcher_seconds": 95,
+    "manifest_seconds": 92,
+    "route": "prebuilt-api",
+    "trial": false,
+    "left_out": []
+  },
+  {
+    "target": "server",
+    "source": "64446cb35d76bb9558bca064ba2869ed1e207f17db308cc23bed2eae3d66ce49",
+    "library": "mod_flow.dll",
+    "sha256": "5039834b3c0a8cb9c2e61a319309646e071d0f13081ab84b80c363644f8e7cb1",
+    "profile": "optimized",
+    "triple": "x86_64-pc-windows-gnu",
+    "rust": "1.99.1",
+    "launcher_seconds": 104,
+    "manifest_seconds": 83,
+    "route": "prebuilt-api",
+    "trial": false,
+    "left_out": []
+  }
+]

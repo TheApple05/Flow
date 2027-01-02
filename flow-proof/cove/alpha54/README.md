@@ -17,6 +17,10 @@ The [optimized SDK suite](tests.txt) passed 307 tests, including the four new ch
 
 [Both archives](packages.json) passed the Horizon CLI check and an independent comparison with the pinned sources. The six gameplay API layouts matched [alpha.52](../alpha52/packages.json). The native packages are unsigned. Gameplay tests use Flow alone.
 
+We extracted the checked archive into a fresh project folder. [Horizon Launcher 0.2.178](install.json) used its existing stock toolchain and native runtime. It reported 95 seconds for the client and 104 seconds for the dedicated server on the stock nightly `0632bb989214233e82dcd837950a521c15d97d02`. Both installations listed exactly one native mod, Flow 0.2.0-alpha.54, with installed source SHA-256 `64446cb35d76bb9558bca064ba2869ed1e207f17db308cc23bed2eae3d66ce49`. Neither installation used trial mode or omitted a mod. This hash covers the extracted sources. The checksum in the table covers the `.hmod` archive.
+
+Both [compiled libraries](libraries.json) matched the SHA-256 values in their respective native manifests. The manifests record 92 and 83 seconds before installation completes. The [launcher](https://github.com/horizon-rust/horizon/blob/833aa39ae9668407adead26a92284818d1b135c1/launcher/src/native_mods/pipeline.rs#L661-L875) reports elapsed time again after installation.
+
 ## Reproducing the problem
 
 In [alpha.53](../alpha53/README.md#why-six-eighths-could-persist) the driver received six eighths of water across all nine contacts. The [new regression](../../../flow/src/shore/rail.rs) replays the measured hull position and nine saved liquid amounts. It [failed on the previous rule](rail-before.txt) because the first contact remained two eighths below the reference level. The log omits the local path and process ID. On alpha.54, all nine contacts allow a one-eighth rise. At the next estimated resting height, eight rise again. The remaining column has insufficient water.
