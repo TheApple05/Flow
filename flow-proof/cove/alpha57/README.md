@@ -52,13 +52,21 @@ The ten height readings span 62.426–62.526 blocks. One player stayed in the dr
 
 The [realistic mouth](crest-realistic.png) shows short, broken reflections but the [estuary](estuary-smooth.png) still has repeating ribs in the foreground. The [low view](plane-lip-smooth.png) shows a broad round wave. From [slightly above](plane-high-smooth.png) its face loses definition and a pale strip appears on each side. A triangle also shows at the left of the [submerged view](plane-under-smooth.png).
 
-Opening, blocking, reopening and closing the inlet drew 336, 0, 336 and 0 offshore quads respectively. At server step 480, packet 478, the two shaded modes each had zero rows over the join threshold out of 88 in the high view. The geometry control had 67. Underwater, median jumps were 2.33 and 2.00, with no columns over the threshold out of 316. The control had 316. The feed resumed for 21 steps. The center samples miss the pale side strips, so passing this test leaves those visible defects open.
+Opening, blocking, reopening and closing the inlet drew 336, 0, 336 and 0 offshore quads respectively. At server step 480, packet 478, the two shaded modes each had zero rows over the join threshold out of 88 in the high view. The geometry control had 67. Underwater, median jumps were 2.33 and 2.00, with no columns over the threshold out of 316. The control had 316. The feed resumed for 21 steps. A small step across the join can still be part of a broad bright strip. The underwater center sample also misses the left triangle.
 
 ## Capsize and a missed approach
 
 The [slow pulse](capsize.json) put 3,072 units in the [loaded hull](capsize-flooded.png). Reopening retained all 3,072. Bailing returned them to the surface and the empty hull resurfaced from 60.012 to 62.682. With capsize enabled the rapid 212,992-unit pulse [turned the boat over](capsize-inverted.png) and ejected the passenger. Both clients reported a 180° roll and boarding disabled. The inverted hull refused a mount.
 
 The first attempt to approach with an empty hand **stopped before the click**. The boat was steady vertically but still travelling 0.078 blocks per tick horizontally. It passed out of reach during the [approach](capsize-attempt-approach.png). The measured distance was 3.511 blocks, beyond the 3.1 limit. The harness now checks horizontal speed before moving the player. It keeps the same reach, empty hand, click and response checks.
+
+### Recovery on the same package
+
+The [continuation](rescue.json) copied the world stopped immediately after the missed approach. Its shore file has SHA-256 `48fd00ef6f0cb8621486ffe3b422a741bff747df26c08bb8771860eccec8a42e`. The [test driver](https://github.com/TheApple05/Flow/blob/b75162f2063b41c800c15a6165dad91a1855f300/tools/flow_boats.py) waited for horizontal and vertical motion within bounds. The first sample after restart met both. The client and server libraries were unchanged. No part of the first wave or capsize was replayed.
+
+The [boat was still inverted](rescue-inverted.png) at 180°. An empty-hand click at 1.822 blocks [righted it](rescue-after-attempt.png). The next click at 2.420 blocks boarded it. The player then [steered](rescue-rowing.png) 5.362 blocks through 59.44°. Cargo stayed at 50%, the bilge was dry and storage stayed at 13,914,868 units, exactly 13,701,876 plus 212,992.
+
+**The dry boat still looks partly submerged.** The [seated shot](rescue-seated.png) shows a sharp green shape below the chest. The gauge cell reported 63.260 and the keel was at 62.523. That puts the uncut surface about 0.174 blocks above the 9/16-block rail. The driver controls the hull height and the server conserves the water. The visible surface near the rail needs to follow both.
 
 ## Two gate cycles in the village
 
