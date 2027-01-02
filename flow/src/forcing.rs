@@ -246,9 +246,16 @@ impl Sea {
         ]
     }
 
-    pub fn target(self, [a, b, c]: [f32; 3]) -> f32 {
-        let wave = self.amplitude * (a * 0.78 + b * 0.31 + c * 0.27);
-        self.level + (wave + self.surge).clamp(-self.limit, self.limit)
+    pub(crate) const WEIGHTS: [f32; 3] = [0.78, 0.31, 0.27];
+
+    pub fn target(self, phase: [f32; 3]) -> f32 {
+        self.surface(phase, 0.)
+    }
+
+    pub(crate) fn surface(self, [a, b, c]: [f32; 3], correction: f32) -> f32 {
+        let [x, y, z] = Self::WEIGHTS;
+        let wave = self.amplitude * (a * x + b * y + c * z);
+        self.level + (wave + self.surge + correction).clamp(-self.limit, self.limit)
     }
 }
 

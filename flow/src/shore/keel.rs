@@ -64,7 +64,7 @@ impl Section {
         let q = [across.abs() - 0.46, along.abs() - 0.82];
         let outside = (q[0].max(0.).powi(2) + q[1].max(0.).powi(2)).sqrt();
         let d = outside + q[0].max(q[1]).min(0.) - 0.16;
-        if d >= 0.32 {
+        if d >= 0.60 {
             return y;
         }
         let wash = ((1.04 - height) / 0.29).clamp(0., 1.) * self.dry;
@@ -74,7 +74,13 @@ impl Section {
         };
         let rail = 0.21 * ramp((d + 0.29) / 0.16);
         let inside = 1. - ramp((d + 0.16) / 0.21);
-        let sink = (height - rail).max(0.) * inside;
+        // The coarse block supporting a local driver can sit below the
+        // continuous surface. Join the dry rail to that surface across
+        // part of a block. At the measured 0.737 depth the former sharp
+        // edge hid the wood. A breaking crest still sweeps over the boat.
+        let shoulder = 1. - ramp((d - 0.036) / 0.564);
+        let drawdown = (height - 0.39).clamp(0., 0.38) * shoulder;
+        let sink = drawdown + (height - drawdown - rail).max(0.) * inside;
 
         // Raise a low pressure ridge on the advancing side. Its support
         // ends inside the refined patch so stationary neighbours still
@@ -94,13 +100,42 @@ impl Section {
     }
 }
 
+struct Dip {
+    point: [f64; 3],
+    stamp: Moment,
+    direction: u16,
+}
+
+impl Dip {
+    fn new(point: [f64; 3], b: &Section, side: usize) -> Self {
+        // The pull is mostly aft, slightly outboard. Save that bearing at
+        // entry, independent of subsequent changes to the boat's heading.
+        let out = if side == 0 { 0.28 } else { -0.28 };
+        let [x, z] = [b.sin + out * b.cos, -b.cos + out * b.sin]
+            .map(|v| (15.5 + 14.9 * v).round().clamp(0., 31.) as u16);
+        Self {
+            point,
+            stamp: Moment::now(),
+            direction: x | (z << 5),
+        }
+    }
+
+    fn encode(&self, origin: [i32; 3]) -> [f32; 4] {
+        let [x, y, z] = std::array::from_fn(|k| (self.point[k] - f64::from(origin[k])) as f32);
+        // Five bits per axis leave at least 14 fractional bits for age.
+        // Never round up to the next direction in the last frame.
+        let age = (self.stamp.elapsed().as_secs_f32() / LIFETIME).min(0.9999);
+        [x, y, z, f32::from(self.direction) + age]
+    }
+}
+
 // Each touched cell names at most the 24 boats the fleet can track.
 // An empty scene has no cell table to clear and no per-vertex work.
 #[derive(Default)]
 pub(super) struct Contacts {
     boats: Vec<Section>,
     cells: Vec<u32>,
-    strokes: Vec<([f64; 3], Moment)>,
+    strokes: Vec<Dip>,
     pub(super) entries: u32,
 }
 
@@ -150,20 +185,17 @@ impl Contacts {
             self.strokes.remove(0);
         }
         self.entries = self.entries.saturating_add(1);
-        self.strokes.push((world, Moment::now()));
+        self.strokes.push(Dip::new(world, b, side));
     }
 
     pub(super) fn strokes(&self, origin: [i32; 3]) -> impl ExactSizeIterator<Item = [f32; 4]> + '_ {
-        self.strokes.iter().map(move |&(point, stamp)| {
-            let [x, y, z] = std::array::from_fn(|k| (point[k] - f64::from(origin[k])) as f32);
-            [x, y, z, stamp.elapsed().as_secs_f32() / LIFETIME]
-        })
+        self.strokes.iter().map(move |dip| dip.encode(origin))
     }
 
     pub fn observe(&mut self, origin: [f64; 3], detailed: bool, cells: &[Sample]) {
         self.boats.clear();
         self.strokes
-            .retain(|(_, t)| detailed && t.elapsed().as_secs_f32() < LIFETIME);
+            .retain(|dip| detailed && dip.stamp.elapsed().as_secs_f32() < LIFETIME);
         hulls::take_drawn(|h| {
             if detailed {
                 let boat = Section::new(h, origin);
@@ -315,6 +347,20 @@ mod tests {
     }
 
     #[test]
+    fn the_recovered_rail_stays_visible_while_the_surrounding_wave_keeps_its_height() {
+        let mut boat = hull(0., 0., 0.);
+        let y = 2.5 + 0.737;
+        let at = |b: &Section, d| b.contact([4.75 + 0.62 + d, y, 5.5]);
+        let surface = at(&boat, 0.);
+        assert!(surface > 2.8 && surface < 2.95);
+        assert!(surface < at(&boat, 0.29) && at(&boat, 0.29) < y);
+        assert_eq!(at(&boat, 0.61), y);
+        boat.dry = 0.;
+        assert_eq!(at(&boat, 0.), y);
+        assert_eq!(hull(0., 0., 0.).contact([5.37, 3.56, 5.5]), 3.56);
+    }
+
+    #[test]
     fn the_bow_rises_ahead_of_the_moving_hull_and_the_sheet_stays_level_beyond_it() {
         let still = hull(0., 0., 0.);
         let mut moving = still;
@@ -348,7 +394,25 @@ mod tests {
     }
 
     #[test]
-    fn a_paddle_ring_needs_water_and_stays_at_the_station_where_it_was_made() {
+    fn a_swinging_blade_pushes_behind_and_outward_on_each_side() {
+        let origin = [0; 3];
+        let mut b = hull(0., 0., 0.);
+        for turn in 0..16 {
+            (b.sin, b.cos) = (turn as f32 * std::f32::consts::TAU / 16.).sin_cos();
+            for side in 0..2 {
+                let hit = Dip::new([0.; 3], &b, side);
+                let code = hit.encode(origin)[3] as u32;
+                let x = ((code & 31) as f32 - 15.5) / 14.9;
+                let z = ((code >> 5) as f32 - 15.5) / 14.9;
+                assert!(x * b.sin - z * b.cos > 0.94);
+                let across = x * b.cos + z * b.sin;
+                assert!((if side == 0 { across } else { -across }) > 0.22);
+            }
+        }
+    }
+
+    #[test]
+    fn a_paddle_trail_needs_water_and_stays_at_the_station_where_it_was_made() {
         let mut c = Contacts::default();
         let origin = [18_000_000, 56, -18_000_000];
         let mut water = vec![Sample::default(); N];

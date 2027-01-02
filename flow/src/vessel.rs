@@ -260,7 +260,9 @@ impl Trim {
         }
         let force = (0.003 * cross + 0.008 * self.slip * speed).clamp(-0.018, 0.018);
         out.lateral = [-fz * force, fx * force];
-        let paddle = speed.max(c.pilot_speed);
+        // Water can move an occupied boat. Only accepted travel under
+        // the driver's own directional input advances the blades.
+        let paddle = c.pilot_speed;
         if !self.inverted && self.riders > 0 && paddle > 0.03 {
             let old = (self.rowing / PI) as usize;
             self.rowing = (self.rowing + 0.19 + paddle * 1.15).rem_euclid(2. * PI);
@@ -395,6 +397,7 @@ mod tests {
             let mut c = ride([0.1; 4], ROCK, 0);
             c.load.riders = 1;
             c.velocity[2] = 0.18;
+            c.pilot_speed = 0.18;
             if let Some(s) = t.step(c).stroke {
                 strokes.push(s);
             }
@@ -413,6 +416,19 @@ mod tests {
         assert!(!touches(2., -0.5));
     }
 
+    #[test]
+    fn a_wave_moves_a_loaded_boat_without_making_a_stroke() {
+        let mut t = Trim::default();
+        for _ in 0..36 {
+            let mut c = ride([0.26; 4], MODES, 0);
+            c.load.riders = 1;
+            c.load.cargo = 0.5;
+            c.velocity[2] = 0.21;
+            assert!(t.step(c).stroke.is_none());
+            assert!(t.speed > 0.);
+        }
+        assert_eq!(t.rowing, 0.);
+    }
     #[test]
     fn a_driven_boat_can_push_water_without_faking_velocity_or_changing_support() {
         let (mut driven, mut still) = (Trim::default(), Trim::default());

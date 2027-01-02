@@ -119,11 +119,17 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let micro=vec2<f32>(0.7*shear+0.53*ripple+cos(drift),0.78*bow+0.49*ripple+sin(wind));
     let agitation=roughness*(0.014+0.022*open+0.035*thunder)+0.11*impact;
     let water_side=dot(up,eye);
+    // The small folds disappear before the broad reflection does.
+    // At grazing angles the pixel footprint can cover half a block.
+    let broad=1.0-smoothstep(0.22,0.86,footprint);
+    let low=vec2<f32>(cos(drift+0.62*sin(wind)),sin(wind+0.79*cos(drift)));
+    let near_sea=smoothstep(1.8,4.2,depth)*smoothstep(0.53,0.96,up.y);
     let rolling=!voxel && water_side>=0.0;
     let drive=clamp(roughness+impact,0.0,1.0)*banks[1].w;
     let moving=select(0.0,drive,rolling);
     let fine=1.0-smoothstep(0.014,0.062,footprint);
     var slope=micro*agitation*detail*banks[1].w;
+    slope+=low*(0.046+0.058*open)*broad*near_sea*moving*(1.0-0.60*detail);
     if moving>0.0 && detail>0.0 {
         // Let a steep moving front crease the sky as it runs over gravel.
         // The signal comes from exposure, surface grade and local impacts.
@@ -186,7 +192,11 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let haze=clamp(0.066+0.14*thin+0.85*scattered+0.09*thunder+0.13*shape*(1.0-exposure),0.0,1.0);
     let glint=clamp(0.35*glare,0.0,1.0);
     let fringe=front*(0.17+0.58*smoothstep(0.32,0.82,0.65*bow+0.49*shear));
-    let silver=clamp(fresnel*facing+glint+0.35*ridge+fringe,0.0,1.0);
+    // A low ray across open water catches the next facet, especially
+    // when many slopes share one pixel. Leave the near reflection clear.
+    let visible_sky=smoothstep(-0.075,0.18,reflected.y);
+    let shelter=mix(1.0,0.16+visible_sky*(0.28+0.56*detail),near_sea);
+    let silver=clamp(fresnel*facing*shelter+glint+0.35*ridge+fringe,0.0,1.0);
     let opacity=mix(haze,1.0,silver);
     let curl=smoothstep(0.08,0.53,length(normal.xz))*exposure*(1.0-turbidity);
     let blue_light=vec3<f32>(0.012,0.38,0.35)*curl*shape*daylight*bottom.z;
@@ -228,6 +238,15 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let margin=min(edges.x,edges.y);
     let ring=clamp(floor(margin),1.0,3.0)/3.0;
     var weight=smoothstep(1.0,4.0,margin);
+    // For the long return path under the water, let the existing
+    // section carry the engine's fog through to the survey boundary.
+    // Leave the near Snell window visible in both directions.
+    if water_side<0.0 {
+        weight*=1.0-smoothstep(3.0,9.0,length(dir))*(1.0-smoothstep(0.48,0.73,cosine));
+    } else {
+        let grazing=1.0-smoothstep(0.09,0.31,water_side);
+        weight*=1.0-0.85*grazing*(1.0-0.83*detail)*smoothstep(0.59,0.98,up.y);
+    }
     // At the surveyed sea the moving sheet ends on the terrain
     // material. Approach it continuously from this side as well.
     if corners!=0u {

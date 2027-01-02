@@ -29,6 +29,7 @@ pub(super) struct Patch {
 struct Component {
     normal: f32,
     decay: f32,
+    k: f32,
 }
 
 impl Component {
@@ -41,7 +42,18 @@ impl Component {
         Self {
             normal: d.max(0.).sqrt(),
             decay: (-d).max(0.).sqrt(),
+            k: if d > 0. { k } else { 0. },
         }
+    }
+
+    // The deep-water Stokes correction for a travelling sine. The phase
+    // is already available. Cap steepness and fade its second harmonic
+    // in shoals and before the grid can alias it. A bound mode has k=0.
+    fn second(self, stride: f32, depth: f32, amplitude: f32, sine: f32) -> f32 {
+        let resolved = 1. - ease((2. * self.normal * stride - 2.36) / 0.77);
+        let deep = ease((self.k * depth - 0.55) / 1.48);
+        let steep = (self.k * amplitude).min(0.32);
+        resolved * deep * 0.5 * amplitude * steep * (2. * sine * sine - 1.)
     }
 }
 
@@ -329,12 +341,29 @@ impl Patch {
                 if distance >= actual {
                     continue;
                 }
+                // Use the shallower of the adjoining soundings. The
+                // solver owns row zero, and its boundary exchange keeps
+                // using the original linear target.
+                let bed = row * self.spacing * W + x;
+                let depth = self
+                    .bottom
+                    .get(bed - 1..=bed)
+                    .map_or(0., |b| f32::from(b[0].min(b[1])));
                 let incoming = |phase: [(f32, f32); 3], drive: Sea| {
-                    drive.target(std::array::from_fn(|k| {
+                    let mut correction = 0.;
+                    let sine = std::array::from_fn(|k| {
                         let (s, c) = phase[k];
                         let (u, v) = angles[k];
-                        s * v + c * u
-                    }))
+                        let value = s * v + c * u;
+                        correction += waves[k].second(
+                            self.spacing as f32,
+                            depth,
+                            drive.amplitude * Sea::WEIGHTS[k],
+                            value,
+                        );
+                        value
+                    });
+                    drive.surface(sine, correction)
                 };
                 let wave = lerp(
                     incoming(previous[x], old.1),
@@ -526,6 +555,31 @@ mod tests {
     }
 
     #[test]
+    fn a_resolved_crest_sharpens_without_raising_the_mean_or_breaking_the_limit() {
+        let [long, short, trapped] = components(9.81);
+        let second = |s| long.second(2., 12., 0.78, s);
+        assert!(second(1.) > 0.07 && second(0.) < 0.);
+        let avg = (0..128)
+            .map(|i| second((std::f32::consts::TAU * i as f32 / 128.).sin()))
+            .sum::<f32>()
+            / 128.;
+        assert!(avg.abs() < 1e-5);
+        assert_eq!(trapped.second(1., 12., 0.27, 1.), 0.);
+        assert_eq!(short.second(4., 12., 0.31, 1.), 0.);
+        assert_eq!(long.second(2., 1., 0.78, 1.), 0.);
+        assert_eq!(long.second(2., 12., 0., 1.), 0.);
+        let sea = Sea {
+            level: 0.25,
+            amplitude: 1.,
+            surge: 0.,
+            limit: 0.8,
+            gravity: 9.81,
+        };
+        assert_eq!(sea.surface([1., 0., 0.], second(1.)), 1.05);
+        assert_eq!(sea.target([1., 0., 0.]), 0.25 + 0.78);
+    }
+
+    #[test]
     fn all_resolutions_join_the_solved_rim_and_return_to_the_section_plane() {
         let (mut f, mut mat) = super::super::tests::water_scene();
         f.prev = None;
@@ -539,6 +593,7 @@ mod tests {
         let mut mesh = super::super::Mesh::default();
         mesh.sea.anchor = Some((f.now.origin, 0));
         mesh.sea.reach = [32; W];
+        mesh.sea.bottom = vec![10; LENGTH * W];
         mesh.sea.active = mesh.sea.coverage(&f.now);
         assert_eq!(mesh.sea.active, [32; W]);
         for quality in 0..=5 {

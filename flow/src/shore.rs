@@ -44,6 +44,7 @@ pub struct Shore {
     obstacles: BTreeMap<Pos, bool>,
     relief: relief::Relief,
     swimmers: travel::Swimmers,
+    pub(crate) paddlers: crate::craft::Paddlers,
     /// Next column on first visit to a pre-vegetation save. N means complete.
     growth: Option<usize>,
     offset: usize,
@@ -82,6 +83,7 @@ impl Shore {
             obstacles: BTreeMap::new(),
             relief: relief::Relief::new(origin),
             swimmers: Default::default(),
+            paddlers: Default::default(),
             growth: None,
             waiting: None,
             fault: false,
@@ -983,6 +985,7 @@ impl Shore {
                         riders: occupants as u8,
                         currents,
                     },
+                    &self.paddlers,
                 )
             } else {
                 None

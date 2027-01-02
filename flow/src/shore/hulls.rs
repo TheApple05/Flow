@@ -45,6 +45,7 @@ struct Pose {
     roll: f32,
     slip: f32,
     stroke: f32,
+    effort: f32,
     water: f32,
     unsafe_to_board: bool,
 }
@@ -56,6 +57,7 @@ impl Pose {
             roll: blend(self.roll, to.roll),
             slip: blend(self.slip, to.slip),
             stroke: self.stroke + ((to.stroke - self.stroke + PI).rem_euclid(TAU) - PI) * t,
+            effort: blend(self.effort, to.effort),
             water: blend(self.water, to.water),
             unsafe_to_board: to.unsafe_to_board,
         }
@@ -99,6 +101,7 @@ fn decode(raw: &[u8]) -> Option<BTreeMap<u32, Pose>> {
             roll: angle(6),
             slip: angle(8),
             stroke: angle(10),
+            effort: 0.,
             water: f32::from(amount) / CAPACITY as f32,
             unsafe_to_board: row[14] != 0,
         };
@@ -135,12 +138,14 @@ pub fn accept(b: &[u8]) -> Option<bool> {
         let stamp = Moment::now();
         d.poses = rows
             .into_iter()
-            .map(|(id, to)| {
-                let from = d
-                    .poses
-                    .get(&id)
-                    .and_then(History::sample)
-                    .unwrap_or_default();
+            .map(|(id, mut to)| {
+                // A new observer starts at the saved angle. Interpolating
+                // from zero can replay a stroke that happened before login.
+                let history = d.poses.get(&id);
+                let from = history.and_then(History::sample).unwrap_or(to);
+                if !to.unsafe_to_board && history.is_some_and(|h| h.to.stroke != to.stroke) {
+                    to.effort = 1.;
+                }
                 let blade = d
                     .poses
                     .get(&id)
@@ -330,8 +335,12 @@ pub fn draw(e: &mut RenderNonLivingPreEvent<'_>) -> Flow {
         // and lift the blade above the rail on its return.
         let phase = p.stroke + index as f32 * PI - 0.44;
         let (pull, reach) = phase.sin_cos();
-        part.pose.x_rot = -0.32 - 0.51 * pull;
-        let arc = 0.62 * reach;
+        // Match the stock resting pose when the last pull finishes.
+        // Blend the wood back without running the water clock backwards.
+        let idle = -5. * PI / 24.;
+        let rest = 1_f32.sin() * PI / 4.;
+        part.pose.x_rot = idle + (-0.32 - 0.51 * pull - idle) * p.effort;
+        let arc = rest + (0.62 * reach - rest) * p.effort;
         part.pose.y_rot = if index == 0 { arc } else { PI - arc };
     }
     let draw = &mut *e.draw;

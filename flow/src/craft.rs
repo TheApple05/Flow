@@ -3,7 +3,32 @@
 use crate::surf::{Column, Pool, UNIT, W, cell_at};
 use crate::vessel::{self, Contact, Load, Support, Trim};
 use mod_api::*;
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
+
+// The server receives PlayerInput on changes, including the release.
+// Keep only active directions in memory. Treat a passenger's directions
+// independently of the driver. No input goes on the wire or into saves.
+#[derive(Clone, Default)]
+pub(crate) struct Paddlers(BTreeSet<u128>);
+
+impl Paddlers {
+    pub fn input(&mut self, player: u128, flags: i32) {
+        // Opposite keys cancel on each axis. Jump, sneak and sprint
+        // alone cannot turn an oar.
+        if matches!(flags & 3, 1 | 2) || matches!(flags & 12, 4 | 8) {
+            self.0.insert(player);
+        } else {
+            self.0.remove(&player);
+        }
+    }
+    fn speed(&self, player: Option<u128>, travel: [f32; 2]) -> f32 {
+        if player.is_some_and(|id| self.0.contains(&id)) {
+            travel[0].hypot(travel[1])
+        } else {
+            0.
+        }
+    }
+}
 
 #[derive(Clone, Default)]
 pub struct Boat {
@@ -247,7 +272,13 @@ pub struct Drive {
     pub travel: [f32; 2],
 }
 
-pub fn drive(p: &mut Pool, h: &mut dyn ServerHost, e: EntityRef, hull: Hull) -> Option<Drive> {
+pub fn drive(
+    p: &mut Pool,
+    h: &mut dyn ServerHost,
+    e: EntityRef,
+    hull: Hull,
+    paddlers: &Paddlers,
+) -> Option<Drive> {
     let key = e.known_uuid(h).or_else(|| e.uuid(h))?;
     let known = p.fleet.boats.contains_key(&key);
     if !known && p.fleet.boats.len() >= vessel::MAX {
@@ -269,9 +300,10 @@ pub fn drive(p: &mut Pool, h: &mut dyn ServerHost, e: EntityRef, hull: Hull) -> 
     let driver = if hull.riders == 0 {
         None
     } else {
-        e.controlling_passenger(h).map(|p| p.entity().id())
+        e.controlling_passenger(h)
     };
-    let travel = boat.advance(p.step, e.id(), driver, [x, z]);
+    let travel = boat.advance(p.step, e.id(), driver.map(|p| p.entity().id()), [x, z]);
+    let pilot = driver.and_then(|p| p.player(h)).map(|p| p.uuid());
     boat.cell = hull.center;
     let load = Load {
         riders: hull.riders,
@@ -283,7 +315,7 @@ pub fn drive(p: &mut Pool, h: &mut dyn ServerHost, e: EntityRef, hull: Hull) -> 
         points,
         forward: fwd,
         velocity: hull.motion,
-        pilot_speed: travel[0].hypot(travel[1]),
+        pilot_speed: paddlers.speed(pilot, travel),
         height,
         load,
         switches: p.fleet.options,
@@ -332,6 +364,26 @@ pub fn drive(p: &mut Pool, h: &mut dyn ServerHost, e: EntityRef, hull: Hull) -> 
 mod tests {
     use super::*;
 
+    #[test]
+    fn a_passenger_drift_or_released_key_cannot_row_the_boat() {
+        let mut keys = Paddlers::default();
+        let travel = [0., 0.19];
+        keys.input(17, 1);
+        assert_eq!(keys.speed(None, travel), 0.);
+        assert_eq!(keys.speed(Some(7), travel), 0.);
+        for input in [1, 2, 4, 8, 9, 0x41] {
+            keys.input(7, input);
+            assert_eq!(keys.speed(Some(7), travel), 0.19);
+            assert_eq!(keys.speed(Some(7), [0.; 2]), 0.);
+            keys.input(7, 0);
+            assert_eq!(keys.speed(Some(7), travel), 0.);
+        }
+        for input in [3, 12, 15, 16, 32, 64] {
+            keys.input(7, input);
+            assert_eq!(keys.speed(Some(7), travel), 0.);
+        }
+        assert_eq!(keys.speed(Some(17), travel), 0.19);
+    }
     #[test]
     fn accepted_travel_requires_one_continuous_driver_and_two_close_samples() {
         let mut b = Boat::default();

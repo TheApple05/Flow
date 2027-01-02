@@ -1082,6 +1082,16 @@ impl Hooks for FlowMod {
     ) -> Flow {
         shore::hulls::draw(e)
     }
+    fn player_input(&self, _: &mut dyn ServerHost, e: &mut PlayerInputEvent<'_>) {
+        if let Some(shore) = self.simulation.lock().unwrap().shore.as_mut() {
+            shore.paddlers.input(e.player, e.flags);
+        }
+    }
+    fn player_logged_out(&self, _: &mut dyn ServerHost, e: &mut PlayerLoggedOutEvent<'_>) {
+        if let Some(shore) = self.simulation.lock().unwrap().shore.as_mut() {
+            shore.paddlers.input(e.player, 0);
+        }
+    }
     fn entity_mount(&self, h: &mut dyn ServerHost, e: &mut EntityMountEvent<'_>) -> Flow {
         if e.mounting
             && (e.vehicle_kind.ends_with("_boat") || e.vehicle_kind.ends_with("_raft"))

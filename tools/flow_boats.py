@@ -362,6 +362,12 @@ def driver_crest(c, g, out, folder):
     require(out["final"]["stored"] == out["balance"]["stored"], "rowing changed storage")
     require(out["height_in_range"], "driver started outside the reference height range")
     start = out["berth_surface"]
+    require(out["before"]["strokes"] == out["after"]["strokes"] == 0
+            and start["blade_entries"] == start["dips"] == 0,
+            "a wave rowed the boat with no direction held")
+    require(out["released"]["strokes"] == out["rowing"]["hull"]["strokes"]
+            and out["released"]["oar_mrad"] == out["rowing"]["hull"]["oar_mrad"],
+            "the paddle kept cycling after releasing the controls")
     active = (out["stroke_surface"], out["wake_surface"])
     require(out["rowing"]["hull"]["strokes"] > out["after"]["strokes"],
             "no wet paddle impulse from the occupied hull")
@@ -524,6 +530,7 @@ def row(c, g, out, folder, *, record_stroke=False):
         g.call("wait", 5)
         g.call("screenshot", folder / "wake.png")
         out["wake_surface"] = observer(g, "flowstyle status", "hull_cells=")
+        out["released"] = hull(g)
     c.call("wait", 23)
     stop = follow(g, folder, "rowing")
     shift = [b - a for a, b in zip(start["Pos"], stop["Pos"])]

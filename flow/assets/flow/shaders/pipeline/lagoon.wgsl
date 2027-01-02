@@ -238,23 +238,36 @@ fn blade_wash(p:vec3<f32>,flow:vec2<f32>,grain_value:f32)->vec4<f32> {
     for(var i=0u;i<4u;i++) {
         if i>=count {break;}
         let hit=cove[5u+i];
-        let age=hit.w;
+        let age=fract(hit.w);
         let delta=p.xz-hit.xz-flow*(0.41*age);
         if dot(delta,delta)>9.0 || abs(p.y-hit.y)>0.85 {continue;}
+        let code=u32(hit.w);
+        let pull=normalize(vec2<f32>(f32(code&31u),f32(code>>5u))-15.5);
+        // The eddy travels down the actual stroke. The first small
+        // pressure wave spreads faster, with a long fan behind the blade.
+        let along=dot(delta,pull);
+        let crosswise=delta-pull*along;
         let r=length(delta);
-        let front=0.14+age*(3.92-1.26*age);
+        let fan=smoothstep(-0.55,0.69,along/max(0.04,r));
+        let run=0.16+age*(3.68-1.38*age);
+        let curl=grain(p.xz*2.16-1.22*pull*age+0.14*grain_value);
+        let front=run*(0.63+0.37*fan)+0.16*(curl-0.5);
         let d=r-front;
-        let width=0.24+0.66*age;
+        let width=0.23+0.49*age;
         let weight=(1.0-smoothstep(0.28,0.84,abs(p.y-hit.y)))*
-                    (1.0-smoothstep(0.55,1.0,age))/
-                    (1.0+1.45*age);
-        let envelope=weight*(1.0-smoothstep(0.012,width,abs(d+0.35*width)));
-        let fold=sin(d*(27.0-12.0*age)-12.0*age+0.51*grain_value);
-        let splash=weight*(1.0-smoothstep(0.05,0.34+0.15*age,r))*(1.0-smoothstep(0.07,0.50,age));
-        let froth=weight*(1.0-smoothstep(0.06,0.29+age*0.27,abs(d+0.11)))*
-                   (1.0-smoothstep(0.19,0.71,age));
-        let normal=delta/max(0.015,r)*(0.58*fold*envelope+0.28*splash);
-        result=vec4<f32>(result.xy+normal,max(result.z,envelope),max(result.w,max(splash,froth)));
+                    (1.0-smoothstep(0.44,1.0,age))/(1.0+2.35*age);
+        let wave=weight*(1.0-smoothstep(0.012,width,abs(d+0.42*width)));
+        let fold=sin(d*(23.0-9.0*age)-10.0*age+0.83*grain_value);
+        let envelope=wave*(0.24+0.76*fan)*(0.54+0.68*curl);
+        let offset=along-0.54*run;
+        let broad=0.18+0.25*age;
+        let lengthwise=0.32+0.68*age;
+        let radius2=dot(crosswise,crosswise)/(broad*broad)+offset*offset/(lengthwise*lengthwise);
+        let boil=weight*(1.0-smoothstep(0.05,1.54,radius2+0.56*(curl-0.5)));
+        let froth=boil*(1.0-smoothstep(0.17,0.63,age))*(0.42+0.57*curl);
+        let eddy=vec2<f32>(-delta.y,delta.x)*boil;
+        let normal=delta/max(0.025,r)*(0.38*fold*envelope)+0.54*eddy-0.24*pull*boil;
+        result=vec4<f32>(result.xy+normal,max(result.z,max(envelope,boil)),max(result.w,froth));
     }
     return result;
 }
@@ -401,19 +414,26 @@ fn swell_at(p:vec2<i32>,last:i32)->vec2<f32> {
     let pair=cove[7246+q.y*16+q.x/2];
     return select(pair.xy,pair.zw,(q.x&1)!=0);
 }
-fn swell_normal(p:vec2<f32>,stride:f32)->vec3<f32> {
+fn swell_normal(p:vec2<f32>,stride:f32)->vec4<f32> {
     let grid=vec2<f32>(p.x,(p.y-40.0)/stride)-0.5;
     let q=vec2<i32>(floor(grid));
     let f=fract(grid);
     let last=i32(32.0/stride)-1;
-    let a=mix(swell_at(q,last),swell_at(q+vec2<i32>(1,0),last),f.x);
-    let b=mix(swell_at(q+vec2<i32>(0,1),last),swell_at(q+vec2<i32>(1,1),last),f.x);
+    let nw=swell_at(q,last);
+    let ne=swell_at(q+vec2<i32>(1,0),last);
+    let sw=swell_at(q+vec2<i32>(0,1),last);
+    let se=swell_at(q+vec2<i32>(1,1),last);
+    let a=mix(nw,ne,f.x);
+    let b=mix(sw,se,f.x);
+    // Convergence of the measured slopes is positive at a convex ridge.
+    // A tilted plane has none. This is a visual whitecap estimate.
+    let convergence=mix(nw.x-ne.x,sw.x-se.x,f.y)+(a.y-b.y)/stride;
     let d=mix(a,b,f.y);
     let face=normalize(vec3<f32>(-d.x,1.0,-d.y));
     if grid.y<0.0 {
-        return mix(sheet_normal(p-0.5),face,smoothstep(-0.5,0.0,grid.y));
+        return vec4<f32>(mix(sheet_normal(p-0.5),face,smoothstep(-0.5,0.0,grid.y)),0.0);
     }
-    return face;
+    return vec4<f32>(face,convergence);
 }
 // Match the terrain sheet's depth ramp and sixteen coverage levels before
 // the last moving cell. The bent normal can still catch a sunlit crest.
@@ -547,8 +567,15 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     var bank=vec2<f32>(0.0);
     var timber=vec4<f32>(0.0);
     var wash=vec4<f32>(0.0);
+    var cresting=0.0;
     if offshore && !square && geom.y>0.45 {
-        face=mix(geom,swell_normal(position,sea.w),smoothstep(0.45,0.91,geom.y));
+        let swell=swell_normal(position,sea.w);
+        face=mix(geom,swell.xyz,smoothstep(0.45,0.91,geom.y));
+        if !under {
+            let rise=smoothstep(0.08,0.70,point.y)*smoothstep(41.0,44.0,position.y);
+            let cap=smoothstep(0.052,0.224,swell.w);
+            cresting=cap*rise*sea.x;
+        }
     } else if kind==0u && !square && s.x>=0.0 && s.y>=0.0 && s.x<=32.0 && s.y<=40.0 {
         let soft=sheet_normal(s-0.5);
         // Keep vertical walls, curls and perched curtains. A narrow wet
@@ -574,7 +601,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let resolved=length(face.xz);
     let strain=smoothstep(0.016,0.38,resolved);
     let motion=smoothstep(0.002,0.091,speed+foam*0.92+chop*0.43+timber.w+wash.z);
-    let forcing=max(strain,motion);
+    let forcing=max(cresting,max(strain,motion));
     let activity=smoothstep(0.001,0.085,speed+0.1*chop+foam);
     var perturb=select(0.0,(0.023+0.012*speed+0.050*chop)*detail*activity,(effects&32u)!=0u);
     var capillary=ripples;
@@ -621,7 +648,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         }
     }
     let wet_edge=bank+timber.xy+select(vec2<f32>(0.0),wash.xy,(effects&32u)!=0u);
-    let edge_line=clamp(1.75*length(bank)+timber.z+0.42*wash.z,0.0,1.0);
+    let edge_line=clamp(1.75*length(bank)+0.37*timber.z+0.23*wash.z,0.0,1.0);
     let turn=wet_edge+capillary*perturb;
     let normal=normalize(face+vec3<f32>(turn.x,0.0,turn.y));
     let ray=reflect(-eye,normal);
@@ -772,10 +799,11 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
             // The overhanging rail cuts light to the water underneath.
             // Keep a thin brighter band where the film turns up the wood.
             let line=timber.z;
-            let fillet=smoothstep(0.52,0.72,line)*(1.0-smoothstep(0.72,0.86,line));
+            let lip_light=smoothstep(0.29,0.83,0.47+0.29*ripples.y+0.42*timber.w);
+            let fillet=smoothstep(0.60,0.75,line)*(1.0-smoothstep(0.75,0.83,line));
             let dark_wood=vec3<f32>(0.047,0.026,0.013)*light+warm*0.15;
-            col=mix(col,dark_wood,0.84*line);
-            col+=mix(vec3<f32>(0.66,0.94,0.98)*light,sky,0.41)*fillet*refl*(0.41+0.16*ripples.y);
+            col=mix(col,dark_wood,0.72*line);
+            col+=mix(vec3<f32>(0.66,0.94,0.98)*light,sky,0.41)*fillet*refl*(0.043+0.28*lip_light);
             opacity=mix(opacity,0.93,line);
         }
     }
@@ -818,7 +846,15 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     var aeration=0.0;
     let spray=max(0.89*timber.w,0.92*wash.w);
     let collision=max(spray,edge_line*smoothstep(0.028,0.67,speed+0.46*foam)*0.51);
-    let air_mass=select(foam,max(foam,collision),surface && (effects&1u)!=0u);
+    // Vary the leading edge along the ridge. Leave troughs clear even
+    // when the upper portion of a neighbouring wave is fully aerated.
+    var breaking=0.0;
+    if cresting>0.012 && (effects&1u)!=0u {
+        let fray=grain(s*vec2<f32>(0.89,1.72)+vec2<f32>(0.08,0.5)*t);
+        let lift=0.31*dot(face.xz,vec2<f32>(0.13,-1.0));
+        breaking=cresting*smoothstep(0.10,0.82,fray+lift+0.21*ripples.y*detail);
+    }
+    let air_mass=select(foam,max(foam,max(breaking,collision)),surface && (effects&1u)!=0u);
     if air_mass>0.012 {
         let stream=film.zw*0.69+select(storm*vec2<f32>(0.08,0.047),wind*0.035,cove[6905].z>0.5);
         let bend=0.072*ripples+0.042*capillary*detail;
@@ -865,8 +901,9 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         // Depth and material come from the live offshore survey. A wet
         // crest can scatter light even near the end of the survey.
         let section=sea_section(sea.z,cove[1].xyz,light);
-        let deep=smoothstep(40.0,54.0,position.y);
-        let moving=sea.x*(1.0-0.67*deep);
+        let deep=smoothstep(47.0,68.0,position.y);
+        let movement=max(cresting,smoothstep(0.032,0.26,resolved));
+        let moving=sea.x*(1.0-deep*(0.61-0.43*movement));
         let white=clamp(aeration+0.82*glint*sea.x*noon,0.0,1.0);
         let weight=mix(moving,1.0,white);
         let tint=mix(section.rgb,col,weight);
