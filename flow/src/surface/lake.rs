@@ -367,7 +367,9 @@ mod tests {
     fn a_post_and_a_crown_survive_the_coarse_ray_step_at_their_true_height() {
         let mut cells = [[66.89, -3., -2048., 0.]; 256];
         cells[15] = [69., 0., -2048., 0.];
-        cells[8 * 16 + 2] = [67., 1., 79., 5.];
+        // Only the post replaces water. Leave the water and depth
+        // beneath the overhanging crown intact.
+        cells[8 * 16 + 2][2..].copy_from_slice(&[79., 5.]);
         let tile = encode(&cells);
         let max = |i: usize| {
             let off = (256 + i) * 16;
