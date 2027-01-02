@@ -350,7 +350,7 @@ mod tests {
     fn the_recovered_rail_stays_visible_while_the_surrounding_wave_keeps_its_height() {
         let mut boat = hull(0., 0., 0.);
         let y = 2.5 + 0.737;
-        let at = |b: &Section, d| b.contact([4.75 + 0.62 + d, y, 5.5]);
+        let at = |b: &Section, d: f32| b.contact([4.75 + 0.62 + d, y, 5.5]);
         let surface = at(&boat, 0.);
         assert!(surface > 2.8 && surface < 2.95);
         assert!(surface < at(&boat, 0.29) && at(&boat, 0.29) < y);
