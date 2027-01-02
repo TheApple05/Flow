@@ -217,9 +217,9 @@ def instance(
 @contextmanager
 def connected(args, label):
     with instance(args, label, PLAYERS[0]) as host:
-        if getattr(args, "driver_crest", False):
-            # Stop the world before the second client's startup time can
-            # shift the incident wave. The ledge setup steps the server.
+        if label == "load" and getattr(args, "boats", False):
+            # Both fresh boat trials step the spring by solver time. Never
+            # freeze the restart or let guest launch time set the dose.
             host.call("wait", 24)
             host.command("tick freeze")
         with instance(args, label, PLAYERS[1]) as guest:

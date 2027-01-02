@@ -79,3 +79,23 @@ The crossing held packet 478, step 480, in the same twelve poses as [alpha.58](.
 The [previous Realistic view](../alpha58/plane-high-realistic.png) flagged two rows. Peak four-pixel change dropped from 33 to 31.33 out of 255. This is close to the threshold. In the raised Smooth view, mean RGB on the left, right and middle samples is 91.9, 95.2 and 115.1. At the lip, the middle 80% of values in the upper sample span 52.33 levels. The pale side bands have stayed away. Some nearby creases have an oily outline and the underside looks very smooth. The restored underwater view drew three grains and no violet pixels. The test for violet pixels covers the underwater views. A separate small purple square is visible at the lower right of the lip view.
 
 Before the crossing, [upstream main](https://github.com/horizon-rust/horizon/commit/0002909688f70863bb8e4c397f78a834b4793f75) changed zombie villager cures. It did not change this water path. The stock runtime and installed libraries stayed fixed.
+
+## Riding the wave and rowing away
+
+![The guest watches the occupied, dry boat lift](driver-crest.png)
+
+[Overhead](driver-seat-above.png) · [Before input](driver-before-stroke.png) · [Pull](driver-stroke.png) · [Trail](driver-wake.png) · [After release](driver-rowing.png) · [Two-player report](driver.json)
+
+The loaded boat kept one rider, cargo 50 and no water aboard. The 49-column disturbance put 62,720 units into 13,158,031. It changed the boat’s roll without counting a stroke. Steering produced two strokes and the guest saw two blade entries. The traveller moved 6.654 blocks and turned 89.999°. The two live traces faded. The angle stayed at 1,676 milliradians after release.
+
+A separate [read of the stopped save](clock-footprint.json) at step 925 found one boat, one rider, angle 1.6763 radians, 13,220,751 units, zero dirty columns and no water aboard. The rider’s head and the seat are visible. The overhead image also shows a thin isolated arc ahead of the bow.
+
+## Missed capsize during drift
+
+**The first [recovery run](drift.json) failed.** The slow charge flooded the hold with 3,072 units. All 3,072 were present after restart. Bailing returned that water and the [empty boat surfaced](drift-afloat.png) from Y 60 to 62.698. The rapid charge supplied the same 212,992 units as the slow one. It reached 858 per thousand of the capsize limit. The rider was still aboard after 20 steps. The [later view](drift-post-wave.png) shows a submerged, upright boat without a seated rider.
+
+All four rapid samples reported zero horizontal motion. The actual positions moved from (0.301, 13.695) to (3.613, 16.212), 4.16 blocks across the burst. There is no evidence Flow rolled the boat in this run. [Stock boats](https://github.com/horizon-rust/horizon/blob/0632bb989214233e82dcd837950a521c15d97d02/crates/horizon-gameplay/src/boats.rs#L171) also have a submersion timer. The later empty seat cannot prove a capsize.
+
+The [trial](../../../tools/flow_boats.py) now uses the same 225-step spring and 372-step start as the driver check. The operator measures successive positions with the rider aboard. Two intervals must show at most one eighth of a block of horizontal travel near the surface before the first rapid charge. Nothing anchors the boat. The charge, one-step interval, 1.14 heel limit, four wetted supports, 165° roll, passenger and click checks remain unchanged.
+
+Since the tested nightly, upstream has changed [boat seat height](https://github.com/horizon-rust/horizon/commit/eb249bcd9a807bd528dd97189523be74e1ddd5d8), [movement bookkeeping](https://github.com/horizon-rust/horizon/commit/a3ff7c989b794a3ed18fd6820f48c37099e7ed38), [powder snow](https://github.com/horizon-rust/horizon/commit/a3c9e35b9cc53d7ac33cb36f0dabd23da5b4e72b), [paddle trigonometry](https://github.com/horizon-rust/horizon/commit/7b133dcaf7ead6eec671fe9471e9b70f7b811611) and [redstone ore contact](https://github.com/horizon-rust/horizon/commit/b96e706a49dd9ce65d3177fbaaeffc441b5188a1). They do not implement Flow’s roll test. All results here use the pinned nightly.

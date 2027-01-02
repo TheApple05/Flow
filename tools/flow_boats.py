@@ -264,17 +264,16 @@ def advance_to(c, out, target):
     return now
 
 
-def prepare(c, g, out, flooding=True, *, align=False):
+def prepare(c, g, out, flooding=True):
     watch(g)
-    if align:
-        advance_to(c, out, 200)
+    advance_to(c, out, 200)
     c.command("gamemode creative @s")
     c.command("tp @s 0.5 65 13")
     c.call("wait-for", "loaded", "--timeout", 48)
     c.command("weather clear 12000")
     c.command("time set noon")
     # The reference had 225 feed steps and 372 steps before launch.
-    cutoff = {"waves 0": 215, "tide false": 220, "dryfall": 225} if align else {}
+    cutoff = {"waves 0": 215, "tide false": 220, "dryfall": 225}
     for action in (
         "waves 0",
         "tide false",
@@ -291,13 +290,9 @@ def prepare(c, g, out, flooding=True, *, align=False):
             advance_to(c, out, cutoff[action])
         c.command("flow " + action)
         c.call("wait", 3)
-    if align:
-        out["start"] = advance_to(c, out, 372)
-        require(out["start"]["feed"] == 199125, "wrong waterfall dose")
-        c.command("tick unfreeze")
-    else:
-        c.call("wait", 110)
-        out["start"] = status(c)
+    out["start"] = advance_to(c, out, 372)
+    require(out["start"]["feed"] == 199125, "wrong waterfall dose")
+    c.command("tick unfreeze")
 
 
 def chest(c):
@@ -309,7 +304,7 @@ def chest(c):
 
 def driver_crest(c, g, out, folder):
     """Reproduce the seated failure independently of where a capsize ends."""
-    prepare(c, g, out, flooding=False, align=True)
+    prepare(c, g, out, flooding=False)
     c.command("summon minecraft:oak_chest_boat 1.63306 62.85 11.62678")
     c.call("wait", 6)
     chest(c)
@@ -570,6 +565,32 @@ def board(c, g, out, folder):
     row(c, g, out, folder)
 
 
+def settled_crew(c, out):
+    # A rider can move the server's boat even when its reported Motion
+    # is zero. Start a broadside after two short, quiet intervals. Keep
+    # following the real hull once the charges start, including any drift.
+    track = out["approach_wave"] = []
+    quiet = 0
+    for _ in range(16):
+        x, y, z = motion(c, ("Pos",))["Pos"]
+        if track:
+            u, _, v = track[-1]
+            settled = y >= 62.25 and math.hypot(x - u, z - v) <= 0.125
+            quiet = quiet + 1 if settled else 0
+        track.append([x, y, z])
+        if quiet == 2:
+            break
+        c.call("wait", 4)
+    else:
+        raise RuntimeError("occupied hull still moving before the broadside")
+    ready = out["before_fast"] = hull(c)
+    require(
+        ready["riders"] == 1 and ready["water"] == 0 and not ready["inverted"]
+        and ready["cargo"] == out["cargo"]["cargo"],
+        "missing rider or dry cargo berth before impulse",
+    )
+
+
 def recovery(c, g, out, folder):
     watch(g)
     c.command("gamemode creative @s")
@@ -604,7 +625,7 @@ def recovery(c, g, out, folder):
     c.command(f"ride @s mount {BOAT}")
     c.command("flow shoreeffect capsize true")
     c.call("wait", 14)
-    require(hull(g)["riders"] == 1, "passenger missing before impulse")
+    settled_crew(g, out)
     out["fast"] = wave(g, 1)
     c.call("wait", 52)
     inverted = out["overturned"] = hull(g)
