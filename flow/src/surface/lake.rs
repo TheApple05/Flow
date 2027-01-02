@@ -182,13 +182,32 @@ impl Lake {
         }
     }
 
-    fn change(&mut self, pos: Key, loaded: bool) {
-        self.tiles.remove(&pos);
+    fn change(&mut self, pos: Key, loaded: bool) -> bool {
+        let resident = self.tiles.remove(&pos).is_some();
         if loaded {
             self.loaded.insert(pos);
         } else {
             self.loaded.remove(&pos);
         }
+        resident && loaded
+    }
+
+    // Give two previously visible chunks their positions back immediately
+    // (a wall across a chunk boundary is one edit). Always advance the
+    // normal queue too, even if the same two chunks change every tick.
+    fn work(&mut self, edits: [Option<Key>; 2]) -> [Option<Key>; 3] {
+        let mut batch = [None; 3];
+        let mut n = 0;
+        for key in edits.into_iter().flatten() {
+            if let Some(i) = self.pending.iter().position(|p| *p == key) {
+                batch[n] = self.pending.remove(i);
+                n += 1;
+            }
+        }
+        for slot in &mut batch[n..(n + 1).max(2)] {
+            *slot = self.pending.pop_front();
+        }
+        batch
     }
 
     fn schedule(&mut self, center: Key) {
@@ -232,20 +251,30 @@ impl Lake {
             self.pending.clear();
             self.tiles.clear();
         }
+        let mut edits = [None; 2];
         for c in delta.changes {
-            self.change(c.pos, c.loaded);
-            changed |= nearby(c.pos, center);
+            let local = nearby(c.pos, center);
+            if self.change(c.pos, c.loaded)
+                && local
+                && let Some(slot) = edits.iter_mut().find(|s| s.is_none())
+            {
+                *slot = Some(c.pos);
+            }
+            changed |= local;
         }
         if changed {
             self.schedule(center);
         }
-        // One 16x16 chunk per tick. An edited column drops out before
-        // the next draw and goes behind work already waiting.
-        if let Some(p) = self.pending.pop_front()
-            && let Some(source) = crate::terrain::source_water()
-            && let Some(tile) = sample(host, p, y, source)
-        {
-            self.tiles.insert(p, tile);
+        if self.pending.is_empty() {
+            return;
+        }
+        let Some(source) = crate::terrain::source_water() else {
+            return;
+        };
+        for p in self.work(edits).into_iter().flatten() {
+            if let Some(tile) = sample(host, p, y, source) {
+                self.tiles.insert(p, tile);
+            }
         }
     }
 
@@ -289,6 +318,9 @@ impl Lake {
             let i = (z * SIDE + x) as usize;
             directory[i / 4][i % 4] = at as f32;
         }
+        // The last row has three unused components. Skip the edge
+        // lookups altogether when all eighty-one chunks are available.
+        directory[COUNT / 4][1] = u8::from(self.tiles.len() == COUNT) as f32;
         for row in directory {
             inland::write(header, row);
         }
@@ -361,6 +393,33 @@ mod tests {
         lake.schedule([-10, 9]);
         assert!(lake.tiles.is_empty());
         assert_eq!(lake.pending.pop_front(), Some([-10, 9]));
+    }
+
+    #[test]
+    fn replace_both_halves_of_an_edited_bank_while_the_view_is_still_loading() {
+        let mut lake = Lake::default();
+        let left = [-1, 0];
+        let right = [0, 0];
+        for p in [left, right, [1, 0], [2, 0], [3, 0], [4, 0]] {
+            lake.change(p, true);
+        }
+        lake.schedule(right);
+        assert_eq!(lake.work([None; 2]), [Some(right), Some(left), None]);
+        for p in [left, right] {
+            lake.tiles.insert(p, Tile::default());
+            assert!(lake.change(p, true));
+        }
+        lake.schedule(right);
+        assert_eq!(
+            lake.work([Some(left), Some(right)]),
+            [Some(left), Some(right), Some([1, 0])]
+        );
+        assert_eq!(
+            lake.work([Some([8, 1]), None]),
+            [Some([2, 0]), Some([3, 0]), None]
+        );
+        assert_eq!(lake.work([None; 2]), [Some([4, 0]), None, None]);
+        assert!(lake.pending.is_empty());
     }
 
     #[test]

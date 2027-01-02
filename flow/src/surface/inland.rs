@@ -7,7 +7,9 @@ use std::collections::HashMap;
 const ID: &str = "flow:inland";
 const WIDTH: usize = (2 * MAX_RADIUS + 1) as usize;
 const HEADER: usize = 2 + lake::DIRECTORY;
-pub(super) const FIRST_TILE: usize = HEADER + 2 * WIDTH * WIDTH;
+const NEAR: usize = HEADER + 2 * WIDTH * WIDTH;
+const FOAM: usize = (WIDTH * WIDTH).div_ceil(4);
+pub(super) const FIRST_TILE: usize = NEAR + FOAM;
 const SIZE: u32 = (16 * (FIRST_TILE + lake::CAPACITY)) as u32;
 
 pub(super) fn register(e: &mut RegisterRenderPipelinesEvent<'_>) {
@@ -37,6 +39,8 @@ pub(super) struct Field {
     pub(super) lake: lake::Lake,
     data: Vec<u8>,
     staging: Vec<u8>,
+    foam: Vec<u8>,
+    foam_dirty: bool,
     foliage: Vec<(i32, i32)>,
     pub(super) sites: Vec<super::drift::Site>,
     dirty: bool,
@@ -155,6 +159,7 @@ impl Field {
     }
     pub(super) fn clear(&mut self) {
         self.lake.reset();
+        self.foam.clear();
         self.data.clear();
         self.sites.clear();
         self.dirty = false;
@@ -246,6 +251,28 @@ impl Field {
             self.dirty = true;
         }
     }
+    // Keep the height in ninths so the shader can reject a neighbour
+    // above a drop. The fractional part is the amount of entrained air.
+    // Stop uploading this short tail altogether once the last wake fades.
+    pub(super) fn aeration(&mut self, water: &[Option<Water>], waves: &[super::Wave]) {
+        self.foam.clear();
+        self.foam_dirty = false;
+        if waves.len() != water.len()
+            || waves.len() > WIDTH * WIDTH
+            || !waves.iter().any(|v| v.foam >= 1. / 1024.)
+        {
+            return;
+        }
+        for (w, wave) in water.iter().zip(waves) {
+            let packed = w.map_or(-65536., |w| {
+                (w.y * 9.).round() as f32 + 0.5 * wave.foam.clamp(0., 1.)
+            });
+            self.foam.extend_from_slice(&packed.to_le_bytes());
+        }
+        self.foam.resize(self.foam.len().next_multiple_of(16), 0);
+        self.foam_dirty = true;
+    }
+
     pub(super) fn prepare(
         &mut self,
         e: &mut RenderLevelStageEvent<'_>,
@@ -268,6 +295,16 @@ impl Field {
                 side as f32,
             ],
         );
+        let mut sky = sky;
+        if !self.foam.is_empty() {
+            sky[2] += 8.;
+            if self.foam_dirty {
+                e.draw
+                    .write_pipeline_buffer(handle, 0, (NEAR * 16) as u32, &self.foam)
+                    .ok()?;
+                self.foam_dirty = false;
+            }
+        }
         write(&mut self.header, sky);
         self.lake.prepare(e, handle, &mut self.header, origin)?;
         if self.dirty {
@@ -283,6 +320,7 @@ impl Field {
     }
     pub(super) fn invalidate(&mut self) {
         self.lake.invalidate();
+        self.foam_dirty = true;
         self.dirty = true;
     }
 }
@@ -308,6 +346,36 @@ mod tests {
     }
 
     #[test]
+    fn a_wake_keeps_its_height_across_zero_and_stops_uploading_when_it_settles() {
+        let wet = |y| {
+            Some(Water {
+                motion: Default::default(),
+                falling: false,
+                y,
+                light: 12,
+                optics: Optics::default(),
+            })
+        };
+        let water = [wet(-1. / 9.), None, wet(140. + 5. / 9.)];
+        let mut field = Field::default();
+        let mut waves = [super::super::Wave::default(); 3];
+        waves[0].foam = 0.75;
+        waves[1].foam = 1.;
+        field.aeration(&water, &waves);
+        assert!(field.foam_dirty);
+        assert_eq!(field.foam.len(), 16);
+        let get = |i: usize| f32::from_le_bytes(field.foam[i..i + 4].try_into().unwrap());
+        let low = get(0);
+        assert_eq!(low.floor(), -1.);
+        assert_eq!((low - low.floor()) * 2., 0.75);
+        assert!(get(4) < -60000.);
+        assert_eq!(get(8), 1265.);
+        waves.fill(super::super::Wave::default());
+        field.aeration(&water, &waves);
+        assert!(field.foam.is_empty() && !field.foam_dirty);
+    }
+
+    #[test]
     fn a_canopy_over_a_pool_leaves_the_original_bed_and_water_depth_intact() {
         let ground = [65., color([40, 90, 130]), 0.7, 0.04];
         let crown = [75., color([35, 90, 22])];
@@ -329,9 +397,6 @@ mod tests {
         assert_eq!(bank(ground, None, None)[0], ground);
         assert_eq!(bank(ground, None, None)[1][2], 0.);
         assert_eq!(HEADER, 24); // The start of the detailed bank data in inland.wgsl.
-        assert_eq!(
-            SIZE as usize,
-            16 * (HEADER + 2 * WIDTH * WIDTH + lake::CAPACITY)
-        );
+        assert_eq!(SIZE as usize, 16 * (2202 + FOAM + lake::CAPACITY));
     }
 }

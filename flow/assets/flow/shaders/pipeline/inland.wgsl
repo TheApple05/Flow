@@ -6,6 +6,30 @@ fn bank_cell(pos:vec2<f32>) -> i32 {
     if any(c<vec2<i32>(0)) || any(c>=vec2<i32>(width)) { return -1; }
     return 24+2*(c.y*width+c.x);
 }
+// Sample the *simulated* foam, without extending it through a dry
+// corner or projecting the upper sheet down onto a lower one. Negative
+// heights still leave a positive fractional part after floor().
+fn air_sample(cell:vec2<i32>, level:f32) -> vec2<f32> {
+    let width=i32(banks[0].w);
+    if any(cell<vec2<i32>(0)) || any(cell>=vec2<i32>(width)) { return vec2<f32>(0.0); }
+    let i=cell.y*width+cell.x;
+    let v=banks[2202+i/4][i%4];
+    let linked=abs(floor(v)-level)<=9.0;
+    return select(vec2<f32>(0.0),vec2<f32>(fract(v)*2.0,1.0),linked);
+}
+fn aeration(p:vec2<f32>, height:f32) -> f32 {
+    let level=round(height*9.0);
+    let cell=vec2<i32>(floor(p));
+    let d=fract(p)-0.5;
+    let step=select(vec2<i32>(-1),vec2<i32>(1),d>=vec2<f32>(0.0));
+    let a=air_sample(cell,level);
+    let b=air_sample(cell+vec2<i32>(step.x,0),level);
+    let c=air_sample(cell+vec2<i32>(0,step.y),level);
+    let e=air_sample(cell+step,level);
+    let corner=e.x*max(b.y,c.y);
+    let f=smoothstep(vec2<f32>(0.0),vec2<f32>(1.0),abs(d));
+    return sqrt(mix(mix(a.x,b.x,f.x),mix(c.x,corner,f.x),f.y));
+}
 fn bank_color(t:f32) -> vec3<f32> {
     let n=u32(t);
     let rgb=vec3<f32>(vec3<u32>(n>>16u,(n>>8u)&255u,n&255u))/255.0;
@@ -90,6 +114,21 @@ fn lake_tile(cell:vec2<i32>) -> i32 {
     let i=chunk.y*9+chunk.x;
     return i32(banks[3+i/4][i%4]);
 }
+// Only evaluate this while the survey is filling or a chunk is missing.
+// A missing diagonal needs a rounded corner, even between two valid edges.
+fn lake_coverage(local:vec2<f32>) -> f32 {
+    if banks[23].y!=0.0 { return 1.0; }
+    let p=local+banks[2].xy;
+    let q=fract(p/16.0)*16.0;
+    let side=select(vec2<i32>(-16),vec2<i32>(16),q>=vec2<f32>(8.0));
+    let d=min(q,16.0-q);
+    let cell=vec2<i32>(floor(p));
+    var room=8.0;
+    if lake_tile(cell+vec2<i32>(side.x,0))==0 {room=d.x;}
+    if lake_tile(cell+vec2<i32>(0,side.y))==0 {room=min(room,d.y);}
+    if lake_tile(cell+side)==0 {room=min(room,length(d));}
+    return smoothstep(0.0,7.0,room);
+}
 fn lake_depth(pos:vec3<f32>) -> f32 {
     if banks[2].w<=0.0 || abs(pos.y-banks[2].z)>0.42 { return 0.0; }
     let cell=vec2<i32>(floor(pos.xz+banks[2].xy));
@@ -132,8 +171,8 @@ fn opposite_bank(pos:vec3<f32>, ray:vec3<f32>, daylight:vec3<f32>, sky:vec3<f32>
                 let face=select(0.59,0.77,across);
                 // Upper branches catch more skylight than a cliff foot.
                 let elevation=smoothstep(0.0,10.0,y-pos.y);
-                let shade=select(face*(0.48+0.52*elevation),0.31+0.18*elevation,leaves);
-                let haze=0.045+0.28*smoothstep(9.0,54.0,enter);
+                let shade=select(face*(0.68+0.32*elevation),0.31+0.18*elevation,leaves);
+                let haze=0.017+0.21*smoothstep(9.0,54.0,enter);
                 return mix(daylight*tint*shade,sky,haze);
             }
         }
@@ -197,7 +236,10 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let encoded_flow=select(u32(max(tags.x,0.0)),15u*32u,distant);
     let roughness=1.0-f32((encoded_flow>>5u)&15u)/15.0;
     let foam_enabled=(encoded_flow&31u)<16u;
-    let impact=select(0.0,f32(encoded_flow&15u)/15.0,foam_enabled);
+    var impact=select(0.0,f32(encoded_flow&15u)/15.0,foam_enabled);
+    if !distant && !voxel && foam_enabled && (options&8u)!=0u {
+        impact=aeration(position.xz,bottom.x+depth);
+    }
     let drift=dot(p,vec2<f32>(35.0,13.0))-t*2.63;
     let wind=dot(p,vec2<f32>(-22.0,59.0))-t*3.35;
     let shear=sin(dot(p,vec2<f32>(175.0,191.0))+1.61*sin(drift)-t*4.1);
@@ -320,7 +362,7 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     // when many slopes share one pixel. Leave the near reflection clear.
     let visible_sky=smoothstep(-0.075,0.18,reflected.y);
     let shelter=mix(1.0,0.16+visible_sky*(0.28+0.56*detail),near_sea);
-    let sheen=select(fresnel*facing*shelter,fresnel+(1.0-fresnel)*0.105*open,lake);
+    let sheen=select(fresnel*facing*shelter,fresnel+(1.0-fresnel)*open*(0.11+0.24*(1.0-smoothstep(0.12,0.58,cosine))),lake);
     let silver=clamp(sheen+glint+0.35*ridge+fringe,0.0,1.0);
     let opacity=mix(haze,1.0,silver);
     let curl=smoothstep(0.08,0.53,length(normal.xz))*exposure*(1.0-turbidity);
@@ -365,7 +407,8 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     var weight=smoothstep(1.0,4.0,margin);
     if lake {
         let edge=abs(position.xz-vec2<f32>(banks[0].w*0.5));
-        weight=1.0-smoothstep(43.0,63.0,max(edge.x,edge.y));
+        let range=1.0-smoothstep(43.0,63.0,max(edge.x,edge.y));
+        weight=mix(weight,range,lake_coverage(position.xz));
     }
     // For the long return path under the water, let the existing
     // section carry the engine's fog through to the survey boundary.

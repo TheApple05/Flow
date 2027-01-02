@@ -797,6 +797,14 @@ impl WaterScene {
         self.water.get(i).copied().flatten()
     }
 
+    fn survey_lake(&mut self, host: &dyn ClientHost, level: LevelRef) {
+        if self.banks.detailed() && !self.patches.is_empty() {
+            let radius = (self.side / 2) as i32;
+            let center = self.origin.map(|v| (v + radius) >> 4);
+            self.banks.lake.tick(host, level, center);
+        }
+    }
+
     // Extract once per few client ticks. Frame submission only reads this cache.
     fn scan(
         &mut self,
@@ -1238,6 +1246,11 @@ pub fn tick(host: &mut dyn ClientHost) {
             ..WaterScene::default()
         };
     } else if now == scene.clock && style == scene.style && !scene.dirty {
+        // A held server tick freezes water dynamics, not the client's
+        // terrain stream. Finish the view without advancing any waves.
+        if detailed {
+            scene.survey_lake(host, level);
+        }
         return;
     }
     scene.clock = now;
@@ -1281,9 +1294,8 @@ pub fn tick(host: &mut dyn ClientHost) {
     {
         scene.scan(host, level, origin, radius, detailed);
     }
-    if detailed && scene.banks.detailed() && !scene.patches.is_empty() {
-        let center = scene.origin.map(|v| (v + radius) >> 4);
-        scene.banks.lake.tick(host, level, center);
+    if detailed {
+        scene.survey_lake(host, level);
     }
     if options.enabled("optics") && check_falls {
         scene.falls.refresh(
@@ -1378,6 +1390,11 @@ pub fn tick(host: &mut dyn ClientHost) {
     }
     if !scene.links.is_empty() && (options.enabled("ripples") || options.enabled("foam")) {
         scene.advance();
+    }
+    if detailed && options.enabled("foam") && scene.banks.detailed() {
+        scene.banks.aeration(&scene.water, &scene.waves);
+    } else {
+        scene.banks.aeration(&[], &[]);
     }
 }
 
