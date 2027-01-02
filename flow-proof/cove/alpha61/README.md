@@ -63,3 +63,21 @@ At the first opening both clients saw 3, 2, 5, 2 and 3 eighths along the sill at
 | Opposite | 28 | 27 | 27 | 21 | 5 |
 
 One survivor can emit several faces. Each exposed cell should contribute at least one. [The current path](https://github.com/TheApple05/Flow/blob/2bd9088f39036a6ffc09283912e41f6f12a790a2/flow/src/terrain/falls.rs#L280-L316) can still reject a partial cap after the water and open-side tests. Compare the known level of the water block directly with the height used by the section renderer. Preserve rejection of stale hints, dry cells and newly closed faces.
+
+## CPU time at the same waterfall
+
+The live Smooth waterfall took **41.65 µs of CPU time per frame**, down from 108.60 µs. The median combined time across the eleven Flow phases fell 22% in this view. In the held view it went up 1.5%. The largest live Smooth phase was then the sea, at 46.46 µs.
+
+[Alpha.60 baseline](../alpha60/README.md#cpu-time-at-the-waterfall) · [Alpha.61 windows](cpu.json) · [Background activity](background.json) · [Ordered geometry comparison](geometry.json)
+
+| Setting | Fall µs, .60 → .61 | All µs, .60 → .61 | All µs range, .61 | Fully interpolated frames per 1,200 |
+| --- | ---: | ---: | ---: | ---: |
+| Smooth, clear | 108.60 → 41.65 | 288.46 → 225.04 | 203.20–233.76 | 4 → 21 |
+| Smooth, held | 105.55 → 107.27 | 352.94 → 358.18 | 352.77–381.61 | 1200 → 1200 |
+| Smooth, rain | 111.29 → 47.13 | 303.39 → 238.23 | 236.17–251.65 | 5 → 4 |
+| Geometry | 115.21 → 48.69 | 258.25 → 186.99 | 181.65–201.65 | 8 → 9 |
+| Realistic | 119.39 → 52.40 | 316.18 → 262.87 | 240.40–285.53 | 6 → 20 |
+
+The same Auto preset, 960 × 540 Vulkan view, RTX 3090 and two logical CPUs were used for both. Each row gives the median of five 240-frame window means. The combined column sums phases within each window before taking its median. These are two separate runs. Water steps and the mix of fully interpolated frames differ. The water budget closed before and after every group.
+
+The separate geometry fixture replayed steps 225, 408 and 480. The original and culled versions emitted the same ordered quad counts and digests at all three steps. The alpha.61 test binary comes from 5eae97d and the installed client from the lockfile correction 2bd9088. These figures do not measure the lake shader, GPU work or FPS against an unmodified game.

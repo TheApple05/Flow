@@ -142,7 +142,44 @@ def study(c, output, result):
     require(not changed, f"changed geometry after returning to Smooth: {changed}")
 
 
-def inland(c, output, result):
+def lake_marker(c, output, site):
+    """Change only a small patch of air in the disposable lake scene."""
+    from flow_boats import observer
+
+    box = (-2, 196, -138, 4, 202, -138)
+    corners = " ".join(map(str, box))
+    before = c.blocks(box)
+    ends = [c.call("block", *p) for p in (box[:3], box[3:])]
+    require(all(b["loaded"] and b["state"] == "minecraft:air" for b in ends)
+            and set(before.values()) <= {"air"}, f"lake marker space occupied {before}")
+    record = site["marker"] = dict(box=box, material="red_concrete",
+                                   before=site["frames"][-1]["file"], samples=[])
+    c.command("flowstyle realistic")
+    c.command("flowstyle quality high")
+
+    def sample(label):
+        c.call("wait", 32)
+        actual = settings(c)
+        require(actual == ("realistic", "high", True), f"{label} settings {actual}")
+        terrain = observer(c, "flowstyle terrain", "inland=")
+        name = f"lake-{label}.png"
+        c.call("screenshot", output / name)
+        record["samples"].append(dict(file=name, settings=actual, terrain=terrain))
+        return c.blocks(box)
+
+    try:
+        c.command(f"fill {corners} red_concrete keep")
+        filled = sample("marker")
+        require(len(filled) == 49 and set(filled.values()) == {"red_concrete"},
+                f"incomplete lake marker {filled}")
+    finally:
+        c.command(f"fill {corners} air replace red_concrete")
+    require(sample("cleared") == before, "lake marker did not clear")
+    record["restored"] = len(filled)
+    c.command("flowstyle reset")
+
+
+def inland(c, output, result, *, edit=False):
     """Revisit the travel cameras after loading. Keep the water fixed per site."""
     from flow_boats import observer
     from flow_cove_sites import SITE_VIEWS
@@ -185,6 +222,8 @@ def inland(c, output, result):
         finally:
             c.command("tick unfreeze")
             c.command("flowstyle reset")
+        if edit and place == "lake":
+            lake_marker(c, output, site)
     c.command("flow show cove")
     c.call("wait-for", "loaded", "--timeout", 60)
     c.call("wait", 48)
@@ -529,9 +568,12 @@ def main():
     test.add_argument("--split", action="store_true", help="intercept half a fall on a shelf")
     test.add_argument("--study", action="store_true", help="five close comparisons and a strict return check")
     p.add_argument("--inland", action="store_true", help="include the lake, creek and lagoon after --study")
+    p.add_argument("--lake-edit", action="store_true", help="place and remove a marker beyond the local surface")
     p.add_argument("--transect", action="store_true", help="check both faces of a held swell")
     p.add_argument("--window-particles", action="store_true", help="follow the live submerged window before and after changing particle density")
     a = p.parse_args()
+    if a.lake_edit and not a.inland:
+        p.error("--lake-edit needs --inland")
     if a.inland and not a.study:
         p.error("--inland needs --study")
     if a.window_particles and not a.offshore:
@@ -553,7 +595,7 @@ def main():
                 elif a.study:
                     study(c, a.output, result)
                     if a.inland:
-                        inland(c, a.output, result)
+                        inland(c, a.output, result, edit=a.lake_edit)
                 elif a.offshore:
                     offshore(c, a.output, result)
                     if a.transect:

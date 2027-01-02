@@ -1,0 +1,44 @@
+[
+  {
+    "revision": "82ff694fb99452ed997e6f42abaecc70d7eef2d6",
+    "image": "6c99b629d474b1fbd003a1f7f48a89b23d228da584c649b84be5bff593edc050",
+    "samples": [
+      {
+        "step": 225,
+        "quads": 97657,
+        "digest": "0834a5af4f3a3f08"
+      },
+      {
+        "step": 408,
+        "quads": 120870,
+        "digest": "50567b8463c66e3f"
+      },
+      {
+        "step": 480,
+        "quads": 110006,
+        "digest": "533a52ae6c3bd1f5"
+      }
+    ]
+  },
+  {
+    "revision": "5eae97da27381415457efb703df5e443eba01457",
+    "image": "a5d541d03cad4e28f7e461717a1da4a5130f0222126b8002be0550b34297dc07",
+    "samples": [
+      {
+        "step": 225,
+        "quads": 97657,
+        "digest": "0834a5af4f3a3f08"
+      },
+      {
+        "step": 408,
+        "quads": 120870,
+        "digest": "50567b8463c66e3f"
+      },
+      {
+        "step": 480,
+        "quads": 110006,
+        "digest": "533a52ae6c3bd1f5"
+      }
+    ]
+  }
+]
