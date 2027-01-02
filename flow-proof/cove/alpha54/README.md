@@ -57,3 +57,56 @@ The driver pressed forward and then added right steering. Without another mount 
 ![The guest sees the upright chest boat above the ledge](crest.png)
 
 The [earlier guest view](../alpha52/driver-clock.png) showed the boat underwater. Here the seat and floorboards are visible, with a bright cyan area below the hull. The [rowing view](rowing.png) still shows angular patches on the water. Review both during the shoreline lighting work.
+
+## Five views of the cove
+
+The [26 captures](study.json) use the same five camera positions as alpha.50 at 1024 × 576, seven chunks and High quality. Each stop held the server and client surface packet through Smooth, Realistic, Voxel, geometry and a return to Smooth. The renderer clock continued. The step numbers differ between builds, so a moving wave need not be in the same place.
+
+| View | Server step | Packet | Smooth quads | Return | Water error |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Curtain | 198 | 196 | 2,233 | 2,233 | 0 |
+| [Channel](channel-smooth.png) | 329 | 328 | 2,462 | 2,462 | 0 |
+| [Crest](crest-smooth.png) | 461 | 460 | 2,451 | 2,451 | 0 |
+| [Estuary](estuary-smooth.png) | 592 | 592 | 2,195 | 2,195 | 0 |
+| [Window](window-smooth.png) | 721 | 721 | 2,246 | 2,246 | 0 |
+
+At the channel, switching [wetness off](channel-wetness-off.png) took out 290 bank and film quads. The dark strip and trickles on the stone next to the fall came back [on return](channel-smooth-return.png). The stopped save contained 13,819,436 units at step 749, equal to the starting 13,070,336 plus 662,865 from the spring and a net 86,235 from the sea.
+
+[Realistic at the channel](channel-realistic.png) has bright foam, with a fairly regular web across the foreground. In the [seaward view](crest-realistic.png) a gray reflection spreads across the middle of the water. The wave is higher than the foreground but its face blends into the sky. The [boat view](crest.png) shows the same loss of depth when the surface is quiet. These are the visual references for the next change. Equal draw counts establish that geometry returned. They cannot establish visual quality or frame rate.
+
+## Waterline at the inlet
+
+The [offshore run](offshore.json) recorded 336 moving quads beyond the cove. Closing the inlet took that count to zero. Reopening it restored all 336. After the second closure it was zero again. The waterline stop drew 217. The same installation advanced the simulation 291 steps through the continuous section.
+
+The [camera path](../../../tools/flow_coast_views.py) held server step 480 and packet 478 through all twelve views. Server accounting balanced at 13,951,102 units, 3,703 fewer than alpha.52 at the same step. Camera, viewport and world matched. The two runs had different amounts of water crossing the boundary.
+
+| View | Alpha.52 | Alpha.54 |
+| --- | ---: | ---: |
+| [Smooth below the surface](plane-under-smooth.png), median change | 30.33 | 2.33 |
+| [Realistic below the surface](plane-under-realistic.png), median change | 26.67 | 3.33 |
+| Smooth columns at or above 32 of 316 | 10 | 0 |
+| Realistic columns at or above 32 of 316 | 2 | 0 |
+| [Smooth high view](plane-high-smooth.png), rows at or above 32 of 88 | 0 | 0 |
+| [Realistic high view](plane-high-realistic.png), rows at or above 32 of 88 | 1 | 1 |
+
+Each change is the largest difference in mean RGB over four pixels within the original strip. The [geometry control](plane-high-geometry.png) still has 67 high rows. The middle of the underwater view is softer. A pale wedge remains at far left. The [low camera](plane-lip-smooth.png) and the high one both show some triangular highlights, smooth bands and a pale strip across each flank of the wave.
+
+The low underwater frames still contain 53 and 33 violet-filter pixels, down from 153 and 133. The separate window sequence with particles [on](window-all.png), [minimal](window-minimal.png) and [restored](window-restored.png) recorded 5, 0 and 3 nearby grains with zero violet-filter pixels at all three stops. A color filter can include background scenery. The saved water balanced at 13,564,918 units at step 847.
+
+## Flooding, righting and steering
+
+The [two-client run](recovery.json) on a fresh dedicated server loaded a chest boat, added a passenger and sent 212,992 units into the water in stages. Draft went from 175 to 216 to 272 mm, with both load and bilge water changing. With 3,072 units aboard, draft reached 471 mm. The independent reader found the same floodwater and one boat at step 744. The server restarted with the cargo and water intact.
+
+Disabling flooding returned those units to the pool. The fixture placed the empty seat near the bottom at Y 60.03. The [unoccupied boat](recovery-afloat.png) rose to Y 62.85 without a second teleport or a click. For the capsize check the script repositioned the boat, mounted the driver, enabled overturning and sent the same volume rapidly. Both observers saw [180 degrees of roll](recovery-inverted.png). The rider came out. An inverted boat refused boarding.
+
+The first ordinary click from 2.57 blocks started recovery with no rider. The second, from 2.69 blocks, boarded one player. [Forward and right](recovery-rowing.png) moved the boat 6.116 blocks and turned it 59.439 degrees. It kept 50% cargo and no floodwater. The final balance at step 2,299 was 14,266,998 units, exactly two charges above the starting 13,841,014.
+
+The [seated view](recovery-seated.png) raises a separate problem. The driver was at the surface and could steer, yet the low guest camera lost sight of most of the timber. The hull position was Y 62.523 while the nearby gauge reported a surface at 63.360. The renderer refined eight cells near the hull. Check how the actual collision height, free surface and camera line up when the pool is high. This was a restart with water aboard, before the capsize. It did not test a restart while inverted.
+
+## Village sluice
+
+In a [separate two-client test](dam.json), the chest boat started on gravel [at the closed gate](dam-sluice-0-near.png). The [first release](dam-sluice-1-near.png) picked it up. Both clients counted 165, 298, 768 and 866 eighths downstream as the gate opened, shut, opened and shut again. The reservoir and village held 4,488 eighths in total at all four readings. Both observers also agreed at the 800-eighth laboratory gate.
+
+The boat travelled 7.8125 blocks downstream to the [house](dam-sluice-4-near.png). Its largest recorded turn was only 1.733 degrees. It stayed by the house after reconnect and a complete dedicated server restart. The two clients counted 108,846 units in the restored tray and zero after drainage. Distant stepping, permission changes, the read-only graph and the local style switch passed.
+
+The [second observer](dam-sluice-4-far.png) can now see the boat and gate. The release still has a stair-step front, a cyan strip along the gravel and a repeating light pattern on the bed. This site uses the inland renderer, outside the central cove's moving mesh. It needs a separate comparison at the same gate stages.
