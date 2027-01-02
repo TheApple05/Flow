@@ -16,3 +16,40 @@ At the dam, one sloping water cell could contribute three times to the same whit
 | --- | ---: | ---: | --- |
 | [Flow](flow.json) | 85 | 495,867 | `4e45e2d81b38d2ec20f0240295b4c6665b174bb8760f0605488d81f9cc6b0c6c` |
 | [Flow Visuals](visuals.json) | 24 | 166,762 | `3432d4f40d0d46478ab71ca081009a57d60a1658b17b9eafaf2d1644ecb3daaa` |
+
+The [stock Windows launcher](install.json) built a client in 71 seconds and a dedicated server in 76 seconds. Both [native libraries](libraries.json) use installed source `437ce7221b58e70c89b717e4275f4c99c2303e743ac1072650a297eb5f1bbcbf` on Horizon `0632bb989214233e82dcd837950a521c15d97d02`. The [separate Visuals installation](standalone-visuals.json) is for a guest on a host without Flow.
+
+## At the dock
+
+| [Alpha.61](../alpha61/lake-realistic-high.png) | [Alpha.63](../alpha63/lake-realistic-high.png) | [Alpha.64](lake-realistic-high.png) |
+| --- | --- | --- |
+| ![Bare blue water](../alpha61/lake-realistic-high.png) | ![A diagonal color change](../alpha63/lake-realistic-high.png) | ![Continuous reflected cliff and canopy](lake-realistic-high.png) |
+
+The [held view](coast.json) kept the same camera and water state at 1024 × 576. On the [first Smooth Auto frame](lake-smooth-auto.png) only 46 of 81 tiles were ready. The missing right bank reflected sky. Both [Smooth High](lake-smooth-high.png) and [Realistic High](lake-realistic-high.png) had all 81. The radius boundary through the water is gone in the settled views. The delay before all of the bank appears is still visible.
+
+### Measuring the boundary
+
+At each coordinate below, subtract the [Smooth High](lake-smooth-high.png) blue channel from [Smooth Auto](lake-smooth-auto.png) pixel by pixel. Take the median over a 7 × 5 rectangle centered four pixels above the boundary and repeat four pixels below it. Compare those two medians. Positions use a top-left origin, with x increasing to the right and y down. [Alpha.63 Auto](../alpha63/lake-smooth-auto.png) and [High](../alpha63/lake-smooth-high.png) use the same locations.
+
+| Boundary at (x, y) | Alpha.63 absolute difference | Alpha.64 absolute difference |
+| --- | ---: | ---: |
+| 424, 398 | 32 | 0 |
+| 512, 375 | 23 | 0 |
+| 640, 385 | 20 | 0 |
+| 700, 415 | 22 | 3 |
+| 820, 476 | 19 | 0 |
+| 890, 511 | 19 | 1 |
+
+At x 700, the current Auto frame differed from High by 37 levels above the boundary and 34 below it, where part of the bank had yet to appear. The difference between sides is three. The table measures a local jump and does not imply agreement across the entire image.
+
+| [Temporary wall](lake-marker.png) | [All 49 blocks removed](lake-cleared.png) |
+| --- | --- |
+| ![Red reflection](lake-marker.png) | ![Returned forest reflection](lake-cleared.png) |
+
+Under the wall, mean RGB at x 473–536, y 300–335 changed from 76/97/112 to 77/64/80 and back to 77/98/112. The control at x 570–623, y 300–335 stayed within one level in each channel. The client read air again at the site.
+
+## Camera returns and the stock host
+
+All five Smooth returns preserved submitted geometry counts. The spring advanced 27–28 steps after each hold. Returning from the [creek](creek-smooth-auto.png) and [lagoon](lagoon-smooth-auto.png) to the Cove gave zero water error. The save held 13,945,304 units at step 1,176. The channel under the leaves still has angular edges. The repeating pattern in the lagoon remains visible.
+
+[Flow Visuals joined the stock host](client-only.json) and cycled through Smooth, Realistic, Voxel, Off and Smooth without changing the 800 stored units. Opening the gate produced 128 wet cells including 25 downstream. The [exposed side](visuals-guest-1-smooth.png) still has a visible join at the next layer. This case checks a client-only installation. The host ran ordinary Horizon water.
