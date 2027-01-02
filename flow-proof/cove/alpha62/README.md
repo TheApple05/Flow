@@ -30,3 +30,5 @@ The [source comparison](packages.json) matched the gameplay and client-only pack
 | [Flow Visuals](visuals.json) | 24 | 162,843 | `aef9452c4971ff49d68e0501292f705fc67245b7e5b62cda0edf2777f5c823f7` |
 
 Flow tree `f0c7f9706f419bdb6d0cbe29aabc6bdfe6b54771` · [Horizon revisions](../upstream.md)
+
+The [unmodified launcher](install.json) installed the full archive and built both native targets on Windows with Rust 1.99.1. The [client and dedicated server](libraries.json) used the same installed source digest, with no trial builds or excluded modules. A separate [Flow Visuals client](standalone-visuals.json) is for the host that runs without Flow. These records establish which binaries were selected for the gameplay checks.
