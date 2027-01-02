@@ -1,0 +1,24 @@
+# Cascade Cove · alpha.61
+
+[Package source](https://github.com/TheApple05/Flow/tree/2bd9088f39036a6ffc09283912e41f6f12a790a2/flow) · [Playable alpha.60](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.60) · [Film and comparison views](../alpha60/README.md#thirteen-seconds-at-cascade-cove) · [Roadmap](../../../FLOW-ROADMAP.md#next-playable-goal)
+
+## What changes outside the surf
+
+A wave can hide a flat edge. The [quiet tank](../alpha60/visuals-guest-1-smooth.png) exposes the whole water column. At the [village gate](../alpha60/gates-sluice-1-near.png) the crest, the descending water and the downstream flood must also meet. Symplect3D’s [clear shallows](https://github.com/tuzuminami/symplect3d/blob/main/docs/images/gallery/03-tropical.jpg) and [falling sheet](https://github.com/tuzuminami/symplect3d/blob/main/docs/images/gallery/11-waterfall.jpg) show the intended separation of the thin edge, deeper water and air.
+
+- The [section material](../../../flow/src/terrain/material.rs) uses a single light rim at the free surface and darker tones at the foot of the column. A middle block shares the same color with the ends that touch it. The nearest bank shades the surface and bends its reflection.
+- A [finite spill](../../../flow/src/terrain/falls.rs) starts at the same two sloping corners as the water block underneath. Current transfer, an open face and a loaded water block determine where that material can appear. The [gate test](../../../tools/flow_cove_run.py) also reads the two rows immediately downstream on each client. An exposed level alone cannot establish downward movement.
+- The [waterfall](../../../flow/src/shore/view.rs) skips edge calculations only when both ends of a segment lie beyond the same camera plane, with room for the widest possible strand and spray. The [comparison](../../../flow/src/shore/frustum.rs) keeps a full copy of the geometry, filters its finished faces against the camera and compares the ordered results including texture coordinates and color. It covers four views, three styles and four interpolation fractions, with a break in the stream. This checks CPU geometry. Shading and speed need separate measurements.
+
+## Revisions and checks
+
+The [optimized suite](tests.txt) passed 329 tests on [5eae97d](https://github.com/TheApple05/Flow/commit/5eae97da27381415457efb703df5e443eba01457). It leaves the separate mesh profile out of the regular suite. Both composed shaders passed Naga validation, with 32,700 bytes of SPIR-V for inland water and 19,188 for the general surface.
+
+The first source comparison caught a mismatch. Cargo had regenerated the package version as alpha.61 while the committed lockfile still listed alpha.60. [The correction](https://github.com/TheApple05/Flow/commit/2bd9088f39036a6ffc09283912e41f6f12a790a2) changes that one version. The source, shaders, build settings and tests are identical between the two revisions. All [archive members](packages.json) passed the comparison against the corrected commit. All six API layouts match [alpha.60](../alpha60/packages.json).
+
+| Unsigned native archive | Bytes | Source members | SHA-256 |
+| --- | ---: | ---: | --- |
+| [Flow](flow.json) | 483,773 | 84 | `819fa842a3e88454423c14bc9fa87ca2851ea1a5ae9393ae8413c2e064ca5a2e` |
+| [Flow Visuals](visuals.json) | 154,324 | 23 | `c5d0285217d6d7358d666020b14ad7ce38a87b8abf5b27a14bbc336d77d2608b` |
+
+Flow tree `3f3dc17c60d9899fdd3ac390182fccaec8f0a6cd` · SDK `66610a21ef0f07dd79a9c333f58d96a10c3b4186` · [Horizon revisions](../upstream.md)
