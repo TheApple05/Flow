@@ -229,15 +229,37 @@ fn opposite_bank(pos:vec3<f32>, ray:vec3<f32>, daylight:vec3<f32>, sky:vec3<f32>
 // Let different trains carry the reflection in and out of a gust.
 // Frequencies are whole cycles per 256 blocks. Each wave travels at its
 // own gravity-wave speed and softens as its wavelength approaches a pixel.
-fn wind_ripples(p:vec2<f32>, t:f32, low:vec2<f32>, slack:f32, fine:f32) -> vec2<f32> {
+const WAVE_X=vec4<f32>(123.0,-222.0,103.0,337.0);
+const WAVE_Z=vec4<f32>(92.0,78.0,-381.0,655.0);
+const WAVE_HEIGHT=vec4<f32>(0.0051,0.0027,0.00129,0.00048);
+
+fn wind_phase(p:vec2<f32>, t:f32, low:vec2<f32>) -> vec4<f32> {
     let bend=vec2<f32>(sin(dot(p,vec2<f32>(47.0,-54.0))+0.73*low.y-t*1.37),
                        cos(dot(p,vec2<f32>(76.0,31.0))+0.95*low.x+t*1.08));
     let q=p+0.0039*bend+0.0028*low;
-    let kx=vec4<f32>(123.0,-222.0,103.0,337.0);
-    let kz=vec4<f32>(92.0,78.0,-381.0,655.0);
-    let angle=kx*q.x+kz*q.y-t*vec4<f32>(6.08,7.53,9.75,13.32);
-    let wave=cos(angle)*vec4<f32>(0.0051,0.0027,0.00129,0.00048*fine);
-    return vec2<f32>(dot(kx,wave),dot(kz,wave))*(1.10-0.67*slack);
+    return WAVE_X*q.x+WAVE_Z*q.y-t*vec4<f32>(6.08,7.53,9.75,13.32);
+}
+
+// Follow sunlight back from the bed through a mean water plane. The wave
+// curvature changes the footprint of a bundle of rays on the bed. Freeze
+// the slowly varying bend over the bundle and use the same four phases
+// as the surface. A finite footprint softens the narrowest folds.
+fn focused_light(phase:vec4<f32>, strength:f32, height:f32, receiver:vec2<f32>,
+                 sun:vec3<f32>, footprint:f32, fine:f32) -> f32 {
+    let inside=0.751*sun.xz;
+    let rise=sqrt(max(0.4,1.0-dot(inside,inside)));
+    let shift=(receiver+inside*(height/rise))*(6.2831853/256.0);
+    let incoming=phase+WAVE_X*shift.x+WAVE_Z*shift.y;
+    let scale=(1.0-0.751*sun.y/rise)*height*strength*(6.2831853/256.0);
+    let k=sin(incoming)*WAVE_HEIGHT*vec4<f32>(1.0,1.0,1.0,fine)*scale;
+    let xx=1.0+dot(k,WAVE_X*WAVE_X);
+    let zz=1.0+dot(k,WAVE_Z*WAVE_Z);
+    let xz=dot(k,WAVE_X*WAVE_Z);
+    let area=abs(xx*zz-xz*xz);
+    let width=0.13+min(0.43,footprint*3.2);
+    let sharp=1.0-smoothstep(0.0,width,area);
+    let soft=1.0-smoothstep(0.12,0.93,area);
+    return 1.55*sharp*sqrt(0.13/width)+0.68*soft-0.19*smoothstep(1.0,2.3,area);
 }
 
 // Mix oppositely travelling ridges instead of multiplying time by a
@@ -346,14 +368,21 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     }
     var slope=micro*agitation*detail*banks[1].w;
     slope+=low*(0.046+0.058*open)*broad*near_sea*moving*(1.0-0.60*detail);
+    var phase=vec4<f32>(0.0);
+    var strength=0.0;
     if moving>0.0 && detail>0.0 {
         let shelter_band=sin(dot(p,vec2<f32>(20.0,-13.0))-t*0.83+0.76*low.y);
         let slack=smoothstep(-0.44,0.86,shelter_band)*(1.0-thunder);
-        let wind_wave=wind_ripples(p,t,low,slack,fine);
+        phase=wind_phase(p,t,low);
+        let wave=cos(phase)*WAVE_HEIGHT*vec4<f32>(1.0,1.0,1.0,fine);
+        let wind_wave=vec2<f32>(dot(WAVE_X,wave),dot(WAVE_Z,wave));
         let stream=running_ripples(p,t,current,low);
-        let strike=clamp(impact+length(current),0.0,1.0);
-        let fold=wind_wave+1.18*stream+0.61*up.xz*bow+0.47*strike*micro;
-        slope+=fold*(select(0.102,0.147,real)+0.028*open+0.04*thunder)*moving*detail;
+        // Exposure already reduces the wave energy in sheltered water.
+        // Retain short crossing waves even where the current is zero.
+        let crossing=vec2<f32>(shear+0.66*ripple,0.92*bow-0.53*ripple);
+        let fold=wind_wave+0.78*crossing+0.68*stream+0.50*up.xz*bow;
+        strength=(select(0.159,0.198,real)+0.036*open+0.04*thunder)*moving*detail*(1.09-0.23*slack);
+        slope+=fold*strength;
     }
     if !voxel {slope+=contact.xy;}
     if lake && !voxel {
@@ -438,7 +467,25 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let shelter_light=1.0-contact.z*vec3<f32>(0.65,0.56,0.43);
     let incident=daylight*(0.23+0.75*bottom.z)*shelter_light+glow;
     let bed=floor_color*through;
-    let water=(blue+bed*mix(0.52,0.34,body))*incident;
+    var water=(blue+bed*mix(0.52,0.34,body))*incident;
+    if !lake && !voxel && water_side>0.0 && depth_fade {
+        // The ray may end on a vertical step before the bed of its column.
+        // Keep a warm window over the shallows and let the deep water
+        // take over as the red and green channels disappear.
+        let height=min(depth,max(0.0,eye.y*path));
+        let clear_path=(1.0-turbidity)*(1.0-smoothstep(3.2,8.4,distance_in_water));
+        let scatter=blue*(vec3<f32>(1.0)-0.62*through);
+        let sand=floor_color*exp(-distance_in_water*vec3<f32>(0.37,0.134,0.077));
+        water=mix(water,(scatter+0.88*sand)*incident,clear_path);
+        let sunlit=smoothstep(0.02,0.42,sun.y)*(1.0-thunder)*shadow;
+        if (options&256u)!=0u && strength>0.0 && sunlit*clear_path>0.0 && height>0.05 {
+            let flat=-eye.xz*(0.751*height/sqrt(max(0.4,1.0-0.564*dot(eye.xz,eye.xz))));
+            let shift=select(-eye.xz*min(8.0,path),mix(flat,bent-position.xz,0.28),refraction);
+            let focus=focused_light(phase,strength,height,shift,sun,footprint,fine);
+            let energy=clear_path*sunlit*(1.0-contact.z)*smoothstep(0.0,0.42,height);
+            water+=sand*daylight*energy*focus*vec3<f32>(1.04,1.03,0.92);
+        }
+    }
     // Reflected light arrives before transmission. Dividing its weight
     // by the final opacity keeps the bank and horizon visible at grazing
     // angles even when the bed remains visible looking down.

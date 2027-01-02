@@ -2218,13 +2218,14 @@ fn draw_water(
                 scene.storm,
                 // Keep these per-view switches out of the per-corner UVs.
                 f32::from(
-                    u8::from(scene.options.enabled("refraction"))
-                        + 2 * u8::from(scene.options.enabled("depth"))
-                        + 4 * u8::from(scene.options.enabled("transparency"))
-                        + 16 * u8::from(scene.options.enabled("biome"))
-                        + 32 * u8::from(scene.options.enabled("mud"))
-                        + 64 * u8::from(scene.options.enabled("sediment"))
-                        + 128 * u8::from(scene.options.enabled("algae")),
+                    u16::from(scene.options.enabled("refraction"))
+                        + 2 * u16::from(scene.options.enabled("depth"))
+                        + 4 * u16::from(scene.options.enabled("transparency"))
+                        + 16 * u16::from(scene.options.enabled("biome"))
+                        + 32 * u16::from(scene.options.enabled("mud"))
+                        + 64 * u16::from(scene.options.enabled("sediment"))
+                        + 128 * u16::from(scene.options.enabled("algae"))
+                        + 256 * u16::from(scene.options.enabled("caustics")),
                 ),
                 f32::from(scene.options.enabled("ripples")),
             ];

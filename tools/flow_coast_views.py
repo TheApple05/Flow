@@ -15,7 +15,7 @@ from flow_cove_run import discharge, status
 from flow_cove_server import install
 from flow_loopback import PLAYERS, instance
 from flow_recovery import receipt
-from flow_take import VIEWS, settings, view_clearance
+from flow_take import VIEWS, settings, view_clearance, view_settings
 from flow_water_check import read
 
 
@@ -216,6 +216,22 @@ def inland(c, output, result, *, edit=False):
                 c.call("screenshot", output / name)
                 site["frames"].append(dict(file=name, settings=actual, radius=int(radius[1]),
                                            terrain=terrain))
+            if place == "lagoon":
+                # Same sun, bottom, camera and water packet. Leave all other
+                # optical effects on while checking the local light switch.
+                site["light"] = []
+                for enabled in (False, True):
+                    c.command("flowstyle effect caustics " + str(enabled).lower())
+                    c.call("wait", 16)
+                    style, light = view_settings(c)
+                    require(style == ("realistic", "high", True), "style changed with light")
+                    require(light == enabled, f"wrong caustics switch {light}")
+                    terrain = observer(c, "flowstyle terrain", "inland=")
+                    require(terrain["inland"] == site["frames"][-1]["terrain"]["inland"],
+                            "lighting comparison changed the submitted water")
+                    name = "lagoon-light-return.png" if enabled else "lagoon-light-off.png"
+                    c.call("screenshot", output / name)
+                    site["light"].append(dict(file=name, caustics=enabled, terrain=terrain))
             after = status(c, travelling=True)
             require(all(before[k] == after[k] for k in ("step", "stored", "feed", "in", "out")),
                     f"water changed at {place}")
