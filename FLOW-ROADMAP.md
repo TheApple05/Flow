@@ -2,7 +2,7 @@
 
 [Product specification](Flow.md) · [Alpha installation and recovery](https://github.com/TheApple05/Flow/blob/flow/FLOW-GUIDE.md) · [Public releases](https://github.com/TheApple05/Flow/releases) · [Development history](https://github.com/TheApple05/Flow/commits/flow)
 
-**[0.2.0-alpha.50 · Cascade Cove](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.50)** · [Install the prerelease](FLOW-GUIDE.md) · [Waterfall and dam footage](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/Flow-Cascade-Cove.mp4) · [Current checks](flow-proof/cove/alpha50/README.md) · [Earlier frame and tick results](flow-proof/cove/timings/river/README.md)
+**[0.2.0-alpha.60 · Cascade Cove](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.60)** · [Install the prerelease](FLOW-GUIDE.md) · [Compare waves and boats](flow-proof/cove/alpha60/README.md#back-to-the-original-cameras) · [Current checks](flow-proof/cove/alpha60/README.md) · [Earlier frame and tick results](flow-proof/cove/timings/river/README.md)
 
 [Current work](https://github.com/TheApple05/Flow/tree/develop/river-life) · [First Cove release](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.1) · [Earlier trials](flow-proof/cove/README.md) · [First circuit](https://github.com/TheApple05/Flow/tree/develop/cascade-cove)
 
@@ -10,9 +10,9 @@
 
 ## Player and developer status
 
-**Use a copy of your save.** [Alpha.50](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.50) is a standalone native prerelease. It uses the stock Windows launcher on 26.4.1 nightly `0632bb9`. The [Horizon ledger](flow-proof/cove/upstream.md) separates upstream development, the mod SDK and the runtime actually tested.
+**Use a copy of your save.** [Alpha.60](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.60) is a standalone native prerelease. It uses the stock Windows launcher on 26.4.1 nightly `0632bb9`. The [Horizon ledger](flow-proof/cove/upstream.md) separates upstream development, the mod SDK and the runtime actually tested.
 
-**[Alpha.50 verification](flow-proof/cove/alpha50/README.md)** · The [pinned source](https://github.com/TheApple05/Flow/tree/2db58b4887908c043017a7fe4754ba65f7d5a4e7/flow) passed [289 regular SDK tests](flow-proof/cove/alpha50/unit.txt). Each gameplay result below identifies its own build.
+**[Alpha.60 verification](flow-proof/cove/alpha60/README.md)** · The [pinned source](https://github.com/TheApple05/Flow/tree/82ff694fb99452ed997e6f42abaecc70d7eef2d6/flow) passed [326 regular SDK tests](flow-proof/cove/alpha60/tests.txt). Each gameplay result below identifies its own build.
 
 | Work | What ran | What needs proving |
 | --- | --- | --- |
@@ -28,7 +28,7 @@
 
 **[Two gates and an upgrade](flow-proof/cove/alpha60/README.md#village-dam-and-laboratory)** · The boat travelled 7.8125 blocks. Both clients agreed after closure and the reservoir kept 4,488 eighths. An [alpha.50 world](flow-proof/cove/alpha60/README.md#upgrading-from-the-public-alpha50) upgraded with 27 matching backup files. Recovery and rollback passed. Stock Horizon opened the disabled copy without warning or an automatic backup.
 
-**Next · Check compatibility and measure this build.** Check the client-only package with an unmodified host, record the changing light at the Cove and compare stock frame and tick costs. Visible issues include repeated silver lines at grazing angles, a violet speck at the wave lip, a few facets around the recovered hull and the [flat spillway](flow-proof/cove/alpha60/gates-sluice-1-far.png). The [moving start](flow-proof/cove/alpha59/drift.json) remains a different capsize case.
+**Next · Carry the depth beyond the Cove.** [Visuals on a stock host](flow-proof/cove/alpha60/README.md#visuals-on-a-host-without-flow) preserved water through five style changes, but the tank resembles tinted glass. The [sill](flow-proof/cove/alpha60/gates-sluice-1-far.png) still looks flat. Keep settled water calm while improving reflections and the shape of descending water. Record moving footage and measure the cost on the same build. Watch for repeated silver lines, a violet speck at the wave lip, facets around the recovered hull and the [drifting capsize case](flow-proof/cove/alpha59/drift.json).
 
 **[Alpha.59 in game](flow-proof/cove/alpha59/README.md)** · [At the sluice](flow-proof/cove/alpha59/README.md#opening-and-closing-the-village-sluice) the two clients now draw two and one falling faces during the first opening, none before opening or after closure. Both agree on 4,488 eighths and the boat moves 7.8125 blocks. [326 tests](flow-proof/cove/alpha59/tests.txt), the [five camera returns](flow-proof/cove/alpha59/study.json), [inlet crossing](flow-proof/cove/alpha59/crossing.json) and [guest strokes](flow-proof/cove/alpha59/driver.json) passed. [A moving berth](flow-proof/cove/alpha59/drift.json) missed capsize at 85.8% of the limit. [From a settled start](flow-proof/cove/alpha59/README.md#capsize-and-recovery-after-settling) the same package flooded, reloaded, capsized, recovered and steered with exact water balance.
 
@@ -86,7 +86,7 @@ The [nearby reflection](flow/src/surface/inland.rs) now fades across four connec
 
 **Under the swell.** The [low view in alpha.50](flow-proof/cove/alpha50/plane-under-realistic.png) changes abruptly from a turquoise ceiling to dark blue. Across the central 316 columns the median of the steepest vertical four-pixel differences is 69 levels in Realistic. Horizon [encodes linear shader colours](https://github.com/horizon-rust/horizon/blob/0632bb989214233e82dcd837950a521c15d97d02/crates/horizon-shader-api/src/stages.rs) and [uses display values for fog](https://github.com/horizon-rust/horizon/blob/0632bb989214233e82dcd837950a521c15d97d02/crates/horizon-client-render/src/fog.rs#L494-L500). The new [fog calculation](flow/src/shore/light.rs) blends in linear light. The [shader](flow/assets/flow/shaders/pipeline/lagoon.wgsl) uses the same colour and visibility range to fade the underside with distance. [Underwater lighting research](https://www.eurographics.es/wp-content/uploads/2023/05/TFM_underwater_rendering_CEIG2023.pdf) informed this three-channel approximation. The [alpha.52 underwater comparison](flow-proof/cove/alpha52/README.md#crossing-the-inlet) brought the median from 69 to 26.67. The slanted edge remains visible. Recheck entry, emergence and dark water in motion.
 
-**Current priority.** Keep the [alpha.50 water and multiplayer checks](flow-proof/cove/alpha50/README.md) as controls. Resolve the [waterline jump](flow-proof/cove/alpha50/README.md#sea-crossing-and-waterline) and the [seated boat](flow-proof/cove/alpha50/README.md#recovering-the-stranded-boat). Measure frame and tick costs before promotion. Repeat the circuit below with unchanged weather, camera, geometry and water totals.
+**Current priority.** Keep the [water and multiplayer checks](flow-proof/cove/alpha60/README.md) as controls. Improve the appearance of ordinary water and the [spillway](flow-proof/cove/alpha60/README.md#village-dam-and-laboratory). Measure frame and tick costs before promotion. Repeat the circuit below with unchanged weather, camera, geometry and water totals.
 
 Start with one rock shelf, one section of the main fall, a tide pool and the exposed and sheltered sides of the same outcrop. Keep the old basin and village fixtures as controls.
 
@@ -126,7 +126,7 @@ The results below are attached to specific versions. [Original acceptance notes]
 
 **Current operating limits.** In an ordinary world, review a region before enabling physics. Each [region](flow/src/region.rs) can contain 4,096 cells including solids. The [server](flow/src/world.rs) samples openings around some partial blocks. The [automatic path](FLOW-GUIDE.md#automatic-physics-and-recovery) has a separate 8,192-position limit. Check the six world modes, held water and unresolved supplies on a complete backup. See the [installation and recovery guide](FLOW-GUIDE.md) for settings and known risks.
 
-**Installation.** Use one [alpha.50 package](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.50) per instance. `Flow.hmod` contains native gameplay. `Flow-Visuals.zip` is client-only. The packages share an ID and are unsigned. Review the [guide](FLOW-GUIDE.md) and [checksums](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/SHA256SUMS.txt). This prerelease excludes the earlier [portable build](flow-proof/cove/timings/README.md#portable-worker-stop).
+**Installation.** Use one [alpha.60 package](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.60) per instance. `Flow.hmod` contains native gameplay. `Flow-Visuals.zip` is client-only. The packages share an ID and are unsigned. Review the [guide](FLOW-GUIDE.md) and [checksums](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.60/SHA256SUMS.txt). This prerelease excludes the earlier [portable build](flow-proof/cove/timings/README.md#portable-worker-stop).
 
 **Repository check.** The [public tree check](tools/check_public_tree.py) permits the specific Flow-owned shader files. It still excludes private game assets. Check the full tree and the exact outgoing range for every publication.
 

@@ -1,6 +1,6 @@
 # Try Flow on a disposable world
 
-**[Flow 0.2.0-alpha.50 · Cascade Cove](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.50)** · [Get the mod](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/Flow.hmod) · [Explore the Cove](FLOW-SHOWCASE.md) · [Test results](flow-proof/cove/alpha50/README.md) · [Watch the waterfall and village](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/Flow-Cascade-Cove.mp4)
+**[Flow 0.2.0-alpha.60 · Cascade Cove](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.60)** · [Get the mod](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.60/Flow.hmod) · [Explore the Cove](FLOW-SHOWCASE.md) · [Test results](flow-proof/cove/alpha60/README.md) · [Compare waves and boats](flow-proof/cove/alpha60/README.md#back-to-the-original-cameras)
 
 Use the official Windows x86-64 launcher with Horizon 26.4.1. The package contains the Flow mod. The launcher compiles its native code against the stock game. You can play without a checkout of Horizon, the experimental fork, the example mods or a shader pack.
 
@@ -14,14 +14,14 @@ Flow changes water in the Overworld. In an ordinary world you choose where physi
 
 ## Install
 
-**Use the native package for gameplay.** Verify `Flow.hmod` against [SHA256SUMS.txt](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/SHA256SUMS.txt). The scripts below assume Windows PowerShell, Python 3 and the official launcher on PATH. Native code runs with your account permissions. Read the mod source before choosing to trust it.
+**Use the native package for gameplay.** Verify `Flow.hmod` against [SHA256SUMS.txt](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.60/SHA256SUMS.txt). The scripts below assume Windows PowerShell, Python 3 and the official launcher on PATH. Native code runs with your account permissions. Read the mod source before choosing to trust it.
 
-Choose **one** package per instance. [Flow.hmod](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/Flow.hmod) contains the full simulation. [Flow-Visuals.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/Flow-Visuals.zip) supplies client-only effects for ordinary servers. All packages share the same mod ID.
+Choose **one** package per instance. [Flow.hmod](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.60/Flow.hmod) contains the full simulation. [Flow-Visuals.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.60/Flow-Visuals.zip) supplies client-only effects for ordinary servers. All packages share the same mod ID.
 
 ### Native gameplay
 
 1. Use a fresh Horizon 26.4.1 instance with [Windows nightly `0632bb9`](https://github.com/horizon-rust/horizon/tree/0632bb989214233e82dcd837950a521c15d97d02). The mod manifest pins [SDK `66610a2`](https://github.com/horizon-rust/horizon/releases/tag/sdk-66610a21ef0f07dd79a9c333f58d96a10c3b4186) for source builds. Tests used launcher 0.2.178. Sign in to Horizon with an account that owns Minecraft Java Edition for normal play. If you already have `nightly-2027-01-01-0632bb9` installed and prepared, skip the first two commands below. `prepare` reads a local Minecraft install. You can also prepare the resources through the launcher.
-2. In the download directory, run `Get-FileHash .\Flow.hmod -Algorithm SHA256` and compare the complete value with the line for `Flow.hmod` in the checksum file. The SHA-256 for this build is `5a255e8251df3dc15dac675efae2e345cda35ad74285915f917cd734e727d961`. Native Flow needs the launcher build step below.
+2. In the download directory, run `Get-FileHash .\Flow.hmod -Algorithm SHA256` and compare the complete value with the line for `Flow.hmod` in the checksum file. The SHA-256 for this build is `2138732cf4f47c4ef4ef7747981db3960c276680aa1310d4034112d0bd23e3bc`. Native Flow needs the launcher build step below.
 3. Start with an empty `FlowPackage` directory and a new instance name. Run the following [launcher commands](https://github.com/horizon-rust/horizon/blob/0632bb989214233e82dcd837950a521c15d97d02/docs/modding/src/how-to/native-mods.md) and use **Play** on **PublicFlow**, or run `horizon-launcher play --instance PublicFlow`. In a new world with commands enabled, check `/flowstyle status` and `/flow status`. The [optional world](FLOW-SHOWCASE.md) puts you on a deck where you can see the water arrive.
 
 ```powershell
@@ -33,13 +33,13 @@ horizon-launcher instance version PublicFlow nightly-2027-01-01-0632bb9
 horizon-launcher native-build FlowPackage --instance PublicFlow --version nightly-2027-01-01-0632bb9 --trust-native-code
 ```
 
-4. For a server, use the launcher native server export. After review, run `horizon-launcher native-build PATH_TO_EXTRACTED_MOD --server-output EMPTY_DIRECTORY --version nightly-2027-01-01-0632bb9 --trust-native-code`. Point `engine.path` in the server’s `server.toml` at the exported `horizon-engine.exe`. Follow normal server setup including the EULA. Use the same gameplay version on the server and clients. See the [two-player checks](flow-proof/cove/alpha50/README.md#the-guest-operates-the-gates) and [earlier village test](flow-proof/dedicated.md).
+4. For a server, use the launcher native server export. After review, run `horizon-launcher native-build PATH_TO_EXTRACTED_MOD --server-output EMPTY_DIRECTORY --version nightly-2027-01-01-0632bb9 --trust-native-code`. Point `engine.path` in the server’s `server.toml` at the exported `horizon-engine.exe`. Follow normal server setup including the EULA. Use the same gameplay version on the server and clients. See the [two-player checks](flow-proof/cove/alpha60/README.md#village-dam-and-laboratory) and [earlier village test](flow-proof/dedicated.md).
 
 If Horizon reports that the resources aren't registered (`exit 78`), run `horizon-launcher prepare --version nightly-2027-01-01-0632bb9` in the same launcher installation, then use **Play**. A copied `.local` directory can have identical game files and still lack the launcher's registration. Importing the package from GitHub also requires its own native-code approval before the launcher will build it.
 
 ### Check the full release against Git
 
-For an independent check, download the uploaded release assets into one empty folder. Omit GitHub's automatically generated source archives. Use a trusted Flow checkout with the release tag available and Python 3.11 or newer. Run `python tools/flow_verify.py v0.2.0-alpha.50 PATH_TO_DOWNLOADS`. The check compares every packaged source file, guide and showcase with the tag, rebuilds the expected client-only file list and checks all published hashes. It reads the downloads without running the mod. Reviewing code and testing gameplay are separate steps.
+For an independent check, download the uploaded release assets into one empty folder. Omit GitHub's automatically generated source archives. Use a trusted Flow checkout with the release tag available and Python 3.11 or newer. Run `python tools/flow_verify.py v0.2.0-alpha.60 PATH_TO_DOWNLOADS`. The check compares every packaged source file, guide and showcase with the tag, rebuilds the expected client-only file list and checks all published hashes. It reads the downloads without running the mod. Reviewing code and testing gameplay are separate steps.
 
 ## Servers without Flow
 
@@ -148,7 +148,7 @@ Watch `wet` for the number of supported corners and `beam_mm` for the difference
 
 - Rocking starts enabled. Turn it off with `/flow shoreeffect rocking false`.
 - Test `/flow shoreeffect flooding true` in a closed test pool. A breaking wave can move some of the pool into the boat. Save and reopen the world, compare `water`, then set flooding to `false` and let the hull drain. Check `/flow surf` before removing the shore.
-- Sinking and capsize are separate opt-ins. Use `/flow shoreeffect sinking true` and `/flow shoreeffect capsize true` only on a test copy. A passenger can be thrown out. Try using an empty hand on an inverted hull. Turning capsize off also requests recovery. Aim at the current position of the moving boat. In the [recovery trial](flow-proof/cove/alpha50/README.md#recovering-the-stranded-boat) the upright boat kept the cargo. The water can hide much of the hull when a player boards.
+- Sinking and capsize are separate opt-ins. Use `/flow shoreeffect sinking true` and `/flow shoreeffect capsize true` only on a test copy. A passenger can be thrown out. Try using an empty hand on an inverted hull. Turning capsize off also requests recovery. Aim at the current position of the moving boat. The [two-player recovery test](flow-proof/cove/alpha60/README.md#flood-restart-and-recover) needed separate clicks to right the boat and climb aboard. A passing wave can move it out of reach.
 
 ### Watch the waterline
 
@@ -233,7 +233,7 @@ For an update, record the instance name, Horizon build, package and world locati
 - In automatic mode an operator can give an ocean inlet permission to supply water with `/flow coast <pos> true`. Use an existing deep, open, natural surface at sea level, outside the selected region. This checks the generated terrain and present water. It does not prove that a bay still connects to the sea. Sealing a gate cuts off the canal. Revoke the inlet with `/flow coast <pos> false` before altering the coast. This permission is saved by coordinate. Check `coast_in` and `coast_out` separately from regional counters.
 - Use `/flow disable` to hand active water back to Horizon. `/flow enable` restarts management. Sources can persist. Turn off the local style separately. A master switch cannot undo a flood, restore a consumed bucket or reverse normal water updates.
 - Check for stored displacement in every active basin. Open a return route and revisit the site before removing the mod. Never delete individual files in `horizon-mod-data` to clear a warning.
-- To remove Flow, disable it, save and exit. Return to an ordinary stock client and matching server without the mod. Open a **copy** first. During the [upgrade from alpha.1 to alpha.50](flow-proof/cove/alpha50/README.md#upgrading-a-copy), Horizon backed up all 27 save files. **Stock Horizon opened the disabled world without a warning or a new backup after removal.** Restore the whole pre-upgrade backup to undo changes or downgrade safely. Newer settings and water records can be unreadable to older versions.
+- To remove Flow, disable it, save and exit. Return to an ordinary stock client and matching server without the mod. Open a **copy** first. During the [upgrade from alpha.50 to alpha.60](flow-proof/cove/alpha60/README.md#upgrading-from-the-public-alpha50), Horizon backed up all 27 save files. **Stock Horizon opened the disabled world without a warning or a new backup after removal.** Restore the whole pre-upgrade backup to undo changes or downgrade safely. Newer settings and water records can be unreadable to older versions.
 
 Simple air and water are the reliable test case. Selected partial blocks have flow paths. Keep complex waterlogged builds protected until you have tested them on a disposable copy. The preview cannot identify every supply. See [remaining work](FLOW-ROADMAP.md).
 

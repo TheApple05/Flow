@@ -1,15 +1,17 @@
 # Cascade Cove
 
-[Flow](Flow.md) · [Install the mod](FLOW-GUIDE.md) · [What we verified](flow-proof/cove/alpha50/README.md) · [Roadmap](FLOW-ROADMAP.md)
+[Flow](Flow.md) · [Install the mod](FLOW-GUIDE.md) · [What we verified](flow-proof/cove/alpha60/README.md) · [Roadmap](FLOW-ROADMAP.md)
 
 Follow the river over a 112-block fall. You can swim behind the water, change its path or travel to the reservoir and open the gates above the village. The showcase is optional. Keep it separate from worlds you care about.
 
 ## Open the world
 
-1. Install [Flow 0.2.0-alpha.50](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.50) in its own instance. Use the full gameplay package on matching clients and servers. Flow Visuals alone cannot run the showcase.
-2. With the game stopped, extract [CascadeCove.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/CascadeCove.zip) into the instance's `saves` folder. Check that the path ends in `saves/CascadeCove/level.dat`. Keep the `horizon-mod-data` folder inside that same save. Give an existing copy a different name first.
+1. Install [Flow 0.2.0-alpha.60](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.60) in its own instance. Use the full gameplay package on matching clients and servers. Flow Visuals alone cannot run the showcase.
+2. With the game stopped, extract [CascadeCove.zip](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.60/CascadeCove.zip) into the instance's `saves` folder. Check that the path ends in `saves/CascadeCove/level.dat`. Keep the `horizon-mod-data` folder inside that same save. Give an existing copy a different name first.
 3. Load Cascade Cove in singleplayer. In multiplayer the server needs the world and every participant needs the matching gameplay mod. Use operator permissions for the experiment controls.
 4. Open chat and enter `/flowmenu`. Choose **Explore** to start on the deck. The first water takes several seconds to fall from the lip. Use **Travel** to look around in Spectator. Return with **Back to deck**. To see how each style treats the same water, use **Options → Mods → Flow → Config** or cycle through `/flowstyle realistic`, `/flowstyle voxel` and `/flowstyle smooth` without moving.
+
+For the first view, follow the rocks from the deck toward the sea. Hold still at the waterline and compare the dark troughs with the silver ripples. Dive and look back toward the cliff. [See the same wave from four heights](flow-proof/cove/alpha60/README.md#one-wave-from-four-heights).
 
 To generate a fresh archive from this source checkout, use Python 3.11 or later with NumPy and nbtlib installed. Run `python tools/flow_showcase.py --package CascadeCove.zip` from the project root. Use a new filename. This builds the showcase from ordinary blocks without copying any player save. The [world receipt](flow-proof/cove/world.json) identifies the exact archive used in testing.
 
