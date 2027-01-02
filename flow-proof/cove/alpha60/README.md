@@ -133,3 +133,17 @@ The [run](upgrade.json) used the public alpha.50 package to make a fresh world a
 - A separate restore used the original game and mod. The old tank then held 1,132 eighths with 332 supplied. The fountain and 50-cell stream returned. The original stopped save and disabled copy both retained their hashes.
 
 Keep the whole stopped world and its original versions. These checks do not establish safe in-place conversion of an arbitrary existing stream.
+
+## Visuals on a host without Flow
+
+A [separate native client](standalone-visuals.json) joined an unmodified Horizon LAN host. The [guest](client-only.json) cycled through [Smooth](visuals-guest-1-smooth.png), [Realistic](visuals-guest-2-realistic.png), [Voxel](visuals-guest-3-voxel.png), [off](visuals-guest-4-off.png) and [Smooth again](visuals-guest-5-smooth.png). Both players kept exactly the same water blocks through all five settings. The tank started with 800 eighths. The host then opened the gate. The guest and host agreed on the same [128 occupied water cells](visuals-open.png), 25 downstream. Stock rules govern the open tank. Cell count here is a check on client agreement.
+
+| Off | Smooth |
+| --- | --- |
+| ![The stock tank](visuals-guest-4-off.png) | ![Tinted water above the bedrock](visuals-guest-1-smooth.png) |
+
+**Visual gap.** Smooth and Realistic are hard to tell apart in this calm elevated tank. The side looks like tinted glass. The guest package changes local rendering and carries none of the server’s shore physics. Judge ordinary streams and lakes separately from the detailed simulation at the Cove.
+
+## Limits of this checkpoint
+
+These are in-game checks on one Windows x64 PC. The dedicated clients, server and separate LAN test all ran locally. This build has no matched uncapped timing result, external multiplayer proof or claim of parity with stock. The [earlier measured losses](../timings/river/README.md) are a reason to expect a cost. Use a disposable world. Changes to an existing stream can outlast the mod. [Installation and recovery](../../../FLOW-GUIDE.md) · [Remaining work](../../../FLOW-ROADMAP.md#delivery-plan).
