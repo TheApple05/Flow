@@ -178,7 +178,12 @@ def saved_inputs(path, version, blocks):
     if version == "0.1.0-alpha.3":
         require(not path.exists(), "unexpected basin in the legacy format")
         return {"supplied": 0, "returned": 0}
-    require(version == "0.2.0-alpha.1", "no decoder for this starting version")
+    # Both public builds write FBW1/FBR2 for this one loaded tank with
+    # weather exchange off. Reject other layouts even on a recognised build.
+    require(
+        version in ("0.2.0-alpha.1", "0.2.0-alpha.50"),
+        "no decoder for this starting version",
+    )
     data = path.read_bytes()
     magic, size = struct.unpack_from("<4sI", data)
     require(magic == b"FBW\x01" and size == len(data) - 8, "expected a single saved basin")

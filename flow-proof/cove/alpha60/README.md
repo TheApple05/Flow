@@ -104,3 +104,32 @@ The isolated [two-client run](capsize.json) started with 13,157,944 units. The i
 In the new view the pale triangle below the bow is gone. Several small facets still catch the light beneath the rider. This covers a settled start. It leaves the [drifting case](../alpha59/drift.json) open.
 
 [Upstream main at the boat test](https://github.com/horizon-rust/horizon/commit/545ce6e7c176ca549d9383160e2918f0310c685f) changed a mob benchmark. The [tested runtime](install.json) stayed fixed. These local functional checks establish neither a frame rate comparison nor a result on separate computers.
+
+## Village dam and laboratory
+
+![The first opening from the gravel road](gates-sluice-1-near.png)
+
+The [dedicated replay](gates.json) installed the same package on a server and two clients. Both players saw 165, 314, 783 and 879 eighths downstream over two open and close cycles. The server kept 4,488 eighths throughout. The chest boat travelled 7.8125 blocks downstream and changed heading by 1.906°.
+
+- At the [closed gate](gates-sluice-0-near.png) neither player saw an active spill. At the first opening the near client drew two falling faces from 14 candidates and the [far client](gates-sluice-1-far.png) drew one from 23. After the second closure both were at zero ([near](gates-sluice-4-near.png), [far](gates-sluice-4-far.png)).
+- The separate lab kept 800 eighths. One moving reading differed by one eighth, 164 versus 165. Both players saw 165 after dividing the tanks. Each saw 110,610 fresh units across 63 tray cells after restoration.
+- The guest rejoined and the dedicated server restarted. Both checks found the dam active with zero shore error. Remote shore steps advanced from 74 to 153. A denied panel change left the setting at 100. The permitted edit changed it to 110 and restored 100.
+
+**Still too flat.** The spill has a short white edge, but most of the gate still looks like a blue wall. At the [second opening](gates-sluice-3-near.png) the broken sheet hardly shows. Watch the vertical gap from the sill to the gravel in these views when judging the next change.
+
+[Upstream main at the dam test](https://github.com/horizon-rust/horizon/commit/e95d40300ab3521032cbd509967df2d0649c0bbe) includes an extra field in a fluids test fixture. It leaves this spill path unchanged. The runtime and package are the same ones used in the boat test.
+
+## Upgrading from the public alpha.50
+
+![Horizon asks to back up the save](upgrade.png)
+
+The [recovery check](../../../tools/flow_recovery.py) now recognises [alpha.50](../alpha50/README.md) as a starting version for the loaded, single-tank fixture. It verifies FBW1 and FBR2 headers and compares the stopped ledger with the actual blocks in four chunks. This is the same layout as the [older test](../alpha50/README.md#upgrading-a-copy). It rejects frozen, unloaded, multi-region and weather-exchange layouts in this fixture.
+
+The [run](upgrade.json) used the public alpha.50 package to make a fresh world and a separate stopped copy for each destructive operation. Both versions used stock 26.4.1 on Windows.
+
+- The initial tank held 1,080 eighths, split 702 and 378. The spring had supplied 280. Horizon offered a backup. All 27 files in the ZIP matched the originals, excluding the session lock. After opening in alpha.60, the tank held 1,124 eighths and the spring counter read 324. The extra 44 are accounted for.
+- The survey found a waterfall with 247 eighths, 38 moving cells, 11 falling cells and one possible supply. The test adopted the flow on the copy, restarted and released the supply. A protected fountain stayed intact. After re-enabling, 42 more eighths from the spring raised the active region from 413 to 455.
+- **Stock Horizon gave no warning and made no new backup when it opened the disabled copy without the mod.** The gate remained intact. The ordinary stream occupied 50 cells again. Equal cell counts alone do not establish an identical flow pattern.
+- A separate restore used the original game and mod. The old tank then held 1,132 eighths with 332 supplied. The fountain and 50-cell stream returned. The original stopped save and disabled copy both retained their hashes.
+
+Keep the whole stopped world and its original versions. These checks do not establish safe in-place conversion of an arbitrary existing stream.
