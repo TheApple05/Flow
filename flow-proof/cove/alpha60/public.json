@@ -1,0 +1,16 @@
+{
+  "source": "a085c3f2ae15c86c335a9d68432fbf14b2aeabfd",
+  "version": "0.2.0-alpha.60",
+  "sha256": {
+    "BUILD.json": "52a0bd1c44ba0f6bc822bf52fdbbea0694d005a0470ff0b86dfbeba5eb4c61d6",
+    "CascadeCove.zip": "823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196",
+    "FLOW-GUIDE.md": "3ff022252a8e121b6bae7a06386737057d1d6711ab2af55ee0e684a85e94a388",
+    "FLOW-ROADMAP.md": "0235d7efa4820786e523a5ba99460405f64d05e9cd6939e3ac4ac7342fd38d70",
+    "FLOW-SHOWCASE.md": "9b8ba7df9a9dd675467c749d84436acfb30c746ce62de5fd89495d8e7cf57a88",
+    "Flow-source.zip": "2d12f1b629291e0b7943222e5174c8d82b8e4f2bc8e44cc99adeb7ccb6b5a35f",
+    "Flow-Visuals.zip": "f83f9a4aa0f91845006a60d9f018c6906ffb10efa80ca04e2a3f23a281ce0d23",
+    "Flow.hmod": "2138732cf4f47c4ef4ef7747981db3960c276680aa1310d4034112d0bd23e3bc"
+  },
+  "source_files": 926,
+  "gameplay_files": 84
+}

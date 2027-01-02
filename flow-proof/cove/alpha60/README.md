@@ -144,6 +144,14 @@ A [separate native client](standalone-visuals.json) joined an unmodified Horizon
 
 **Visual gap.** Smooth and Realistic are hard to tell apart in this calm elevated tank. The side looks like tinted glass. The guest package changes local rendering and carries none of the server’s shore physics. Judge ordinary streams and lakes separately from the detailed simulation at the Cove.
 
+## Installing the public download
+
+Downloaded [all nine prerelease files](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.60) without signing in to GitHub. [The checks](public.json) matched all eight entries in `SHA256SUMS.txt`, 926 files in the source snapshot and 84 gameplay files. The tag points to [`a085c3f`](https://github.com/TheApple05/Flow/commit/a085c3f2ae15c86c335a9d68432fbf14b2aeabfd). The gameplay tree is the same as [`82ff694`](https://github.com/TheApple05/Flow/commit/82ff694fb99452ed997e6f42abaecc70d7eef2d6).
+
+With an empty launcher folder and native build cache, the official 0.2.178 launcher listed and downloaded `nightly-2027-01-01-0632bb9`. Minecraft preparation stopped at a version manifest with no local game jar. This run reused previously prepared Minecraft 26.4.1 resources from stock Horizon. The game manifest, asset index and resource manifest matched. A fresh sign-in and purchase check remain untested.
+
+The launcher compiled the downloaded `Flow.hmod` for the new **PublicFlow** instance and exported a dedicated server. Both [fresh manifests](cold-install.json) selected only Flow 0.2.0-alpha.60 and matched the [earlier install](install.json). [The earlier DLLs](libraries.json) have different hashes. Verify the public package and installed source digest. These native builds have no byte-for-byte reproducibility claim.
+
 ## Limits of this checkpoint
 
 These are in-game checks on one Windows x64 PC. The dedicated clients, server and separate LAN test all ran locally. This build has no matched uncapped timing result, external multiplayer proof or claim of parity with stock. The [earlier measured losses](../timings/river/README.md) are a reason to expect a cost. Use a disposable world. Changes to an existing stream can outlast the mod. [Installation and recovery](../../../FLOW-GUIDE.md) · [Remaining work](../../../FLOW-ROADMAP.md#delivery-plan).

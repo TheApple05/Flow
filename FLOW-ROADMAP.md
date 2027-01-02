@@ -12,7 +12,7 @@
 
 **Use a copy of your save.** [Alpha.60](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.60) is a standalone native prerelease. It uses the stock Windows launcher on 26.4.1 nightly `0632bb9`. The [Horizon ledger](flow-proof/cove/upstream.md) separates upstream development, the mod SDK and the runtime actually tested.
 
-**[Alpha.60 verification](flow-proof/cove/alpha60/README.md)** · The [pinned source](https://github.com/TheApple05/Flow/tree/82ff694fb99452ed997e6f42abaecc70d7eef2d6/flow) passed [326 regular SDK tests](flow-proof/cove/alpha60/tests.txt). Each gameplay result below identifies its own build.
+**[Alpha.60 verification](flow-proof/cove/alpha60/README.md)** · The [pinned source](https://github.com/TheApple05/Flow/tree/82ff694fb99452ed997e6f42abaecc70d7eef2d6/flow) passed [326 regular SDK tests](flow-proof/cove/alpha60/tests.txt). The [public download](flow-proof/cove/alpha60/README.md#installing-the-public-download) built a fresh client and server with the same installed source digest. Each gameplay result below identifies its own build.
 
 | Work | What ran | What needs proving |
 | --- | --- | --- |
