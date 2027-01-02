@@ -4,6 +4,12 @@ use mod_api::*;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 const ID: &str = "flow:block/transmission";
+// Stock 26.4.1 already uses a 64 px array. Keep the same 16 coverage
+// columns, aligned to groups of four for packs with a smaller budget.
+const SIDE: usize = 64;
+const STRIDE: usize = 1 + SIDE * 4;
+const RIM: usize = 16;
+const JOIN: usize = 49;
 static PRESENT: AtomicBool = AtomicBool::new(false);
 static CLEAR: AtomicBool = AtomicBool::new(true);
 
@@ -50,7 +56,7 @@ impl Sheet {
         }
     }
 
-    // The second half of the same atlas contains a side-on view. The
+    // The lower rows of the same sprite contain a side-on view. The
     // light rim belongs only to the free surface. A deep column must
     // never repeat that rim on every block or at a section boundary.
     pub(super) fn wall(
@@ -66,9 +72,9 @@ impl Sheet {
             return (id, uv, tint);
         }
         let u = ((((tint >> 24) + 8) / 17) as f32 + 0.5) / 16.;
-        let head = if top { 8.5 } else { 13.5 };
-        let toe = if foot { 15.5 } else { 13.5 };
-        let uv = [head, toe, toe, head].map(|row| [u, row / 16.]);
+        let head = if top { RIM } else { JOIN };
+        let toe = if foot { SIDE - 1 } else { JOIN };
+        let uv = [head, toe, toe, head].map(|row| [u, (row as f32 + 0.5) / SIDE as f32]);
         // The atlas carries the absorption colour. Keep a contribution
         // from the biome and let perpendicular facets catch different sky.
         let exposure = if positions[0][0] == positions[3][0] {
@@ -102,7 +108,7 @@ impl Sheet {
                     let x = origin[0] + x.round() as i32;
                     let z = origin[2] + z.round() as i32;
                     let s = field(x, z);
-                    [u, (4.0 + 7.0 * s * (a as f32 / 255.)) / 16.]
+                    [u, (4.0 + 7.0 * s * (a as f32 / 255.)) / 32.]
                 });
                 (ID, uv)
             }
@@ -139,43 +145,53 @@ fn chunk(png: &mut Vec<u8>, kind: &[u8; 4], payload: &[u8]) {
     png.extend_from_slice(&(!crc).to_be_bytes());
 }
 
+// A short scattering path at the air interface, then a much longer
+// transition toward the colour of the shaded column. The last span
+// darkens only where the column actually touches its bed.
+fn side_light(row: usize) -> [u8; 4] {
+    let d = (row - RIM) as f32 / (JOIN - RIM) as f32;
+    let rim = (-11. * d).exp();
+    let body = d.min(1.);
+    let base = row.saturating_sub(JOIN) as f32 / (SIDE - 1 - JOIN) as f32;
+    let mix = |head: f32, shallow: f32, deep: f32, bed: f32| {
+        let water = shallow + (deep - shallow) * body + (bed - deep) * base;
+        (water + (head - water) * rim).round() as u8
+    };
+    [
+        mix(204., 69., 18., 9.),
+        mix(252., 232., 137., 81.),
+        mix(247., 226., 164., 110.),
+        mix(247., 164., 239., 255.),
+    ]
+}
+
 // A single stored zlib block avoids a native PNG dependency in the mod.
-// This 16×16 lookup table is created only at load and on pack reload.
+// This table is created only at load and on pack reload.
 fn palette() -> Vec<u8> {
     let mut png = b"\x89PNG\r\n\x1a\n".to_vec();
     chunk(
         &mut png,
         b"IHDR",
-        &[0, 0, 0, 16, 0, 0, 0, 16, 8, 6, 0, 0, 0],
+        &[0, 0, 0, SIDE as u8, 0, 0, 0, SIDE as u8, 8, 6, 0, 0, 0],
     );
-    let len = 16_u16 * (1 + 16 * 4);
+    let len = u16::try_from(SIDE * STRIDE).unwrap();
     let mut data = Vec::with_capacity(11 + usize::from(len));
     data.extend([0x78, 0x01, 1]);
     data.extend(len.to_le_bytes());
     data.extend((!len).to_le_bytes());
-    // Texel centres 0..7 retain the original horizontal transmission
-    // range. Below them the air interface scatters white, longer paths
-    // lose red first, and the foot gets less light from the open sky.
-    let wall = [
-        [218, 255, 249, 255],
-        [95, 227, 222, 196],
-        [51, 208, 211, 179],
-        [31, 185, 197, 189],
-        [22, 162, 182, 214],
-        [18, 137, 164, 239],
-        [13, 113, 142, 247],
-        [9, 81, 110, 255],
-    ];
-    for row in 0..16_u8 {
+    for row in 0..SIDE {
         data.push(0);
-        for x in 0..16_u8 {
-            if row < 8 {
-                let light = 210 + row * 45 / 7;
-                data.extend([light, light, light, x * 17]);
-            } else {
-                let [r, g, b, a] = wall[usize::from(row - 8)];
-                data.extend([r, g, b, ((u16::from(x) * u16::from(a) + 7) / 15) as u8]);
-            }
+        let [r, g, b, a] = if row < RIM {
+            // Widen before multiplying. The last two bins used to wrap
+            // to a dark line instead of approaching white in release mode.
+            let light = 210 + ((row / 2) * 45 / 7) as u8;
+            [light, light, light, 255]
+        } else {
+            side_light(row)
+        };
+        for x in 0..SIDE {
+            let coverage = x * 16 / SIDE;
+            data.extend([r, g, b, ((coverage * usize::from(a) + 7) / 15) as u8]);
         }
     }
     let (mut a, mut b) = (1u32, 0u32);
@@ -196,16 +212,19 @@ mod tests {
     #[test]
     fn shallow_depths_reveal_the_bed_and_deep_columns_absorb_more_light() {
         let png = palette();
-        assert!(png.len() < 1200);
+        assert!(png.len() < 17 * 1024);
+        let tints: Vec<_> = (0..RIM).map(|y| png[49 + STRIDE * y]).collect();
+        assert!(tints.is_sorted());
+        assert_eq!(tints.last(), Some(&255));
         let mut last = 0;
         for depth in 1..=8 {
             let tint = super::super::tint(0x3f76e4, depth, false);
             let (id, uv) = Sheet::Pack.sample(tint, [[0.; 3]; 4], [0, 0, 0]);
             assert_eq!(id, ID);
-            let [u, v] = uv[0].map(|s| (s * 16.) as usize);
+            let [u, v] = uv[0].map(|s| (s * SIDE as f32) as usize);
             // 8 byte signature, 25 IHDR, 8 IDAT prefix, 7 zlib prefix,
             // one filter byte per scanline followed by RGBA.
-            let coverage = png[48 + 65 * v + 1 + 4 * u + 3];
+            let coverage = png[48 + STRIDE * v + 1 + 4 * u + 3];
             assert!(coverage > last && coverage < 240);
             assert!(i32::from(coverage).abs_diff((tint >> 24) as i32) <= 8);
             last = coverage;
@@ -219,7 +238,8 @@ mod tests {
             let (id, uv, _) = Sheet::Pack.wall(tint, quad, [0; 3], surface, foot);
             assert_eq!(id, ID);
             uv.map(|[u, v]| {
-                let offset = 49 + 65 * (v * 16.) as usize + 4 * (u * 16.) as usize;
+                let offset =
+                    49 + STRIDE * (v * SIDE as f32) as usize + 4 * (u * SIDE as f32) as usize;
                 <[u8; 4]>::try_from(&png[offset..offset + 4]).unwrap()
             })
         };
@@ -233,6 +253,31 @@ mod tests {
         assert!(bottom[1][1] < middle[0][1]);
         let film = pixels(super::super::film_tint(tint, 0.11), true, true);
         assert!(film.iter().all(|p| p[3] < head[0][3] / 2));
+    }
+
+    #[test]
+    fn the_exposed_face_keeps_a_continuous_ramp_below_the_sunlit_edge() {
+        let quad = [[0., 1., 0.], [0., 0., 0.], [1., 0., 0.], [1., 1., 0.]];
+        let (_, uv, _) = Sheet::Pack.wall(148 << 24, quad, [0; 3], true, false);
+        let png = palette();
+        let mut last = None;
+        let mut changes = 0;
+        // Same 46 pixel high free face as the unmodified-host tank view.
+        for y in 0..46 {
+            let [u, v] = uv[0];
+            let v = v + (uv[1][1] - v) * ((y as f32 + 0.5) / 46.);
+            let start = 49 + STRIDE * (v * SIDE as f32) as usize + 4 * (u * SIDE as f32) as usize;
+            let green = png[start + 1];
+            if let Some(previous) = last {
+                assert!(green <= previous);
+                if y > 6 {
+                    assert!(previous - green <= 5);
+                }
+                changes += usize::from(green < previous);
+            }
+            last = Some(green);
+        }
+        assert!(changes >= 30);
     }
 
     #[test]

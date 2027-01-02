@@ -2,6 +2,7 @@
 pub(crate) mod controls;
 pub(crate) mod drift;
 mod inland;
+mod lake;
 pub(crate) mod lens;
 pub(crate) mod visibility;
 use visibility::Frustum;
@@ -197,8 +198,10 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
         [_, s] if s == "terrain" => {
             let [inland, simple] = client.scene.submitted;
             let [wet, matched, open] = client.scene.falls.validated;
+            let lake_tiles = client.scene.banks.lake.count();
+            let mirror = u8::from(client.scene.banks.lake.submitted);
             return format!(
-                "{} inland={inland} simple={simple} beads={} exits={} line={} falling={} fall_near={} fall_faces={} spill_faces={} surface_pipeline={} fall_water={wet} fall_kind={matched} fall_open={open}",
+                "{} inland={inland} simple={simple} beads={} exits={} line={} falling={} fall_near={} fall_faces={} spill_faces={} surface_pipeline={} fall_water={wet} fall_kind={matched} fall_open={open} lake_tiles={lake_tiles} mirror={mirror}",
                 crate::terrain::report(),
                 client.scene.lens.visible,
                 client.scene.lens.exits,
@@ -930,6 +933,7 @@ impl WaterScene {
         }
         if detailed {
             self.banks.scan(host, origin, side, &columns, &next);
+            self.banks.lake.select(&next, side, self.shore, origin);
         } else {
             self.banks.clear();
         }
@@ -1276,6 +1280,10 @@ pub fn tick(host: &mut dyn ClientHost) {
         || origin[1].abs_diff(scene.origin[1]) > 1
     {
         scene.scan(host, level, origin, radius, detailed);
+    }
+    if detailed && scene.banks.detailed() && !scene.patches.is_empty() {
+        let center = scene.origin.map(|v| (v + radius) >> 4);
+        scene.banks.lake.tick(host, level, center);
     }
     if options.enabled("optics") && check_falls {
         scene.falls.refresh(
@@ -2094,6 +2102,7 @@ fn draw(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     let mut watch = crate::profile::Watch::new();
     scene.submitted = [0; 2];
     scene.falls.submitted = 0;
+    scene.banks.lake.submitted = false;
     scene.waterline_tiles = 0;
     if scene.style == 0 {
         return;
@@ -2169,7 +2178,7 @@ fn draw_water(
         && !scene.patches.is_empty()
     {
         scene.sheets((scene.clock as f64 + f64::from(partial)) * 0.05, partial);
-        if !scene.highlights.is_empty() {
+        if !scene.highlights.is_empty() || scene.banks.lake.count() > 0 {
             let count = free.min(scene.highlights.len());
             let sky = [
                 scene.sun,
@@ -2185,13 +2194,20 @@ fn draw_water(
             let enhanced = inland
                 .filter(|_| scene.options.enabled("optics"))
                 .and_then(|new| scene.banks.prepare(e, new, scene.origin, scene.side, sky));
-            let batch = &scene.highlights[..count];
-            if enhanced.is_some_and(|new| e.draw.pipeline_quads(new, batch).is_ok()) {
-                scene.submitted[0] = count;
-            } else if e.draw.pipeline_quads(handle, batch).is_ok() {
-                scene.submitted[1] = count;
+            if count > 0 {
+                let batch = &scene.highlights[..count];
+                if enhanced.is_some_and(|new| e.draw.pipeline_quads(new, batch).is_ok()) {
+                    scene.submitted[0] = count;
+                } else if e.draw.pipeline_quads(handle, batch).is_ok() {
+                    scene.submitted[1] = count;
+                }
+                scene.draw_drift(e, drift_pipeline, partial);
             }
-            scene.draw_drift(e, drift_pipeline, partial);
+            if let Some(new) = enhanced
+                && (count == 0 || scene.submitted[0] == count)
+            {
+                scene.banks.lake.draw(e, new, scene.origin, scene.style);
+            }
         }
     }
 }

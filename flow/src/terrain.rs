@@ -10,14 +10,43 @@ pub(crate) mod material;
 static ACTIVE: AtomicBool = AtomicBool::new(false);
 static AREA: Mutex<Option<Area>> = Mutex::new(None);
 static KEYS: OnceLock<Keys> = OnceLock::new();
-// Section workers have no property registry. Resolve the eight exact
-// water states on the main thread, in the same registry as the client.
-static FALLING: OnceLock<[BlockState; 8]> = OnceLock::new();
+// Resolve the level property once on the main thread. Section workers
+// and the live spill overlay must use the same registry and height.
+static WATER_LEVELS: OnceLock<[BlockState; 16]> = OnceLock::new();
 
 fn falling(state: BlockState, fluid: impl FnOnce() -> bool) -> bool {
-    FALLING
+    WATER_LEVELS
         .get()
-        .map_or_else(fluid, |keys| keys.contains(&state))
+        .map_or_else(fluid, |keys| keys[8..].contains(&state))
+}
+
+pub(crate) fn source_water() -> Option<BlockState> {
+    WATER_LEVELS.get().map(|states| states[0])
+}
+
+fn level_height(level: usize) -> f32 {
+    if level >= 8 {
+        1.
+    } else {
+        (8 - level) as f32 / 9.
+    }
+}
+
+fn exposed_height(state: BlockState, fluid: impl FnOnce() -> Option<FluidState>) -> Option<f32> {
+    if let Some(n) = WATER_LEVELS
+        .get()
+        .and_then(|keys| keys.iter().position(|s| *s == state))
+    {
+        return Some(level_height(n));
+    }
+    // Plants, bubble columns and hosts without the vanilla level table
+    // retain their own fluid state. A missing value cannot start a fall.
+    let f = fluid()?;
+    if f.falling {
+        Some(1.)
+    } else {
+        (f.amount > 0).then_some(f32::from(f.amount.min(8)) / 9.)
+    }
 }
 static WINDOWS: OnceLock<std::collections::HashSet<BlockKey>> = OnceLock::new();
 
@@ -87,7 +116,7 @@ pub fn report() -> String {
             m.reopened,
             u8::from(material::active()),
             m.falls.sections(),
-            u8::from(FALLING.get().is_some()),
+            u8::from(WATER_LEVELS.get().is_some()),
         ),
         Err(_) => "Flow terrain index unavailable".into(),
     }
@@ -500,12 +529,12 @@ pub fn unload() {
 }
 pub fn sync(host: &mut dyn ClientHost, enabled: bool, clear: bool, next: Option<Area>) {
     let enabled = enabled && KEYS.get().is_some();
-    if enabled && FALLING.get().is_none() {
-        let states: Option<Vec<_>> = (8..=15)
+    if enabled && WATER_LEVELS.get().is_none() {
+        let states: Option<Vec<_>> = (0..=15)
             .map(|i| host.block_state_id(&format!("minecraft:water[level={i}]")))
             .collect();
         if let Some(keys) = states.and_then(|v| v.try_into().ok()) {
-            let _ = FALLING.set(keys);
+            let _ = WATER_LEVELS.set(keys);
         }
     }
     let previous = if let Ok(mut area) = AREA.lock() {
@@ -587,13 +616,7 @@ impl Window<BlockState> {
             self.heights[at] = if keys.wet(self.state(level, [x, y + 1, z]).block()) {
                 1.
             } else {
-                level.fluid_state(p).map_or(0.89, |f| {
-                    if f.falling {
-                        1.
-                    } else {
-                        f32::from(f.amount) / 9.
-                    }
-                })
+                exposed_height(self.state(level, p), || level.fluid_state(p)).unwrap_or(0.89)
             };
         }
         self.heights[at]

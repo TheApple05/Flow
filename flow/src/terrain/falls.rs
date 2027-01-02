@@ -121,21 +121,17 @@ fn spill_cap(
     level: LevelRef,
     keys: super::Keys,
     p: Pos,
+    state: BlockState,
     sides: u8,
 ) -> Option<[f32; 4]> {
-    let height = |q: Pos| {
+    let height = |q: Pos, state| {
         let [x, y, z] = q;
         if keys.wet(level.block_state(host, [x, y + 1, z])?.block()) {
             return Some(1.);
         }
-        let f = level.fluid_state(host, q)?;
-        if f.falling {
-            Some(1.)
-        } else {
-            (f.amount > 0).then_some(f64::from(f.amount.min(8)) / 9.)
-        }
+        super::exposed_height(state, || level.fluid_state(host, q)).map(f64::from)
     };
-    let own = height(p)?;
+    let own = height(p, state)?;
     if own >= 1. {
         return Some([1.; 4]);
     }
@@ -149,14 +145,14 @@ fn spill_cap(
         edge.water(own);
         for [i, j] in [[dx, 0], [0, dz], [dx, dz]] {
             let q = [x + i, y, z + j];
-            let Some(b) = level.block_state(host, q).map(|s| s.block()) else {
+            let Some(block) = level.block_state(host, q) else {
                 continue;
             };
-            if keys.wet(b) {
-                if let Some(h) = height(q) {
+            if keys.wet(block.block()) {
+                if let Some(h) = height(q, block) {
                     edge.water(h);
                 }
-            } else if keys.air.contains(&b)
+            } else if keys.air.contains(&block.block())
                 && let Some(under) = level.block_state(host, [x + i, y - 1, z + j])
                 && !keys.wet(under.block())
                 && !keys.air.contains(&under.block())
@@ -299,7 +295,7 @@ impl Falls {
             }
             open += 1;
             if s.units != 0 {
-                let Some(cap) = spill_cap(host, level, *keys, s.p, s.sides) else {
+                let Some(cap) = spill_cap(host, level, *keys, s.p, state, s.sides) else {
                     return false;
                 };
                 s.cap = cap;

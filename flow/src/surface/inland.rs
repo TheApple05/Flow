@@ -1,13 +1,14 @@
 //! Local banks, riverbeds and overhanging trees sampled from the loaded world.
 //! Keep these presentation samples separate from server-owned water.
-use super::{MAX_RADIUS, Water};
+use super::{MAX_RADIUS, Water, lake};
 use mod_api::*;
 use std::collections::HashMap;
 
 const ID: &str = "flow:inland";
 const WIDTH: usize = (2 * MAX_RADIUS + 1) as usize;
-const HEADER: usize = 2;
-const SIZE: u32 = (16 * (HEADER + 2 * WIDTH * WIDTH)) as u32;
+const HEADER: usize = 2 + lake::DIRECTORY;
+pub(super) const FIRST_TILE: usize = HEADER + 2 * WIDTH * WIDTH;
+const SIZE: u32 = (16 * (FIRST_TILE + lake::CAPACITY)) as u32;
 
 pub(super) fn register(e: &mut RegisterRenderPipelinesEvent<'_>) {
     let id = Identifier::parse(ID).unwrap();
@@ -33,6 +34,7 @@ pub(super) fn resolve(h: &dyn ClientHost) -> Option<RenderPipelineRef> {
 
 #[derive(Default)]
 pub(super) struct Field {
+    pub(super) lake: lake::Lake,
     data: Vec<u8>,
     staging: Vec<u8>,
     foliage: Vec<(i32, i32)>,
@@ -44,7 +46,14 @@ pub(super) struct Field {
 fn color([r, g, b]: [u8; 3]) -> f32 {
     u32::from_be_bytes([0, r, g, b]) as f32
 }
-fn write(bytes: &mut Vec<u8>, value: [f32; 4]) {
+pub(super) fn map_color(states: &BlockStates<'_>, b: BlockState) -> f32 {
+    states
+        .map_color(b)
+        .and_then(|i| states.map_color_rgba((i << 2) | 2))
+        .filter(|v| v[3] > 0)
+        .map_or(color([97, 103, 95]), |[r, g, b, _]| color([r, g, b]))
+}
+pub(super) fn write(bytes: &mut Vec<u8>, value: [f32; 4]) {
     for v in value {
         bytes.extend_from_slice(&v.to_le_bytes());
     }
@@ -145,6 +154,7 @@ impl Field {
         !self.data.is_empty()
     }
     pub(super) fn clear(&mut self) {
+        self.lake.reset();
         self.data.clear();
         self.sites.clear();
         self.dirty = false;
@@ -180,15 +190,7 @@ impl Field {
             .unwrap_or_default();
         let states = host.block_states();
         let mut palette = HashMap::new();
-        let mut rgb = |b: BlockState| {
-            *palette.entry(b).or_insert_with(|| {
-                states
-                    .map_color(b)
-                    .and_then(|i| states.map_color_rgba((i << 2) | 2))
-                    .filter(|v| v[3] > 0)
-                    .map_or(color([97, 103, 95]), |[r, g, b, _]| color([r, g, b]))
-            })
-        };
+        let mut rgb = |b: BlockState| *palette.entry(b).or_insert_with(|| map_color(&states, b));
         self.sites.clear();
         self.sites.reserve(columns.len());
         let mut foliage = HashMap::new();
@@ -267,6 +269,7 @@ impl Field {
             ],
         );
         write(&mut self.header, sky);
+        self.lake.prepare(e, handle, &mut self.header, origin)?;
         if self.dirty {
             e.draw
                 .write_pipeline_buffer(handle, 0, (HEADER * 16) as u32, &self.data)
@@ -279,6 +282,7 @@ impl Field {
         Some(handle)
     }
     pub(super) fn invalidate(&mut self) {
+        self.lake.invalidate();
         self.dirty = true;
     }
 }
@@ -324,6 +328,10 @@ mod tests {
         assert_eq!(tree, [75., crown[1], 2.875, 0.25]);
         assert_eq!(bank(ground, None, None)[0], ground);
         assert_eq!(bank(ground, None, None)[1][2], 0.);
-        assert_eq!(SIZE as usize, 32 + WIDTH * WIDTH * 32);
+        assert_eq!(HEADER, 24); // The start of the detailed bank data in inland.wgsl.
+        assert_eq!(
+            SIZE as usize,
+            16 * (HEADER + 2 * WIDTH * WIDTH + lake::CAPACITY)
+        );
     }
 }
