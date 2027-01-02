@@ -1,0 +1,24 @@
+[
+  {
+    "target": "client",
+    "profile": "optimized",
+    "rust": "1.99.1",
+    "source": "99a8f31b2b5c63d818a1b64ba7409b4233d9329035295b442692937861405f47",
+    "route": "prebuilt-api",
+    "library": "mod_flow.dll",
+    "sha256": "339f2eac8775ec4d93593ee656ca459b4c5f8a3df05ba3a2c51171eabc6afa88",
+    "trial": false,
+    "left_out": []
+  },
+  {
+    "target": "server",
+    "profile": "optimized",
+    "rust": "1.99.1",
+    "source": "99a8f31b2b5c63d818a1b64ba7409b4233d9329035295b442692937861405f47",
+    "route": "prebuilt-api",
+    "library": "mod_flow.dll",
+    "sha256": "0e1344984c1de1ef3cdbd08147ff93d9beb7202ec431d3e2c6c4a2f2dae50b71",
+    "trial": false,
+    "left_out": []
+  }
+]
