@@ -82,3 +82,44 @@ Horizon exported 480 frames of one local game at 1,280 × 720, 24 frames per sec
 All eight shore readings balanced. The save held 13,883,192 units at step 1,094, including 89,620 in flight. The separate reservoir measured 4,488 units with the panel closed, open and reclosed. The downstream share grew from 0 to 457 and then 471. The boat moved 7.21 blocks along the downstream axis between the two position readings bracketing this shot. The dedicated run above used a different clock.
 
 All 480 frames decoded. Consecutive frames within each shot differed in brightness. The export rate gives no measure of gameplay FPS.
+
+## Timing Mirror Lake
+
+**One pass on the RTX 3090 missed the performance target.** Throughput with alpha.64 fell 28.88% below stock in clear weather and 18.77% below stock in rain. This is an uncapped offscreen view of a still camera at 960 × 540. The numbers describe this particular workload. They cannot predict the frame rate at a player's display resolution.
+
+[Four trials](lake/summary.jsonl) · [158,605 raw frames](lake/samples.jsonl.gz) · [Background transfer readings](lake/background.json) · [Timing code](https://github.com/TheApple05/Flow/blob/60028e902533be6d3a9aea918c1b898caaa17f73/tools/flow_perf.py)
+
+| [Alpha.61 before the timer](lake/baseline.png) | [Alpha.64 before the timer](lake/flow.png) |
+| --- | --- |
+| ![The far bank without its reflection](lake/baseline.png) | ![The bank reflected across the lake](lake/flow.png) |
+
+| Scene | Client | FPS | vs stock | 1% low | p99 ms | CPU µs | GPU µs | Tick p95 ms |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| Clear | [Stock](lake/stock.png) | 3591.5 | — | 863.3 | 0.714 | 239.8 | 108.5 | 1.5 |
+| Clear | [Alpha.64 disabled](lake/disabled.png) | 2867.5 | -20.16% | 541.4 | 0.952 | 307.2 | 108.6 | 2.3 |
+| Clear | [Alpha.64](lake/flow.png) | 2554.1 | -28.88% | 817.6 | 0.865 | 342.0 | 200.8 | 2.5 |
+| Clear | [Alpha.61](lake/baseline.png) | 2557.8 | -28.78% | 640.4 | 0.966 | 351.3 | 141.5 | 2.1 |
+| Rain | [Stock](lake/stock.png) | 2336.3 | — | 255.7 | 1.371 | 385.6 | 147.2 | 2.2 |
+| Rain | [Alpha.64 disabled](lake/disabled.png) | 2237.1 | -4.25% | 535.6 | 1.170 | 399.0 | 147.3 | 2.6 |
+| Rain | [Alpha.64](lake/flow.png) | 1897.8 | -18.77% | 451.3 | 1.429 | 477.3 | 228.3 | 3.1 |
+| Rain | [Alpha.61](lake/baseline.png) | 1781.9 | -23.73% | 181.3 | 2.553 | 514.7 | 179.1 | 3.0 |
+
+The linked setup images were taken in clear weather. CPU and GPU are engine means per frame. They overlap. The tick measurement covers the last 100 completed integrated server ticks in each window. No mode needed to reuse warm-up ticks. The 1% lows were especially variable. A single rotation cannot separate noise, launch order and build effects.
+
+In clear weather the disabled client took 348.7 µs per frame, compared with 278.4 µs for stock and 391.5 µs for active Flow. The disabled and stock GPU times were almost equal. To separate the native build cost from Flow callbacks, run the [empty mod](../timings/control/src/lib.rs) on this same launcher. The old empty-client measurement used a different runtime.
+
+The build with the reflected bank used more GPU time in both windows. From [alpha.61](https://github.com/TheApple05/Flow/tree/2bd9088f39036a6ffc09283912e41f6f12a790a2/flow) to alpha.64 GPU time rose 59.3 µs in clear weather and 49.2 µs in rain. These revisions also differ in the inland material and spill rendering. Their average FPS differed by −0.14% and +6.50% respectively. The CPU and GPU can work in parallel. This does not establish a speedup or a cost for any one shader operation.
+
+### Reproduce the lake pass
+
+Use a fresh copy of the public Cove for each client on stock Horizon `0632bb989214233e82dcd837950a521c15d97d02`. The test PC used Windows x64 build 19044, an i9-11900K, an RTX 3090 and NVIDIA 616.92. The test harness requested a two-logical-processor affinity mask. Rayon was set to two. The renderer used Vulkan Immediate, one sample, fixed resolution and no VSync. Each process used seven chunks and drew 189 terrain sections at setup.
+
+Use `tools/flow_perf.py` with the stock client, both native builds, the matching control executable and resources. Add `--showcase CascadeCove.zip --baseline PATH_TO_ALPHA61_CLIENT --lake --seconds 8 --raw --count 1`. The order was stock, alpha.64 with `/flow disable` and `/flowstyle off`, active alpha.64 and active alpha.61. The latter two used Smooth and Auto. The camera at (17, 201, −165) looked toward (1, 196, −138). After loading and 100 warm-up ticks, the harness took a screenshot, waited another 20 ticks and measured clear weather. It requested rain, waited 120 ticks and measured again. The summary includes startup and memory observations.
+
+All 81 tiles were available for alpha.64. The distant spring supplied all 486 steps during the checks on alpha.64 and all 485 on alpha.61. Both water budgets closed. From the project root, use the following to check the numerical series against the summaries.
+
+```sh
+python tools/flow_samples.py flow-proof/cove/alpha64/lake/summary.jsonl --read flow-proof/cove/alpha64/lake/samples.jsonl.gz
+```
+
+Five rotated trials per mode and device are required for [equivalence](../../../FLOW-ROADMAP.md#measurement-rules). This pass diagnoses which costs to investigate first.
