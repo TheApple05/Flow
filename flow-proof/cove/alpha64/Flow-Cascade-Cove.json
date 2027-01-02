@@ -1,0 +1,73 @@
+{
+  "source": "f21fe1795f9161b8de0e403f40080f901ed711f7",
+  "build": {
+    "horizon": "0632bb989214233e82dcd837950a521c15d97d02",
+    "flow": "0.2.0-alpha.64",
+    "source": "437ce7221b58e70c89b717e4275f4c99c2303e743ac1072650a297eb5f1bbcbf"
+  },
+  "world": "823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196",
+  "file": "Flow-Cascade-Cove.mp4",
+  "timeline": [
+    {
+      "shot": "lake-realistic",
+      "frames": 120,
+      "start": 0,
+      "light": "noon",
+      "steps": [
+        162,
+        272
+      ],
+      "exact_luma_repeats": 0,
+      "mean_delta": 0.4322
+    },
+    {
+      "shot": "dam-smooth",
+      "frames": 144,
+      "start": 120,
+      "light": "noon",
+      "steps": [
+        331,
+        619
+      ],
+      "exact_luma_repeats": 0,
+      "mean_delta": 0.5794
+    },
+    {
+      "shot": "crest-smooth",
+      "frames": 96,
+      "start": 264,
+      "light": "noon",
+      "steps": [
+        760,
+        849
+      ],
+      "exact_luma_repeats": 0,
+      "mean_delta": 3.9991
+    },
+    {
+      "shot": "channel-realistic",
+      "frames": 120,
+      "start": 360,
+      "light": "sunset",
+      "steps": [
+        977,
+        1088
+      ],
+      "exact_luma_repeats": 0,
+      "mean_delta": 2.9475
+    }
+  ],
+  "stream": {
+    "codec_name": "h264",
+    "codec_type": "video",
+    "width": 1280,
+    "height": 720,
+    "pix_fmt": "yuv420p",
+    "r_frame_rate": "24/1",
+    "duration": "20.000000",
+    "nb_frames": "480",
+    "tags": {}
+  },
+  "bytes": 12162953,
+  "sha256": "145c549055e1f5fd36c0b269fdd026ff5ee7906efff20c27b6f2e808e40ada97"
+}

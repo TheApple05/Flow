@@ -65,3 +65,20 @@ All five Smooth returns preserved submitted geometry counts. The spring advanced
 The square of bright foam visible on [alpha.63](../alpha63/sluice-3-near.png) did not appear in either frame. Across 86 × 71 pixels starting at (402, 319) and (397, 256), the counts with all three RGB channels at least 200 were 1,019 and 249 on alpha.62, 0 and 464 on alpha.63 and 0 and 0 here. Water was advancing while the cameras sampled. This only describes those frames. Some exposed faces still look like straight panes of glass, and the lower pool has a repeating pattern.
 
 The [boat at the far bank](sluice-4-far.png) moved 7.8125 blocks downstream. The two clients left and rejoined. On server restart, the boat was at the same x and z as the reconnect, within a millionth of a block vertically. The shore had taken 143 distant steps. Its balance error was zero both on reconnect and after restart, with 14,072,244 units stored at step 2,724. This test used an unoccupied chest boat. The rider and recovery checks are separate.
+
+## Four live shots
+
+[Watch the 20-second clip](https://github.com/TheApple05/Flow/raw/refs/heads/develop/river-life/flow-proof/cove/alpha64/Flow-Cascade-Cove.mp4) · [Camera and simulation data](film.json) · [Decode and checksum](Flow-Cascade-Cove.json) · [Background transfer readings](film-background.json)
+
+Horizon exported 480 frames of one local game at 1,280 × 720, 24 frames per second. The shots use High quality, clear weather, caustics on and seven chunks. The silent H.264 file plays them in order. The cuts omit the travel and setup between cameras. Only the exported frames are timed in the clip. The step numbers in the log include work outside the recording, especially at the gate.
+
+| Time | What to watch |
+| --- | --- |
+| 0–5 s | Realistic at Mirror Lake. Wind breaks up the reflected cliff. All 81 tiles were present. The end of the pier reflects too much turquoise. |
+| 5–11 s | Smooth at the dam. The panel opens after 24 frames of this shot. The flow picks up an empty chest boat. Look for the straight lip and the fine lines near the bottom of the falling sheet. |
+| 11–15 s | Smooth at the inlet. Look through the near wave at the bed and watch the far crests catch the light. Regular bands still cross the foreground. |
+| 15–20 s | Realistic at the lower fall. In the last light the curtain is dark and angular around the gaps. |
+
+All eight shore readings balanced. The save held 13,883,192 units at step 1,094, including 89,620 in flight. The separate reservoir measured 4,488 units with the panel closed, open and reclosed. The downstream share grew from 0 to 457 and then 471. The boat moved 7.21 blocks along the downstream axis between the two position readings bracketing this shot. The dedicated run above used a different clock.
+
+All 480 frames decoded. Consecutive frames within each shot differed in brightness. The export rate gives no measure of gameplay FPS.
