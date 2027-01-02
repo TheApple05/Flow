@@ -142,6 +142,55 @@ def study(c, output, result):
     require(not changed, f"changed geometry after returning to Smooth: {changed}")
 
 
+def inland(c, output, result):
+    """Revisit the travel cameras after loading. Keep the water fixed per site."""
+    from flow_boats import observer
+    from flow_cove_sites import SITE_VIEWS
+
+    sites = result["inland"] = {}
+    for place in ("lake", "creek", "lagoon"):
+        position, target = SITE_VIEWS[place]
+        c.command("flow show " + place)
+        c.call("wait", 15)
+        c.call("wait-for", "loaded", "--timeout", 60)
+        c.command("time set noon")
+        c.call("wait", 64)
+        state = c.call("state")
+        require(state["player"]["block_pos"] == list(position), f"missed {place}")
+        require(state["gamemode"] == "spectator", f"expected spectator at {place}")
+        site = sites[place] = dict(position=position, target=target, frames=[])
+        c.command("tick freeze")
+        try:
+            c.call("wait", 12)
+            before = site["water"] = status(c, travelling=True)
+            for style, quality in (("smooth", "auto"), ("smooth", "high"), ("realistic", "high")):
+                c.command("flowstyle " + style)
+                c.command("flowstyle quality " + quality)
+                c.call("wait", 16)
+                marker = c.call("events", "--limit", 1)["last"]
+                actual = settings(c)
+                require(actual == (style, quality, True), f"{place} settings {actual}")
+                lines = c.call("events", "--since", marker)["events"]
+                line = " ".join(e["text"] for e in lines if e["event"] == "chat")
+                radius = re.search(r"\((\d+) block radius\)", line)
+                require(radius, f"missing radius at {place}")
+                terrain = observer(c, "flowstyle terrain", "inland=")
+                name = f"{place}-{style}-{quality}.png"
+                c.call("screenshot", output / name)
+                site["frames"].append(dict(file=name, settings=actual, radius=int(radius[1]),
+                                           terrain=terrain))
+            after = status(c, travelling=True)
+            require(all(before[k] == after[k] for k in ("step", "stored", "feed", "in", "out")),
+                    f"water changed at {place}")
+        finally:
+            c.command("tick unfreeze")
+            c.command("flowstyle reset")
+    c.command("flow show cove")
+    c.call("wait-for", "loaded", "--timeout", 60)
+    c.call("wait", 48)
+    result["inland_return"] = status(c)
+
+
 def split(c, output, result):
     """Intercept part of the feed in a disposable copy of Cascade Cove."""
     for command in ("gamemode spectator @s", "weather clear 12000", "time set noon",
@@ -479,9 +528,12 @@ def main():
     test.add_argument("--offshore", action="store_true", help="interrupt incident waves in a disposable save")
     test.add_argument("--split", action="store_true", help="intercept half a fall on a shelf")
     test.add_argument("--study", action="store_true", help="five close comparisons and a strict return check")
+    p.add_argument("--inland", action="store_true", help="include the lake, creek and lagoon after --study")
     p.add_argument("--transect", action="store_true", help="check both faces of a held swell")
     p.add_argument("--window-particles", action="store_true", help="follow the live submerged window before and after changing particle density")
     a = p.parse_args()
+    if a.inland and not a.study:
+        p.error("--inland needs --study")
     if a.window_particles and not a.offshore:
         p.error("--window-particles needs --offshore")
     if a.transect and not a.offshore:
@@ -500,6 +552,8 @@ def main():
                     split(c, a.output, result)
                 elif a.study:
                     study(c, a.output, result)
+                    if a.inland:
+                        inland(c, a.output, result)
                 elif a.offshore:
                     offshore(c, a.output, result)
                     if a.transect:
