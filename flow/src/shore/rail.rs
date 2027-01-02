@@ -76,8 +76,13 @@ impl Rails {
         } else {
             water
         };
+        // Six ninths support a resting keel only 0.30 above the block.
+        // The rail can then admit seven, but the normal one-eighth
+        // tolerance would leave it stranded at six indefinitely.
+        let rise = self.limit[i] < RELEASED && old < next && next <= cap;
         (next != old
             && ((next - old).abs() >= 2
+                || rise
                 || c.mass == 0
                 || old == bed
                 || old > cap
@@ -126,6 +131,47 @@ mod tests {
         assert_eq!(r.target(edge, &crest, 0), Some(1));
         r.settled(edge);
         assert_eq!(r.target(edge, &water(2), 1), None);
+    }
+
+    #[test]
+    fn a_driver_can_rise_from_the_six_eighths_recorded_at_the_landing() {
+        // The nine liquid masses in the stopped alpha.53 world. The
+        // surface the driver received had six ninths in every top block.
+        let mut rails = Rails::default();
+        let x = 16.54089;
+        let z = 23.59112;
+        let cells = [
+            12381, 12410, 12108, 12572, 13357, 12589, 12573, 16834, 16473,
+        ];
+        // Begin at the recorded seat, then check the next equilibrium
+        // on a 7/9 surface. Never expose liquid above the available mass.
+        let mut old = [-2; 9];
+        for y in [-0.70142, -0.58785] {
+            rails.begin();
+            rails.cover(
+                [x - 0.6875, y, z - 0.6875],
+                [x + 0.6875, y + 0.5625, z + 0.6875],
+            );
+            assert_eq!(rails.priority.len(), 9);
+            for (j, mass) in cells.into_iter().enumerate() {
+                let i = (22 + j / 3) * W + 15 + j % 3;
+                let c = Column {
+                    bed: if j < 7 { -3 } else { -4 },
+                    mass,
+                    ..Column::default()
+                };
+                let new = rails.target(i, &c, old[j]).unwrap_or(old[j]);
+                let available = c.bed * 8 + mass / (UNIT / 8);
+                assert_eq!(new, (old[j] + 1).min(available));
+                old[j] = new;
+            }
+        }
+        assert_eq!(old, [0, 0, -1, 0, 0, 0, 0, 0, 0]);
+        // Keep the one-level tolerance for ordinary water and don't
+        // force a rise through a rail that is still too low.
+        let i = 22 * W + 15;
+        assert_eq!(rails.target(i, &water(1), 0), None);
+        assert_eq!(rails.target(0, &water(0), -1), None);
     }
 
     #[test]

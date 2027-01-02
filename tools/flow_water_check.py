@@ -10,7 +10,7 @@ from pathlib import Path
 from flow_basin import require
 
 
-def read(data, *, shelf=None):
+def read(data, *, shelf=None, footprint=None):
     offset = 0
 
     def take(layout):
@@ -230,6 +230,22 @@ def read(data, *, shelf=None):
         "effects": effects,
         "impact": [round(v, 3) for v in impact],
     }
+    if footprint is not None:
+        # A collision block is not another store. Display the liquid-only
+        # level beside the last projection, without adding either to storage.
+        x0, z0, x1, z1 = footprint
+        x, y, z = origin
+        require(x <= x0 <= x1 < x + 32 and z <= z0 <= z1 < z + 40,
+                "footprint outside the managed shore")
+        sample = result["footprint"] = []
+        for k in range(z0, z1 + 1):
+            for i in range(x0, x1 + 1):
+                bed, mass, fresh, foam, _, _, _, _, last = columns[(k - z) * 32 + i - x]
+                sample.append({
+                    "x": i, "z": k, "bed_y": y + bed, "units": mass, "fresh": fresh,
+                    "foam": round(foam, 5), "liquid_y": y + bed + mass / 4096,
+                    "projected_eighths": last - 8 * bed,
+                })
     if shelf is not None:
         inside = [
             row
@@ -252,8 +268,12 @@ def main():
         type=Path,
         help="earlier save with all water inputs and outputs closed",
     )
+    p.add_argument(
+        "--footprint", type=int, nargs=4, metavar=("X0", "Z0", "X1", "Z1"),
+        help="inspect each saved liquid column and collision projection in the inclusive box",
+    )
     args = p.parse_args()
-    result = read(args.save.read_bytes())
+    result = read(args.save.read_bytes(), footprint=args.footprint)
     if args.sealed_against:
         previous = read(args.sealed_against.read_bytes())
         require(result["step"] > previous["step"], "water did not advance")
