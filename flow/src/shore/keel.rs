@@ -85,6 +85,16 @@ impl Contacts {
         self.boats.is_empty()
     }
 
+    // Share the interpolated section that actually cut this frame's water.
+    // The two vectors replace a stale axis-aligned reflection proxy in the
+    // existing actor budget. Keep orientation in the keel basis.
+    pub(super) fn sections(&self) -> impl ExactSizeIterator<Item = [[f32; 4]; 2]> + '_ {
+        self.boats.iter().map(|b| {
+            let [x, y, z] = b.keel;
+            [[x, y, z, b.dry], [b.sin, b.cos, b.slope[0], b.slope[1]]]
+        })
+    }
+
     pub fn observe(&mut self, origin: [f64; 3], detailed: bool) {
         self.boats.clear();
         hulls::take_drawn(|h| {

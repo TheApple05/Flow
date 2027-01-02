@@ -173,6 +173,42 @@ fn chemistry(p:vec2<f32>)->vec4<f32> {
 // Reflected rays meet nearby cliffs, trees and builds before reaching sky.
 // The field stores height, map color and sky and block light. Objects use a
 // small list of moving bounds. Missing columns never occlude the horizon.
+// Timbers share the moving section used to lower the mesh inside the
+// hull. The fraction of the actor count identifies these leading records.
+fn timber_count()->u32 {
+    return u32(fract(cove[1].w)*16.0);
+}
+fn hull_space(p:vec3<f32>,shape:vec4<f32>)->vec3<f32> {
+    let local=vec2<f32>(dot(p.xz,shape.yx),dot(p.xz,vec2<f32>(-shape.x,shape.y)));
+    return vec3<f32>(local.x,p.y-dot(local,shape.zw),local.y);
+}
+// xy is the outward slope of the wet contact line, z its strength.
+// Only immersed shoulders contribute. Leave the seats, submerged boats
+// and the clear water between nearby boats alone.
+fn timber_line(p:vec3<f32>)->vec3<f32> {
+    var line=vec3<f32>(0.0);
+    let count=timber_count();
+    for(var j=0u;j<8u;j++) {
+        if j>=count {break;}
+        let keel=cove[5u+j*2u];
+        let v=p-keel.xyz;
+        if dot(v.xz,v.xz)>1.44 {continue;}
+        let shape=cove[6u+j*2u];
+        let local=hull_space(v,shape);
+        let q=abs(local.xz)-vec2<f32>(0.34,0.59);
+        let edge=max(q,vec2<f32>(0.0));
+        let dist=length(edge);
+        let d=dist+min(max(q.x,q.y),0.0)-0.16;
+        let wet=smoothstep(0.005,0.14,local.y)*(1.0-smoothstep(0.42,0.85,local.y))*keel.w;
+        let contact=wet*(1.0-smoothstep(0.01,0.19,abs(d-0.032)));
+        if contact>line.z {
+            let outward=sign(local.xz)*edge/max(0.001,dist);
+            let side=outward.x*shape.yx+outward.y*vec2<f32>(-shape.x,shape.y);
+            line=vec3<f32>(side*contact,contact);
+        }
+    }
+    return line;
+}
 fn environment(o:vec3<f32>,dir:vec3<f32>,light:vec3<f32>,sky:vec3<f32>,t:f32)->vec3<f32> {
     var reach=47.0;
     var reflected=sky;
@@ -209,19 +245,29 @@ fn environment(o:vec3<f32>,dir:vec3<f32>,light:vec3<f32>,sky:vec3<f32>,t:f32)->v
             reach=cross_t;
         }
     }
-    let inverse=sign(dir)/max(vec3<f32>(0.0001),abs(dir));
     let actors=min(8u,u32(cove[1].w));
     for (var j=0u;j<8u;j=j+1u) {
         if j>=actors {break;}
         let entity=cove[5u+j*2u];
-        let half_size=cove[6u+j*2u].xyz;
-        let axis=(entity.xyz-o)*inverse;
+        let shape=cove[6u+j*2u];
+        var tint=entity.w;
+        var half_size=shape.xyz;
+        var origin=entity.xyz-o;
+        var beam=dir;
+        if j<timber_count() {
+            origin=hull_space(origin,shape)+vec3<f32>(0.0,0.185,0.0);
+            beam=hull_space(dir,shape);
+            half_size=vec3<f32>(0.50,0.185,0.75);
+            tint=9920561.0;
+        }
+        let inverse=select(vec3<f32>(-1.0),vec3<f32>(1.0),beam>=vec3<f32>(0.0))/max(vec3<f32>(0.0001),abs(beam));
+        let axis=origin*inverse;
         let edge=half_size*abs(inverse);
         let low=axis-edge;
         let high=axis+edge;
         let near_hit=max(max(low.x,low.y),low.z);
         if near_hit>0.025 && near_hit<reach && min(min(high.x,high.y),high.z)>near_hit {
-            reflected=rgb(entity.w)*light;
+            reflected=rgb(tint)*light;
             reach=near_hit;
         }
     }
@@ -435,51 +481,81 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         wind=gust(s);
         chop=smoothstep(0.0,10.0,length(wind));
     }
-    let activity=smoothstep(0.001,0.085,speed+0.1*chop+foam);
-    let perturb=select(0.0,(0.023+0.012*speed+0.050*chop)*detail*activity,(effects&32u)!=0u);
+    let liquid=kind==0u || lip;
+    let surface=liquid && !square && !under;
     var face=geom;
+    var bank=vec2<f32>(0.0);
+    var timber=vec3<f32>(0.0);
     if offshore && !square && geom.y>0.45 {
         face=mix(geom,swell_normal(position,sea.w),smoothstep(0.45,0.91,geom.y));
     } else if kind==0u && !square && s.x>=0.0 && s.y>=0.0 && s.x<=32.0 && s.y<=40.0 {
         let soft=sheet_normal(s-0.5);
-        // Preserve vertical walls, curls and perched curtains.
+        // Keep vertical walls, curls and perched curtains. A narrow wet
+        // contact line also bends the reflected image in a sheltered pool.
         let free=smoothstep(0.45,0.91,geom.y)*(1.0-smoothstep(2.0,4.0,point.y));
         face=mix(geom,soft,free);
         if free*detail>0.04 {
-            let slope=rim_slope(point,free*detail);
-            face+=vec3<f32>(slope.x,0.0,slope.y);
+            bank=rim_slope(point,free*detail);
+            if !under && timber_count()>0u {
+                timber=timber_line(point)*detail;
+            }
         }
     }
+    let resolved=length(face.xz);
+    let strain=smoothstep(0.016,0.38,resolved);
+    let motion=smoothstep(0.003,0.26,speed+foam*0.92+chop*0.43);
+    let forcing=max(strain,motion);
+    let activity=smoothstep(0.001,0.085,speed+0.1*chop+foam);
+    var perturb=select(0.0,(0.023+0.012*speed+0.050*chop)*detail*activity,(effects&32u)!=0u);
     var capillary=ripples;
+    if surface {
+        // Cross-slope compression makes a short, steep sunward face
+        // above a broader trough. Use the measured slope for both sides.
+        let boost=0.43*strain*(1.0-smoothstep(0.49,0.87,resolved));
+        face+=vec3<f32>(face.x*boost,0.0,face.z*boost);
+        perturb=select(0.0,(0.078+0.025*sqrt(speed)+0.045*chop+0.031*strain)*
+                       detail*forcing,(effects&32u)!=0u);
+    }
     if chop>0.0 && cove[6901].z>0.5 && perturb>0.0 {
         let axis=wind/max(0.01,length(wind));
         let phase=dot(axis,s)*18.2-t*5.74+0.86*ripples.y;
         let train=sin(phase)+0.42*sin(1.43*phase+0.74*ripples.x+0.46*t);
         capillary=mix(capillary,axis*train+0.22*ripples,0.71*chop);
     }
-    if realistic && perturb>0.0 && grad<0.056 {
-        // Short cross-ripples ride on the resolved slope. Bend them
-        // along the current, fading out before they alias.
-        let advect=film.zw/(1.0+speed);
-        let pulse=sin(2.7*t+dot(s,vec2<f32>(1.36,-2.7)));
-        let q=s-advect*0.067*pulse;
-        let angle1=dot(q,vec2<f32>(14.31,29.7))-t*5.37;
-        let angle2=dot(q,vec2<f32>(42.1,-12.09))+1.4*ripples.x-t*7.6;
-        let crease=vec2<f32>(0.43,0.91)*sin(angle1+ripples.y)+vec2<f32>(0.96,-0.27)*cos(angle2);
-        capillary+=crease*(1.0-smoothstep(0.013,0.056,grad))*0.62;
+    let drift=film.zw/(1.0+speed);
+    let fine=1.0-smoothstep(0.012,0.054,grad);
+    if surface && perturb>0.0 {
+        // Two moving scales break distant sky bands into glancing strips.
+        // Warp the short trains by the long train and the local current.
+        // Both disappear at rest, the finer one before it aliases.
+        let roll=dot(s,vec2<f32>(1.42,-2.16))-1.63*t+0.82*ripples.y;
+        let run=dot(s,vec2<f32>(-3.73,4.89))+2.78*t+1.18*sin(roll);
+        let fold=sin(run)+0.41*sin(2.0*run+0.68*ripples.x);
+        capillary+=vec2<f32>(-0.62,0.78)*fold*0.59+drift*sin(roll);
+        if fine>0.0 {
+            let q=s-drift*0.092*sin(roll)+0.032*ripples;
+            let x=dot(q,vec2<f32>(13.14,27.1))-t*5.37+0.61*fold;
+            let y=dot(q,vec2<f32>(42.1,-12.09))+1.4*ripples.x-t*7.6;
+            let crease=vec2<f32>(0.43,0.91)*sin(x+ripples.y)+vec2<f32>(0.96,-0.27)*cos(y);
+            capillary+=crease*fine*select(0.41,0.63,realistic);
+        }
     }
-    let normal=normalize(face+vec3<f32>(capillary.x,0.0,capillary.y)*perturb);
+    let wet_edge=bank+0.41*timber.xy;
+    let edge_line=clamp(1.75*length(bank)+timber.z,0.0,1.0);
+    let turn=wet_edge+capillary*perturb;
+    let normal=normalize(face+vec3<f32>(turn.x,0.0,turn.y));
     let ray=reflect(-eye,normal);
     let cosine=clamp(abs(dot(eye,normal)),0.0,1.0);
     let glitter=max(0.0,dot(ray,sun));
     let glint=pow(glitter,mix(640.0,103.0,min(1.0,storm+0.11*speed)))*(1.0-storm);
     let moon=pow(max(0.0,dot(ray,-sun)),158.0)*(1.0-noon);
     let horizon=1.0-smoothstep(0.0,0.56,ray.y);
-    let dome=mix(vec3<f32>(0.15,0.36,0.69),vec3<f32>(0.67,0.81,0.95),horizon);
-    let clouds=grain(floor((point.xz+ray.xz*(92.0/max(0.03,ray.y))-vec2<f32>(t*0.5,0.0))/12.0)*0.38);
+    let dome=mix(vec3<f32>(0.072,0.245,0.59),vec3<f32>(0.73,0.91,1.0),horizon);
+    let cloud_uv=(point.xz+ray.xz*(92.0/max(0.07,ray.y))-vec2<f32>(t*0.5,0.0))/12.0;
+    let clouds=grain(mix(cloud_uv,floor(cloud_uv)+0.5,select(0.13,1.0,square))*0.38);
     let sky=mix(mix(dome,vec3<f32>(0.91,0.95,1.0),smoothstep(0.53,0.62,clouds)*0.44)*light,
             vec3<f32>(1.0,0.47,0.15),dusk*pow(glitter,2.3));
-    let shine=sky+vec3<f32>(1.0,0.91,0.74)*glint*2.3+vec3<f32>(0.5,0.71,1.0)*moon;
+    let shine=sky+vec3<f32>(1.0,0.91,0.74)*glint*2.3*noon+vec3<f32>(0.5,0.71,1.0)*moon;
     var mirror=shine;
     if !under && span<126.0 {
         mirror=environment(point+normal*0.05,ray,light,shine,t);
@@ -523,7 +599,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     // Bound that ray by the bed along the transmitted direction. Use
     // the camera depth when the survey missed, or the ray hits a step.
     var travel=thickness;
-    if realistic && !under && !lip && bed.x> -32.0 && bed.x<point.y && bent.y< -0.08 {
+    if surface && !lip && bed.x> -32.0 && bed.x<point.y && bent.y< -0.08 {
         travel=min(thickness,(point.y-bed.x)/(-bent.y));
     }
     let depth=travel/clarity;
@@ -554,21 +630,48 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let transmitted=((lit+0.24*bed_light)*light+warm*0.61)*cove[2].xyz;
     var col=mix(transmitted,mirror,fresnel);
     var opacity=clamp(0.14+0.85*scattering+0.89*fresnel+0.24*glow+0.28*glint+0.17*(1.0-light_through),0.14,0.999);
-    if realistic && !under {
-        // The pipeline composites straight alpha. Reflectance is the
-        // fraction of incident light returned at the interface. Applying
-        // it again through material opacity would dim a clear reflection.
-        let clear=(effects&8u)!=0u;
-        let fog=clamp(0.048+0.948*scattering+0.32*glow+0.09*(1.0-light_through),0.04,1.0);
-        let scatter=select(1.0,fog,clear);
-        let silver=clamp(fresnel+glint*refl*light_through*noon*0.28,0.0,1.0);
-        opacity=mix(scatter,1.0,silver);
+    // Let a wave show two distinct sides even in a roofed channel.
+    // A steep backlit face carries transmitted blue-green light. The
+    // neighbouring face sees the dark floor, or a strip of reflected sky.
+    if surface {
+        let airy=(effects&8u)!=0u;
+        let toward=dot(normal.xz,eye.xz);
+        let exposure=smoothstep(-0.24,0.31,toward);
+        let slope=length(normal.xz);
+        let lifted=smoothstep(0.035,0.41,point.y)*(1.0-smoothstep(1.2,2.35,point.y));
+        let shoulder=max(glow,strain*(0.26+0.74*lifted));
+        let clear_water=(1.0-mud*0.91)*(1.0-effluent*0.88)*(1.0-algal*0.63)*(1.0-tannin*0.69);
+        let swell=clamp(0.83*shoulder+0.47*smoothstep(0.07,0.56,slope)*forcing,0.0,1.0);
+        let caul=light_through*(0.30+0.70*noon)*(1.0-0.44*storm);
+        let blue_light=vec3<f32>(0.022,0.63,0.49)*clear_water*caul;
+        let scatter_light=blue_light*swell*(0.20+0.83*exposure);
+        let near_rock=smoothstep(0.025,0.77,travel);
+        let hollow=1.0-(0.49-0.42*exposure)*forcing*near_rock;
         let tint_path=vec3<f32>(1.0)-transmittance;
-        let body=lit*mix(vec3<f32>(1.0),tint_path/max(scattering,0.035),0.31);
+        let chroma=mix(vec3<f32>(1.0),tint_path/max(scattering,0.035),select(0.14,0.28,realistic));
+        let dark=vec3<f32>(0.17,0.45,0.76);
+        let deep_tint=mix(vec3<f32>(1.0),dark,smoothstep(0.6,8.0,depth)*clear_water);
         let seen=select(0.0,1.0,ground.x> -32.0 && ground.x<point.y);
-        let floor_light=bed_light*seen*(0.18+0.38*ground.z);
-        let through=((body+floor_light)*light+warm*0.61)*cove[2].xyz;
-        col=mix(through,mirror,silver/opacity);
+        let floor_light=bed_light*seen*(0.12+0.27*ground.z)*light_through;
+        let body=hollow*(lit*chroma*deep_tint+floor_light)+scatter_light;
+        let through=(body*light+warm*0.61)*cove[2].xyz;
+        let fog=clamp(0.074+0.94*scattering+0.33*glow+0.13*(1.0-light_through)
+                    +0.13*swell+0.11*(1.0-exposure)*forcing,0.06,1.0);
+        let scatter=select(1.0,fog,airy);
+        // Mask reflection on the lee side of a steep facet. Widen the
+        // sun path over disturbed water but keep its brightest core narrow.
+        let facing=smoothstep(-0.06,0.16,dot(eye,normal));
+        let reflected=mix(0.18,1.0,facing)*fresnel;
+        let sky_band=exp(-abs(ray.y-0.105)*15.0)*smoothstep(-0.08,0.06,ray.y);
+        let ridge=sky_band*(0.42+0.58*exposure)*forcing*fine;
+        let sheen=clamp(edge_line*0.14+ridge*0.24+glint*light_through*noon*0.51,0.0,0.72)*refl;
+        let silver=clamp(reflected+sheen*(1.0-reflected),0.0,1.0);
+        let skim=mix(mirror,sky,max(0.26*edge_line,0.25*ridge)*light_through);
+        let flash=vec3<f32>(1.0,0.84,0.54)*noon*light_through*glint*(1.3+3.6*glint);
+        // The engine uses straight alpha. Do not dim a reflection twice
+        // when the player can still see the bottom.
+        opacity=mix(scatter,1.0,silver);
+        col=mix(through,skim+flash,silver/opacity);
     }
     var return_path=0.0;
     if under {
@@ -603,38 +706,47 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         col=mix(fog*0.66,ceiling,through)*light+glint*0.21;
         opacity=mix(0.19,0.98,total)+0.12*(1.0-total)*(1.0-through.y);
     }
-    // Crossfade two advected samples at their wrap. The server transports
-    // air coverage. Only the fine breakup is procedural.
+    // The simulation supplies entrained air. A thin additional line of
+    // bubbles can form at an immersed obstacle only with actual flow.
+    // Stretch the voids along that flow and let threads tear in the eddies.
     var aeration=0.0;
-    if foam>0.012 {
-        let offset=t*0.78;
+    let collision=edge_line*smoothstep(0.028,0.67,speed+0.46*foam)*0.51;
+    let air_mass=select(foam,max(foam,collision),surface && (effects&1u)!=0u);
+    if air_mass>0.012 {
         let stream=film.zw*0.69+select(storm*vec2<f32>(0.08,0.047),wind*0.035,cove[6901].z>0.5);
-        let q=s+0.036*ripples;
+        let bend=0.072*ripples+0.042*capillary*detail;
+        let q=s+bend;
+        let offset=t*0.78+0.17*grain(s*0.44);
         let a0=fract(offset);
         let a1=fract(offset+0.5);
         let w=abs(a0*2.0-1.0);
         let p0=q-stream*a0;
         let p1=q-stream*a1;
-        let lace=mix(grain(p0*3.3),grain(p1*3.3),w);
-        let bead=grain(q*16.1+lace*1.47+t*0.62);
-        let front=0.76*lace+0.24*bead;
-        let vein=1.0-smoothstep(0.0,0.092,abs(front-0.57));
+        // Compress only the advected displacement. Scaling the whole
+        // position by a varying velocity would make the pattern swim.
+        let jitter=vec2<f32>(0.18,-0.24)*grain(q*2.21)+drift*0.25*sin(3.14*q.x+q.y);
+        let lace=mix(grain(3.04*p0+jitter),grain(3.04*p1+jitter),w);
+        let bead=mix(grain(p0*15.4+lace*1.47),grain(p1*15.4+lace*1.47),w);
+        let patches=0.82*lace+0.18*mix(0.5,bead,fine);
+        let vein=1.0-smoothstep(0.01,0.07+0.057*air_mass,abs(patches-0.54));
         var rim=vein;
-        // Fade subpixel pores out before the water becomes speckled.
-        // Distant, voxel and still water skip the cellular calculation.
-        let near=1.0-smoothstep(0.012,0.059,grad);
-        if !square && near>0.0 && foam>0.054 && !under {
-            let size=select(3.1,4.3,realistic);
-            let width=0.095+foam*0.16;
-            let pores=mix(foam_rims(p0*size,width),foam_rims(p1*size,width),w);
-            rim=mix(vein,pores,near);
+        if surface && fine>0.0 && air_mass>0.054 {
+            let size=select(4.0,5.3,realistic);
+            let width=0.109+air_mass*0.13;
+            let shift=(0.74*lace+0.16*bead)*vec2<f32>(1.0,-0.64);
+            let pores=mix(foam_rims(p0*size+shift,width),foam_rims(p1*size+shift,width),w);
+            let islands=smoothstep(0.22,0.66,lace+air_mass*0.37);
+            rim=mix(vein,max(vein*0.88,pores*islands),fine);
         }
-        let thin=0.61*rim+0.21*bead;
-        let dense=smoothstep(0.65,0.99,front+0.35*foam+0.12*vein);
-        let lather=max(thin,dense)*smoothstep(0.012,0.46,foam);
-        aeration=clamp(0.14*foam+0.88*lather,0.0,1.0);
-        let shadow=0.56+0.44*light_through;
-        col=mix(col,light*(0.72+0.26*bead)*vec3<f32>(0.89,0.96,1.0)*shadow,aeration);
+        let thin=0.78*rim+0.20*smoothstep(0.67,0.89,bead)*fine;
+        let dense=smoothstep(0.59,0.91,patches+0.37*air_mass+0.19*vein);
+        let lather=max(thin,dense)*smoothstep(0.012,0.39,air_mass);
+        aeration=clamp(0.10*air_mass+0.96*lather,0.0,1.0);
+        let shadow=0.43+0.53*light_through;
+        let ice_blue=vec3<f32>(0.56,0.79,0.87);
+        let cream=vec3<f32>(1.0,0.985,0.90);
+        let froth=mix(ice_blue,cream,clamp(0.46*rim+0.57*sunlit+0.19*(bead-0.5),0.0,1.0));
+        col=mix(col*(1.0-0.19*lather),light*froth*shadow,aeration);
     }
     if square && detail>0.0 {
         let energy=select(0.0,activity,perturb>0.0);

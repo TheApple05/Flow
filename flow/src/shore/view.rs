@@ -790,6 +790,22 @@ pub fn submersion(e: &mut CameraSubmersionEvent<'_>) {
     }
 }
 
+// Move shared vertices up the measured slope. This is the horizontal
+// part of a wave orbit: short peaks, longer troughs. A difference of
+// bed height alone must never produce a wave. Each corner can travel
+// less than 1/4 block per axis, keeping even opposing faces ordered.
+#[inline]
+fn crest_shift([a, b, c, d]: [&Sample; 4], drift: [f32; 2]) -> [f32; 2] {
+    let wet = a.depth.min(b.depth).min(c.depth).min(d.depth).min(1.);
+    let dx = (a.height - d.height) + (b.height - c.height);
+    let dz = (a.height - b.height) + (d.height - c.height);
+    let scale = 0.30 * wet;
+    [
+        (drift[0] + dx * scale).clamp(-0.24, 0.24),
+        (drift[1] + dz * scale).clamp(-0.24, 0.24),
+    ]
+}
+
 #[derive(Clone, Copy, Default)]
 struct Rim {
     point: [f32; 3],
@@ -937,7 +953,38 @@ fn water_color(air: [f32; 4], fresh: f32, mud: f32, velocity: [f32; 2]) -> u32 {
     }))
 }
 
+// The low three bits per axis also serve the inexpensive material. Give
+// the first code to a slow current instead of rounding everything below
+// half a block per second to still water. The original values still go
+// to extensions and the full lighting field. See shore.wgsl.
+#[inline]
+fn current_code(speed: f32) -> f32 {
+    let u = speed.abs();
+    let n = if u < 0.055 {
+        0.
+    } else if u < 0.50 {
+        1.
+    } else if u < 1.7 {
+        2.
+    } else if u < 3.8 {
+        3.
+    } else {
+        4.
+    };
+    f32::copysign(n, speed)
+}
+
 impl Material {
+    #[inline]
+    fn pool_color(self, air: [f32; 4], c: Sample) -> u32 {
+        let v = if self.builtin && self.optics && self.style != 3 {
+            c.velocity.map(current_code)
+        } else {
+            c.velocity
+        };
+        water_color(air, c.fresh, c.mud, v)
+    }
+
     fn quad(
         self,
         corners: [[f32; 3]; 4],
@@ -1024,7 +1071,30 @@ impl Mesh {
         if self.cell.get(i)?.depth <= 0. {
             return None;
         }
-        self.contacts.level(i, self.rims[i].map(|v| v.point), x, z)
+        self.sheet_level(i, x, z)
+    }
+
+    fn sheet_level(&self, i: usize, x: f32, z: f32) -> Option<f32> {
+        let height = |k: usize| self.contacts.level(k, self.rims[k].map(|v| v.point), x, z);
+        if let Some(h) = height(i) {
+            return Some(h);
+        }
+        // A steep face may lean through the eye's block boundary.
+        // Test only neighbours that can reach this point, including
+        // the diagonal at a fully connected four-way corner.
+        for row in (z - 0.241) as usize..=((z + 0.241) as usize).min(H - 1) {
+            for col in (x - 0.241) as usize..=((x + 0.241) as usize).min(W - 1) {
+                let k = row * W + col;
+                if k != i
+                    && self.cell[k].depth > 0.
+                    && self.cell[i].touches(&self.cell[k])
+                    && let Some(h) = height(k)
+                {
+                    return Some(h);
+                }
+            }
+        }
+        None
     }
     // A wet ledge can be several blocks above a second sheet of water.
     // Share vertices only across a face with a common vertical interval.
@@ -1048,10 +1118,10 @@ impl Mesh {
                         shallow += (1. - v.depth / 3.).max(0.);
                     }
                     let lean = (shallow / 4.) * 0.058 / 4.;
-                    [0, 1].map(|k| {
-                        ((a.velocity[k] + b.velocity[k] + c.velocity[k] + d.velocity[k]) * lean)
-                            .clamp(-0.24, 0.24)
-                    })
+                    let drift = [0, 1].map(|k| {
+                        (a.velocity[k] + b.velocity[k] + c.velocity[k] + d.velocity[k]) * lean
+                    });
+                    crest_shift([a, b, c, d], drift)
                 };
                 let foam = a.foam + b.foam + c.foam + d.foam;
                 let maximum = a.foam.max(b.foam).max(c.foam).max(d.foam);
@@ -1155,12 +1225,14 @@ impl Mesh {
             if voxel {
                 y = (y * 16.).round() / 16.;
             }
+            let drift = current.map(|v| v * lean);
+            let [dx, dz] = if !voxel && members == 15 && links.iter().all(|v| v.count_ones() == 2) {
+                crest_shift(ids.map(|k| &self.cell[k]), drift)
+            } else {
+                drift.map(|v| v.clamp(-0.24, 0.24))
+            };
             let rim = Rim {
-                point: [
-                    x as f32 + (current[0] * lean).clamp(-0.24, 0.24),
-                    y + 0.018,
-                    z as f32 + (current[1] * lean).clamp(-0.24, 0.24),
-                ],
+                point: [x as f32 + dx, y + 0.018, z as f32 + dz],
                 air: 0.72 * foam / weight + 0.28 * maximum,
             };
             while members != 0 {
@@ -1361,7 +1433,7 @@ impl Mesh {
                     let rim = if can_join { corners } else { self.rims[k] };
                     let vs = rim.map(|q| q.point);
                     let uv = vs.map(|v| [v[0], v[2]]);
-                    let packed = water_color(rim.map(|q| q.air), c.fresh, c.mud, c.velocity);
+                    let packed = mat.pool_color(rim.map(|q| q.air), c);
                     self.quads.push(mat.packed(vs, uv, 0, packed));
                     if c.frost > 0. {
                         let ice = vs.map(|[x, y, z]| [x, y + 0.012, z]);
@@ -1515,7 +1587,7 @@ impl Mesh {
             // and current in its low bits. This removes cell boundaries
             // without expanding the mesh or allocating a texture per frame.
             let uv = [[x, z], [x, z + 1], [x + 1, z + 1], [x + 1, z]].map(|p| p.map(|v| v as f32));
-            let packed = water_color(self.rims[i].map(|v| v.air), c.fresh, c.mud, c.velocity);
+            let packed = mat.pool_color(self.rims[i].map(|v| v.air), c);
             if self.contacts.empty()
                 || !self
                     .contacts
@@ -1721,7 +1793,7 @@ impl Mesh {
             let air = rim.map(|v| v.air * mat.foam);
             // Side faces extend below the exposed top and may still intersect the view.
             if !self.hidden(&top) {
-                let pigment = water_color(air, c.fresh, c.mud, c.velocity);
+                let pigment = mat.pool_color(air, *c);
                 let uv = if below {
                     top.map(|p| [p[0], film(p[1])])
                 } else {
@@ -1754,12 +1826,7 @@ impl Mesh {
                     sides,
                     side_uv,
                     0,
-                    water_color(
-                        [foam[0], foam[0], foam[1], foam[1]],
-                        c.fresh,
-                        c.mud,
-                        c.velocity,
-                    ),
+                    mat.pool_color([foam[0], foam[0], foam[1], foam[1]], *c),
                 ));
             }
         }
@@ -2334,6 +2401,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
                 quality,
                 sun,
                 mesh.sea.active,
+                &mesh.contacts,
                 |data| {
                     if style != 3 {
                         mesh.sea.slopes(data);
@@ -2555,6 +2623,88 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn wet_crest_narrows_but_the_eye_never_drops_through_a_leaning_face() {
+        let mut mesh = Mesh {
+            cell: vec![Sample::default(); N],
+            rims: vec![[Rim::default(); 4]; N],
+            ..Mesh::default()
+        };
+        for z in 1..=3 {
+            for x in 2..=6 {
+                let c = &mut mesh.cell[z * W + x];
+                c.height = if x == 4 { 0.54 } else { 0. };
+                c.depth = c.height + 2.;
+            }
+        }
+        for voxel in [false, true] {
+            for (k, mask) in corner_masks(&mesh.cell).into_iter().enumerate() {
+                if mask != 0 {
+                    mesh.join(k % STRIDE, k / STRIDE, voxel, mask);
+                }
+            }
+            let i = 2 * W + 4;
+            let left = mesh.rims[i][0].point;
+            let right = mesh.rims[i][3].point;
+            assert_eq!(left, mesh.rims[i - 1][3].point);
+            assert_eq!(right, mesh.rims[i + 1][0].point);
+            if voxel {
+                assert_eq!((left[0], right[0]), (4., 5.));
+            } else {
+                assert!(right[0] - left[0] < 0.76 && left[0] < 4.25 && right[0] > 4.75);
+                assert!((left[1] - 0.288).abs() < 1e-5);
+            }
+            let mut last: Option<f32> = None;
+            for j in 0..=300 {
+                let x = 3. + j as f32 / 100.;
+                let h = mesh.sheet_level(2 * W + x as usize, x, 2.5).unwrap();
+                if let Some(prev) = last {
+                    assert!((h - prev).abs() < 0.01);
+                }
+                last = Some(h);
+            }
+        }
+        for c in &mut mesh.cell {
+            c.height = 0.;
+        }
+        mesh.join(4, 2, false, 0xff);
+        assert_eq!(mesh.rims[2 * W + 4][0].point, [4., 0.018, 2.]);
+    }
+
+    #[test]
+    fn small_currents_survive_both_signs_without_changing_extension_data() {
+        let (_, mat) = water_scene();
+        let air = [0., 0.125, 0.75, 1.];
+        let c = Sample {
+            velocity: [0.13, -0.19],
+            mud: 0.7,
+            fresh: 0.25,
+            ..Sample::default()
+        };
+        let old = water_color(air, c.fresh, c.mud, c.velocity);
+        let new = mat.pool_color(air, c);
+        assert_eq!(new & 0x0707, 0x0402);
+        assert_eq!(new & !0x0707, old & !0x0707);
+        for m in [
+            Material {
+                builtin: false,
+                ..mat
+            },
+            Material {
+                optics: false,
+                ..mat
+            },
+            Material { style: 3, ..mat },
+        ] {
+            assert_eq!(m.pool_color(air, c), old);
+        }
+        let still = Sample {
+            velocity: [0.03, -0.03],
+            ..c
+        };
+        assert_eq!(mat.pool_color(air, still) & 0x0707, 0x0303);
     }
 
     #[test]

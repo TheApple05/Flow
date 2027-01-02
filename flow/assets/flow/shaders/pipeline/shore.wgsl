@@ -382,32 +382,55 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         return PipelineSurface(vec4<f32>(layer+gleam,select(1.0,alpha,(effects&8u)!=0u)),input.position);
     }
     let a=fract(p);
-    let velocity=sample.zw-vec2<f32>(3.0);
+    // Low three bits per component. Match current_code in view.rs.
+    let code=sample.zw-vec2<f32>(3.0);
+    let magnitude=abs(code);
+    let folded=code*magnitude*(0.12+0.06*magnitude);
+    let velocity=select(folded,code,offshore || cube || kind==4u);
     let speed=select(min(1.0,length(velocity)*0.25),info.z,kind==4u);
     let layer=select(mix(mix(air.x,air.w,a.x),mix(air.y,air.z,a.x),a.y),sea.y,offshore);
     let foam=select(0.0,select(layer,age,kind==4u),(effects&1u)!=0u);
     let mud=select(0.0,select(sample.y/7.0,info.y,kind==4u),(effects&4u)!=0u);
     let fresh=select(sample.x/7.0,info.x,kind==4u);
     let ripple=swell_slope(p,t);
-    let motion=smoothstep(0.0,0.13,foam+storm+speed);
-    let slope=select(0.0,(0.027+0.043*speed+0.049*storm)*motion,(effects&32u)!=0u);
-    let n=normalize(geom+vec3<f32>(ripple.x,0.0,ripple.y)*detail*slope*select(1.0,1.37,real));
-    let ray=reflect(-face,n);
-    let cosine=clamp(abs(dot(n,face)),0.0,1.0);
-    let horizon=1.0-smoothstep(0.03,0.60,ray.y);
+    let grad=max(length(dx),length(dy));
     // Use the same plane-side test as the full lighting path. Tiny
     // capillary ripples may bend light but cannot change the medium.
     let under=select(face.y<0.0,dot(geom,face)<0.0,kind==0u && geom.y>0.0001);
+    let surface=!cube && !under;
+    let tilt=length(geom.xz);
+    let strain=smoothstep(0.025,0.38,tilt);
+    let motion=select(smoothstep(0.0,0.13,foam+storm+speed),
+        max(strain,smoothstep(0.0,0.115,foam+storm+speed)),surface);
+    var slope=select(0.0,(0.027+0.043*speed+0.049*storm)*motion,(effects&32u)!=0u);
+    let fine=1.0-smoothstep(0.014,0.058,grad);
+    var wave=ripple;
+    if surface && slope>0.0 {
+        slope=motion*(0.085+0.059*speed+0.045*storm+0.025*strain);
+        let body=dot(p,vec2<f32>(1.42,-2.16))-1.63*t+0.82*ripple.y;
+        let run=dot(p,vec2<f32>(-3.73,4.89))+2.78*t+1.18*sin(body);
+        let fold=sin(run)+0.41*sin(2.0*run+0.68*ripple.x);
+        wave+=vec2<f32>(-0.62,0.78)*fold*0.55;
+        let drift=select(velocity/(1.0+length(velocity)),vec2<f32>(0.0),kind==4u);
+        let q=p-drift*0.084*sin(body)+0.034*ripple;
+        let seam=sin(dot(q,vec2<f32>(13.14,27.1))-t*5.37+0.67*fold);
+        wave+=fine*vec2<f32>(0.27,0.48)*seam;
+    }
+    let bend_normal=wave*detail*slope*select(1.0,1.18,real);
+    let n=normalize(geom+vec3<f32>(bend_normal.x,0.0,bend_normal.y));
+    let ray=reflect(-face,n);
+    let cosine=clamp(abs(dot(n,face)),0.0,1.0);
+    let horizon=1.0-smoothstep(0.03,0.60,ray.y);
     let fresnel=0.024+0.976*pow(1.0-cosine,5.0);
     let refraction=1.0-smoothstep(0.58,0.69,cosine);
     let interfacial=clamp(specular_scale*select(fresnel,max(fresnel,refraction),under),0.0,1.0);
-    let sky=mix(vec3<f32>(0.17,0.4,0.65),vec3<f32>(0.72,0.87,0.96),horizon);
+    let sky=mix(vec3<f32>(0.071,0.242,0.58),vec3<f32>(0.71,0.89,0.98),horizon);
     let toward=max(0.0,dot(ray,sun));
     let sunset=dawn*pow(toward,3.0);
     let horizon_color=mix(sky*light,vec3<f32>(1.0,0.49,0.18),sunset);
     let glint=pow(toward, mix(400.0,108.0,storm+0.15*speed))*(1.0-storm);
     let moon=pow(max(0.0,dot(ray,-sun)),196.0)*(1.0-noon);
-    let reflection=horizon_color+vec3<f32>(1.0,0.91,0.74)*glint*(1.6+1.2*noon)+vec3<f32>(0.46,0.68,1.0)*moon;
+    let reflection=horizon_color+vec3<f32>(1.0,0.91,0.74)*glint*2.8*noon+vec3<f32>(0.46,0.68,1.0)*moon;
     let salt=mix(vec3<f32>(0.022,0.42,0.38),vec3<f32>(0.012,0.068,0.125),smoothstep(0.3,11.0,depth));
     let river=mix(vec3<f32>(0.11,0.59,0.56),vec3<f32>(0.026,0.17,0.25),smoothstep(0.3,11.0,depth));
     let water=mix(mix(salt,river,fresh),vec3<f32>(0.24,0.18,0.085),mud*0.81);
@@ -425,18 +448,48 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     if under {
         col=mix(horizon_color*0.92,vec3<f32>(0.0,0.14,0.20)*light,interfacial)+0.32*light*glint;
     }
-    let advected=p+0.048*ripple*motion;
-    let age0=fract(t*0.86);
-    let flow=select(velocity,vec2<f32>(0.0),kind==4u)*0.45;
-    let lace=mix(cove_noise((advected-flow*age0)*3.9),cove_noise((advected-flow*fract(age0+0.5))*3.9),abs(age0*2.0-1.0));
-    let froth=cove_noise(advected*13.6+lace);
-    let bubbles=0.72*lace+0.28*froth;
-    let filaments=1.0-smoothstep(0.0,0.078,abs(bubbles-0.57));
-    let coverage=smoothstep(0.66,1.01,bubbles+foam*0.44+filaments*0.42)*smoothstep(0.018,0.34,foam);
-    let aeration=clamp(0.15*foam+0.82*coverage,0.0,1.0);
-    col=mix(col,mist*(0.80+0.20*froth),aeration);
     let clear=select(1.0,clamp(0.11+0.83*scattering+0.83*interfacial+0.24*lip+0.39*glint,0.14,0.995),(effects&8u)!=0u);
-    var alpha=mix(clear,1.0,aeration);
+    var alpha=clear;
+    let contact=(1.0-smoothstep(0.025,0.21,depth))*detail;
+    if surface {
+        let toward_eye=smoothstep(-0.25,0.33,dot(n.xz,face.xz));
+        let side=1.0-(0.57-0.50*toward_eye)*motion;
+        let peak=max(lip,0.68*strain+0.32*smoothstep(0.06,0.48,length(n.xz))*motion);
+        let transparent=(effects&8u)!=0u;
+        let blue=vec3<f32>(0.019,0.63,0.49)*peak*(0.25+0.73*toward_eye)*(1.0-mud)*light;
+        let deep=mix(vec3<f32>(1.0),vec3<f32>(0.26,0.48,0.81),smoothstep(0.45,8.2,path)*(1.0-mud));
+        let body=transmitted*deep*side+blue+vec3<f32>(0.51,0.68,0.58)*bend*light;
+        let stitch=exp(-15.0*abs(ray.y-0.105))*smoothstep(-0.08,0.06,ray.y)*motion*fine;
+        let scatter=select(1.0,clamp(0.079+0.94*scattering+0.21*lip+0.13*peak+
+                            0.11*(1.0-toward_eye)*motion,0.06,1.0),transparent);
+        let facing=smoothstep(-0.06,0.16,dot(face,n));
+        let reflection_weight=interfacial*(0.18+0.82*facing);
+        let sheen=specular_scale*(0.17*stitch+0.09*contact+0.45*noon*glint);
+        let silver=clamp(reflection_weight+(1.0-reflection_weight)*sheen,0.0,1.0);
+        let flash=vec3<f32>(1.0,0.84,0.54)*glint*glint*noon*3.6;
+        alpha=mix(scatter,1.0,silver);
+        col=mix(body,reflection+flash,silver/alpha);
+    }
+    var aeration=0.0;
+    let collision=contact*smoothstep(0.028,0.36,speed+0.35*foam)*0.42;
+    let air_mass=select(foam,max(foam,collision),surface && (effects&1u)!=0u);
+    if air_mass>0.012 {
+        let advected=p+0.074*wave*motion;
+        let age0=fract(t*0.86);
+        let flow=select(velocity,vec2<f32>(0.0),kind==4u)*0.58;
+        let p0=advected-flow*age0;
+        let p1=advected-flow*fract(age0+0.5);
+        let w=abs(age0*2.0-1.0);
+        let lace=mix(cove_noise(p0*3.6),cove_noise(p1*3.6),w);
+        let froth=mix(cove_noise(p0*13.6+lace),cove_noise(p1*13.6+lace),w);
+        let bubbles=0.80*lace+0.20*mix(0.5,froth,fine);
+        let filaments=1.0-smoothstep(0.01,0.08+0.045*air_mass,abs(bubbles-0.535));
+        let large=smoothstep(0.61,0.97,bubbles+air_mass*0.41+filaments*0.19);
+        let coverage=max(large,0.82*filaments)*smoothstep(0.018,0.34,air_mass);
+        aeration=clamp(0.11*air_mass+0.94*coverage,0.0,1.0);
+        col=mix(col,mist*(0.74+0.21*froth+0.12*shine),aeration);
+        alpha=mix(alpha,1.0,aeration);
+    }
     if cube && detail>0.0 {
         let facet=clamp((ripple.x-ripple.y)*0.48,-1.0,1.0);
         let energy=select(0.0,motion,slope>0.0);

@@ -9,6 +9,7 @@ const ID: &str = "flow:lagoon";
 const SIDE: usize = 64;
 const ROWS: usize = 8;
 const BODIES: usize = 8;
+const TIMBER: u32 = 0x976031;
 const HEADER: usize = 5 + BODIES * 2;
 const MATERIALS: usize = HEADER + SIDE * SIDE;
 const ROW_BYTES: usize = 16 * SIDE;
@@ -207,7 +208,7 @@ impl Field {
                 continue;
             }
             let tint = if hull {
-                0x976031
+                TIMBER
             } else if id == "minecraft:player" {
                 0x32647d
             } else {
@@ -391,6 +392,7 @@ impl Field {
         quality: u8,
         sun: f32,
         reach: [u8; W],
+        contacts: &super::keel::Contacts,
         slopes_at_sea: impl FnOnce(&mut Vec<u8>),
     ) -> Option<RenderPipelineRef> {
         if !self.filled || matches!(quality, 1 | 4) || self.origin != Some(frame.origin) {
@@ -411,19 +413,35 @@ impl Field {
             ],
         );
         let [r, g, b] = self.biome;
-        encode(&mut header, [r, g, b, self.actors.len() as f32]);
+        // Drawn keels update with the model, even between terrain surveys.
+        // Use the fraction for the number of leading oriented sections.
+        // A full eight fits in four bits. The integer total is unchanged.
+        let medium = self.medium_at(e.view.camera);
+        let boats = contacts.sections().take(BODIES);
+        let count = boats.len();
+        let actors = self
+            .actors
+            .iter()
+            .copied()
+            .filter(|pair| count == 0 || pair[0][3] != TIMBER as f32);
+        let packed_count = header.len() + 12;
+        encode(&mut header, [r, g, b, 0.]);
         let [r, g, b] = optics.map_or([1.; 3], |v| v.tint.map(|k| k.clamp(0., 2.)));
         encode(&mut header, [r, g, b, self.weather]);
         encode(
             &mut header,
             frame.mouth.map_or([0.; 4], |[x, y, z]| [x, y, z, 1.]),
         );
-        encode(&mut header, self.medium_at(e.view.camera));
-        for pair in &self.actors {
-            for &p in pair {
+        encode(&mut header, medium);
+        let mut total = 0;
+        for pair in boats.chain(actors).take(BODIES) {
+            for p in pair {
                 encode(&mut header, p);
             }
+            total += 1;
         }
+        let bodies = total as f32 + count as f32 / 16.;
+        header[packed_count..packed_count + 4].copy_from_slice(&bodies.to_le_bytes());
         e.draw.write_pipeline_buffer(pipeline, 0, 0, &header).ok()?;
         let rows = ROWS * ROW_BYTES;
         for n in 0..SIDE / ROWS {

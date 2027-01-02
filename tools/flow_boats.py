@@ -330,7 +330,11 @@ def driver_crest(c, g, out, folder):
     for _ in range(9):
         trace.append(contact(c, g))
         c.call("wait", 4)
-    out["berth"] = follow(g, folder, "crest")
+    # Fix only the spectator's view. The client still reads the live hull
+    # and the driver uses the normal controls. Same location as the original
+    # alpha.54 crest.png, even when the server resolves a different wave.
+    anchor = out["reference_berth"] = [1.3882480852349663, 62.5232643724096, 9.909442718645895]
+    out["berth"] = follow(g, folder, "crest", anchor=anchor)
     out["after"] = hull(g)
     out["gauge_after"] = feedback(g, "sample 1 63 11", "Flow gauge")
     out["balance"] = status(g)
@@ -390,10 +394,10 @@ def load(c, g, out, folder):
     )
 
 
-def follow(g, folder, name):
-    """Keep the spectator's eye on the moving hull even if it is submerged."""
+def follow(g, folder, name, *, anchor=None):
+    """Aim at the moving hull, or the same berth across builds."""
     target = motion(g)
-    x, y, z = target["Pos"]
+    x, y, z = target["Pos"] if anchor is None else anchor
     g.command(f"tp @s {x + 2.25} {y - .53} {z + 2.4}")
     g.call("wait", 8)
     g.call("look-at", x, y + .29, z)
