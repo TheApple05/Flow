@@ -18,7 +18,22 @@ The [first run](https://github.com/TheApple05/Flow/commit/58852563167d163e00d9ae
 
 The composed inland shader passed Naga validation at 41,040 bytes of SPIR-V. The test crate passed a metadata check against SDK `66610a21ef0f07dd79a9c333f58d96a10c3b4186`.
 
-Compare the [same travel cameras](../alpha61/coast.json) and use a temporary red marker across the lake to distinguish a reflected object from tint or sky. Compare the [tank profile](../alpha61/visuals-guest-1-smooth.png) and [operator counts](../alpha61/dedicated.json) on the same installed Horizon revision. These checks and the performance measurements remain open.
+The [camera run](coast.json) held five server states for 26 images. Each return to Smooth restored the same submitted quad count. The spring resumed after each hold. Returning to the Cove from the [lake](lake-smooth-auto.png), [creek](creek-smooth-auto.png) and [lagoon](lagoon-smooth-auto.png) left zero water error. The save contained 13,970,659 units at step 1,177. A matching count alone cannot detect missing material or a visible seam.
+
+## Where the lake broke
+
+| [Realistic · High](lake-realistic-high.png) | [49 blocks added](lake-marker.png) | [49 blocks removed](lake-cleared.png) |
+| --- | --- | --- |
+| ![First corner of the reflection](lake-realistic-high.png) | ![Wall and its dark reflection](lake-marker.png) | ![Visible line across the lake](lake-cleared.png) |
+| 3 tiles | 38 tiles | 68 tiles |
+
+The first [Smooth frame](lake-smooth-auto.png) looked almost identical to [alpha.61](../alpha61/lake-smooth-auto.png). Only one tile was ready. While server time was frozen the client only added a tile on a settings change. The opposite bank was still incomplete when the comparison ended. The test then placed a red concrete wall in empty space, saw its dark silhouette below the waterline and confirmed that all 49 blocks returned to air. The changed chunks went behind the remaining terrain work. A sharp line replaced the reflected wall. The water looked broken, so the build did not advance to timed measurements or release.
+
+## At the dam and in the tank
+
+[Two clients on a dedicated server](dedicated.json) operated the village dam and restarted the save. Their first open-gate samples reported 147 and 165 downstream units on different ticks. Both saw partial water in all five upper columns, with air immediately beyond them. The [near](sluice-1-near.png) and [far](sluice-1-far.png) views submitted 18 and 26 spill faces across 14 and 23 exposed cells, respectively. [Alpha.61](../alpha61/dedicated.json) submitted five faces per view. A cell can have multiple open sides. A [bright square](sluice-3-near.png) remains on the gravel edge. The boat travelled 7.8125 blocks downstream and the reloaded shore reported zero error.
+
+In the [client-only run](client-only.json) the stock host kept all 800 units through five local changes. Opening the gate produced 128 wet cells, 25 downstream. In the [old tank](../alpha61/visuals-guest-1-smooth.png), the median RGB across columns 186–225 changed by at least three levels in one channel at rows 280, 289, 298, 306 and 307. The [new face](visuals-guest-1-smooth.png) had no jump that large between rows 272 and 310. The join at row 311 remains visible.
 
 ## Standalone archives
 
