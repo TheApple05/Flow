@@ -85,6 +85,9 @@ impl IPayloadHandler for Receive {
         if let Some(valid) = super::hulls::accept(&bytes.0) {
             return valid.then_some(()).ok_or_else(fail);
         }
+        if let Some(valid) = crate::spill::consume(&bytes.0) {
+            return valid.then_some(()).ok_or_else(fail);
+        }
         if let Some(valid) = crate::wakes::consume(&bytes.0) {
             return valid.then_some(()).ok_or_else(fail);
         }

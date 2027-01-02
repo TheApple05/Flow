@@ -44,6 +44,21 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
         let pearl=mix(film,vec3<f32>(0.73,0.90,0.96),froth*(0.49+0.41*broken));
         let glint=detail*smoothstep(0.69,0.91,thread)*(0.29+0.28*realistic);
         let alpha=0.12+0.19*veil+0.43*froth+0.11*glint;
+        if flags.x < -1.5 {
+            // The region reports actual eighths crossing the downward
+            // face. A weak release divides into fingers. A full release
+            // fills the gaps between them and catches more sky.
+            let flow=sqrt(clamp(input.color.a,0.0,1.0));
+            let edge=0.18*seam+0.31*braid+0.08*ribbon;
+            let tongue=smoothstep(-0.52,0.34,edge+0.92*flow-0.40);
+            let torn=max(0.0,thread+0.22*broken+0.11*seam);
+            let churn=select(0.0,smoothstep(0.18,0.85,torn),(bits&2u)!=0u);
+            let clean=mix(vec3<f32>(0.012,0.086,0.099),vec3<f32>(0.048,0.40,0.38),veil);
+            let milk=mix(vec3<f32>(0.38,0.72,0.74),vec3<f32>(0.98,0.99,0.94),froth);
+            let pale=mix(clean,milk,churn*(0.48+0.44*flow));
+            let cover=(0.19+0.64*tongue+0.14*glint)*(0.72+0.28*flow);
+            return vec4<f32>((pale+0.68*glint)*sky,cover);
+        }
         return vec4<f32>((pearl+glint)*sky,alpha);
     }
     if ((bits & 128u) != 0u) {

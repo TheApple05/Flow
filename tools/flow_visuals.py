@@ -98,6 +98,7 @@ impl Hooks for Visuals {
             b"pub(crate) fn water_effects(", b"#[allow(dead_code)]\npub(crate) fn water_effects(").replace(
             b"pub fn live_quality(", b"#[allow(dead_code)]\npub fn live_quality(").replace(
             b"pub fn incoming(", b"#[allow(dead_code)]\npub fn incoming(").replace(
+            b"pub fn incoming_spills(", b"#[allow(dead_code)]\npub fn incoming_spills(").replace(
             b"pub fn shoreline(", b"#[allow(dead_code)]\npub fn shoreline(").replace(
             b"crate::shore::view::status()", b'"visuals only"').replace(
             b"crate::shore::view::waterline(host, e, handle, self.sun, silt)", b"0"),

@@ -197,7 +197,7 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
         [_, s] if s == "terrain" => {
             let [inland, simple] = client.scene.submitted;
             return format!(
-                "{} inland={inland} simple={simple} beads={} exits={} line={} falling={} fall_near={} fall_faces={} surface_pipeline={}",
+                "{} inland={inland} simple={simple} beads={} exits={} line={} falling={} fall_near={} fall_faces={} spill_faces={} surface_pipeline={}",
                 crate::terrain::report(),
                 client.scene.lens.visible,
                 client.scene.lens.exits,
@@ -205,6 +205,7 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
                 client.scene.falls.submitted,
                 client.scene.falls.nearby,
                 client.scene.falls.faces.len(),
+                client.scene.falls.pours,
                 u8::from(client.pipeline.is_some())
             );
         }
@@ -1144,6 +1145,16 @@ impl WaterScene {
     }
 }
 
+pub fn incoming_spills(spills: &[crate::terrain::falls::Spill]) {
+    if ENABLED.load(Ordering::Relaxed)
+        && let Ok(mut client) = CLIENT.lock()
+        && client.scene.options.enabled("optics")
+    {
+        let scene = &mut client.scene;
+        scene.falls.receive(scene.clock, spills);
+    }
+}
+
 pub fn incoming(pulses: &[([f64; 3], f64)]) {
     if !ENABLED.load(Ordering::Relaxed) {
         return;
@@ -1269,6 +1280,7 @@ pub fn tick(host: &mut dyn ClientHost) {
         scene.falls.refresh(
             host,
             level,
+            now,
             pos,
             scene.shore,
             radius,
@@ -1278,6 +1290,7 @@ pub fn tick(host: &mut dyn ClientHost) {
         );
     } else if !options.enabled("optics") {
         scene.falls.faces.clear();
+        scene.falls.pours = 0;
     }
     scene.drift();
     let spray = scene.movement(pos, vehicle.is_some());

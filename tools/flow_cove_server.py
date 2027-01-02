@@ -354,6 +354,17 @@ def exercise(args, report, instance, connected):
             travel = report["dam_travel"]
             require(travel["downstream_blocks"] > 0.15, "boat did not drift downstream")
             require(travel["heading_change_degrees"] > 0.3, "no measurable turn at the dam")
+            for camera in ("near", "far"):
+                shut, flow, drained = (poses[k][camera] for k in (0, 1, 4))
+                require(shut.get("spill_faces") == 0, f"{camera}: spill before opening")
+                require(
+                    0 < flow.get("spill_faces", 0) <= flow["falling"] == flow["fall_faces"],
+                    f"{camera}: open gate failed to submit its falling faces: {flow}",
+                )
+                require(
+                    drained.get("spill_faces") == 0,
+                    f"{camera}: check for a lingering spill after closure: {drained}",
+                )
         print(
             "Paired restart passed. Distant steps observed",
             report["distant_verified"],

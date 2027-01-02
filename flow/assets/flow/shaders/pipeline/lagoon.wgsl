@@ -205,8 +205,10 @@ fn timber_line(p:vec3<f32>,flow:vec2<f32>,time:f32,ripple:f32,air_eye:bool,backf
         if d>0.62 {continue;}
         let packed=u32(keel.w);
         let dry=f32(packed&255u)*(1.0/255.0);
-        if air_eye && dry>0.98 && local.y> -0.05 && local.y<0.55 {
-            if d< -0.112 || (backface && d<0.23) {discard;}
+        if air_eye && dry>0.98 && local.y> -0.05 {
+            // The return face of the drawdown is hidden by the near
+            // sheet. Keep its underside when the camera is immersed.
+            if (local.y<0.55 && d< -0.112) || (backface && d<0.59 && local.y<0.755) {discard;}
         }
         if d< -0.27 {continue;}
         let motion=(vec2<f32>(f32((packed>>8u)&127u),f32(packed>>15u))-64.0)*0.125;
@@ -219,12 +221,14 @@ fn timber_line(p:vec3<f32>,flow:vec2<f32>,time:f32,ripple:f32,air_eye:bool,backf
         let shoulder=smoothstep(0.035,2.24,length(relative));
         let trail=wet*(0.72*pressure+0.28*shoulder)*smoothstep(-0.12,0.025,d)
                 *(1.0-smoothstep(0.12,0.62,d));
-        if contact+trail>line.z+line.w {
+        let radius=clamp((d-0.036)/0.564,0.0,1.0);
+        let rise=4.0*radius*(1.0-radius)*wet*smoothstep(0.29,0.65,local.y);
+        if contact+trail+0.23*rise>line.z+line.w {
             let phase=d*23.0+dot(relative,v.xz)*1.72-4.52*time;
             let crease=sin(phase)+0.38*cos(phase*1.64+local.z*5.2);
             // The dry well rises toward the water outside the boat.
             // Its normal points back toward the timber.
-            line=vec4<f32>(side*(-0.45*contact+0.32*trail*crease*ripple),contact,trail);
+            line=vec4<f32>(side*(-0.45*contact-0.58*rise+0.32*trail*crease*ripple),contact,trail);
         }
     }
     return line;
@@ -350,8 +354,28 @@ fn micro(p:vec2<f32>,t:f32)->vec2<f32> {
     let a=dot(p,vec2<f32>(2.92,3.23))-t*2.27;
     let b=dot(p,vec2<f32>(-4.66,2.05))+t*2.61+sin(a)*0.53;
     let c=dot(p,vec2<f32>(7.6,12.7))+sin(b)*0.92-t*3.42;
-    let d=dot(p,vec2<f32>(22.3,-10.4))+cos(c)*0.91+t*4.6;
-    return vec2<f32>(0.68*cos(a)+0.35*sin(b)+0.42*sin(d),0.55*sin(a)-0.56*cos(b)+0.4*cos(c));
+    return vec2<f32>(0.68*cos(a)+0.35*sin(b),0.55*sin(a)-0.56*cos(b)+0.23*cos(c));
+}
+// A short train ends inside its local envelope. Three overlapping
+// envelopes on a triangular grid keep the slope continuous as they travel.
+// Each one has its own propagation direction, length and phase speed.
+fn packet_slope(id:vec2<f32>,d:vec2<f32>,t:f32) -> vec2<f32> {
+    let seed=wave_hash(id);
+    let axis=vec2<f32>(cos(6.2831853*seed),sin(6.2831853*seed));
+    let k=12.2+15.4*fract(seed*29.31);
+    let theta=k*dot(axis,d)-sqrt(9.81*k)*0.39*t+6.2831853*fract(seed*67.87);
+    return axis*sin(theta);
+}
+fn ripple_packets(p:vec2<f32>,t:f32) -> vec2<f32> {
+    let q=(p-vec2<f32>(0.14,-0.09)*t)*0.70;
+    let id=floor(q+dot(q,vec2<f32>(0.3660254)));
+    let a=q-id+dot(id,vec2<f32>(0.21132487));
+    let side=select(vec2<f32>(0.0,1.0),vec2<f32>(1.0,0.0),a.x>a.y);
+    let b=a-side+0.21132487;
+    let c=a-0.57735027;
+    let r=max(vec3<f32>(0.0),vec3<f32>(0.5)-vec3<f32>(dot(a,a),dot(b,b),dot(c,c)));
+    let w=normalize(r*r);
+    return w.x*packet_slope(id,a/0.70,t)+w.y*packet_slope(id+side,b/0.70,t)+w.z*packet_slope(id+1.0,c/0.70,t);
 }
 // Three crossing capillary waves focus refracted sunlight. Approximate
 // the area change under a small bundle of rays by the determinant of the
@@ -588,7 +612,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         // The steep dry well sits outside the smooth sheet. Include the
         // whole wet rim even where the mesh normal is nearly horizontal.
         if timber_count()>0u {
-            let air_eye=eye.y>0.0 && cove[4].w==0.0;
+            let air_eye=cove[4].w==0.0;
             let lit=timber_line(point,film.zw,t,select(0.0,1.0,(effects&32u)!=0u),air_eye,under);
             // Only the high frequencies disappear with distance. The
             // water mask and shadow need to survive at glancing angles.
@@ -638,13 +662,11 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         let ribbons=sin(streak+1.4*ripples.x)+0.38*sin(1.88*streak-ripples.y);
         capillary+=(vec2<f32>(-0.62,0.78)+0.53*swell)*fold*0.46+drift*sin(roll);
         capillary+=(vec2<f32>(-0.26,0.96)+0.77*curl)*ribbons*select(0.48,0.71,realistic)*(0.36+strength_group*0.89);
-        if fine>0.0 {
-            let q=s+swell*0.37+curl*0.22-drift*0.092*sin(roll)+0.066*ripples;
-            let x=dot(q,vec2<f32>(13.14,27.1))-t*5.37+0.8*fold;
-            let y=dot(q,vec2<f32>(42.1,-12.09))+1.4*ripples.x-t*7.6;
-            let crease=vec2<f32>(0.43,0.91)*sin(x+ripples.y)+vec2<f32>(0.96,-0.27)*cos(y);
-            let sharp=sin(2.62*x+0.48*y+fold)+sin(2.13*y-1.9*ripples.x+streak);
-            capillary+=(crease*select(0.50,0.68,realistic)+vec2<f32>(0.12,0.18)*sharp*fine)*fine*(1.11-0.53*strength_group);
+        let packet_detail=1.0-smoothstep(0.026,0.075,grad);
+        if packet_detail>0.0 {
+            let q=wave_uv+curl*0.19-drift*0.09*sin(roll);
+            let short=ripple_packets(q,t);
+            capillary+=short*select(0.90,1.17,realistic)*packet_detail*(1.06-0.38*strength_group);
         }
     }
     let wet_edge=bank+timber.xy+select(vec2<f32>(0.0),wash.xy,(effects&32u)!=0u);

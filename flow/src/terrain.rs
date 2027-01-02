@@ -527,7 +527,7 @@ pub fn sync(host: &mut dyn ClientHost, enabled: bool, clear: bool, next: Option<
     }
 }
 
-const SIDES: [[i32; 2]; 4] = [[-1, 0], [0, 1], [1, 0], [0, -1]];
+pub(crate) const SIDES: [[i32; 2]; 4] = [[-1, 0], [0, 1], [1, 0], [0, -1]];
 // A worker has a snapshot and can see a one-cell border. Reuse reads
 // within that callback only, including across consecutive Y layers.
 // A call for a deeper column sample goes straight to the snapshot.
