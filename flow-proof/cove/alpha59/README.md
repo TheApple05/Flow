@@ -99,3 +99,19 @@ All four rapid samples reported zero horizontal motion. The actual positions mov
 The [trial](../../../tools/flow_boats.py) now uses the same 225-step spring and 372-step start as the driver check. The operator measures successive positions with the rider aboard. Two intervals must show at most one eighth of a block of horizontal travel near the surface before the first rapid charge. Nothing anchors the boat. The charge, one-step interval, 1.14 heel limit, four wetted supports, 165° roll, passenger and click checks remain unchanged.
 
 Since the tested nightly, upstream has changed [boat seat height](https://github.com/horizon-rust/horizon/commit/eb249bcd9a807bd528dd97189523be74e1ddd5d8), [movement bookkeeping](https://github.com/horizon-rust/horizon/commit/a3ff7c989b794a3ed18fd6820f48c37099e7ed38), [powder snow](https://github.com/horizon-rust/horizon/commit/a3c9e35b9cc53d7ac33cb36f0dabd23da5b4e72b), [paddle trigonometry](https://github.com/horizon-rust/horizon/commit/7b133dcaf7ead6eec671fe9471e9b70f7b811611) and [redstone ore contact](https://github.com/horizon-rust/horizon/commit/b96e706a49dd9ce65d3177fbaaeffc441b5188a1). They do not implement Flow’s roll test. All results here use the pinned nightly.
+
+## Capsize and recovery after settling
+
+[Trial revision](https://github.com/TheApple05/Flow/commit/474fc530fc5652256e3e9bb3658c3ef2e55a6ae7) · [Two clients, one server and a restart](capsize.json) · [Independent read of the save](rescue-footprint.json)
+
+| After the fast wave | After righting and boarding |
+| --- | --- |
+| ![Boat inverted, rider ejected](capsize-inverted.png) | ![Boat upright with rider](capsize-seated.png) |
+
+This run used the same installed alpha.59 client and server libraries as the [miss](#missed-capsize-during-drift). Only the test setup changed. It started with the same 13,158,031 units as the separate driver test. The earlier drifting run started with 13,286,240.
+
+- The slow 212,992-unit pulse left 3,072 units in the [hold](capsize-flooded.png). All 3,072 survived the restart. Turning flooding off returned them to the pool. At the bottom step the empty hull rose from Y 60 to [Y 62.675](capsize-afloat.png).
+- The occupied hull initially travelled 0.241 blocks between readings. The next two intervals were 0.076 and 0.089. The four rapid charges added the same 212,992 units. Heel reached 664, 776, 1,052 and 1,094 per thousand of the capsize limit. Inversion started on the third. Both clients reported 180° with boarding closed. A forced mount also failed.
+- A real empty-hand click at 2.486 blocks [righted the boat](capsize-after-attempt.png). Another at 1.942 boarded it. The occupied boat [moved 5.020 blocks and turned 59.377°](capsize-rowing.png) with cargo 50 and no water aboard. The final save at step 2,269 held one boat, no dirty columns and 13,584,015 units, exactly the starting water plus both charges.
+
+The fixed setup demonstrates recovery. It does not predict capsizes in natural surf or resolve the missed inversion in a moving berth. The dry rider is visible. A pale triangle under the bow and dark facets on the far side of the depression remain visible after boarding.
