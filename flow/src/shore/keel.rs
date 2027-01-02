@@ -2,7 +2,9 @@
 //! masks the interior of a boat. A replacement model suppresses that mask.
 //! A small patch of the sheet follows the timber down to the keel instead
 //! of painting displaced water across the seats. No server water is removed.
+use super::codec::Sample;
 use super::hulls;
+use crate::menu::Moment;
 use crate::surf::{H, N, W};
 use crate::surface::drift::plane_at;
 
@@ -14,6 +16,7 @@ pub(super) struct Hull {
     pub pitch: f32,
     pub roll: f32,
     pub water: f32,
+    pub blade: Option<usize>,
 }
 
 #[derive(Clone, Copy)]
@@ -75,9 +78,12 @@ impl Section {
 pub(super) struct Contacts {
     boats: Vec<Section>,
     cells: Vec<u32>,
+    strokes: Vec<([f64; 3], Moment)>,
 }
 
-const DIV: usize = 4;
+pub(super) const STROKES: usize = 4;
+const LIFETIME: f32 = 2.6;
+const DIV: usize = 6;
 const ROW: usize = DIV + 1;
 type Quad = [[f32; 3]; 4];
 type UV = [[f32; 2]; 4];
@@ -103,11 +109,44 @@ impl Contacts {
         })
     }
 
-    pub fn observe(&mut self, origin: [f64; 3], detailed: bool) {
+    // A dip stays in the water after the oar and the boat have moved on.
+    // Keep the hit in world coordinates. Only the small offset gets rounded.
+    fn dip(&mut self, b: &Section, side: usize, origin: [f64; 3], cells: &[Sample]) {
+        let [x, y, z] = b.keel;
+        let [px, pz] = crate::vessel::stations([x, z], [-b.sin, b.cos])[side + 2];
+        if b.dry <= 0. || !(0.0..W as f32).contains(&px) || !(0.0..H as f32).contains(&pz) {
+            return;
+        }
+        let water = cells[pz as usize * W + px as usize];
+        if water.depth < 0.03125 || !(-0.35..1.04).contains(&(water.height - y)) {
+            return;
+        }
+        let at = [px, water.height, pz];
+        let world = std::array::from_fn(|k| origin[k] + f64::from(at[k]));
+        if self.strokes.len() == STROKES {
+            self.strokes.remove(0);
+        }
+        self.strokes.push((world, Moment::now()));
+    }
+
+    pub(super) fn strokes(&self, origin: [i32; 3]) -> impl ExactSizeIterator<Item = [f32; 4]> + '_ {
+        self.strokes.iter().map(move |&(point, stamp)| {
+            let [x, y, z] = std::array::from_fn(|k| (point[k] - f64::from(origin[k])) as f32);
+            [x, y, z, stamp.elapsed().as_secs_f32() / LIFETIME]
+        })
+    }
+
+    pub fn observe(&mut self, origin: [f64; 3], detailed: bool, cells: &[Sample]) {
         self.boats.clear();
+        self.strokes
+            .retain(|(_, t)| detailed && t.elapsed().as_secs_f32() < LIFETIME);
         hulls::take_drawn(|h| {
             if detailed {
-                self.add(Section::new(h, origin));
+                let boat = Section::new(h, origin);
+                if let Some(side) = h.blade {
+                    self.dip(&boat, side, origin, cells);
+                }
+                self.add(boat);
             }
         });
     }
@@ -151,10 +190,18 @@ impl Contacts {
             // Match the two original triangles, including both sloping
             // sides. Neighbouring cells therefore share their edge.
             let a = if v > u { 1 } else { 3 };
+            // Interpolate the two edges in cell space. Adjacent tiles
+            // evaluate shared samples in the same direction, even at
+            // fractions like 1/6 that are inexact in binary.
             let p = std::array::from_fn(|axis| {
-                corners[0][axis] * (1. - u.max(v))
-                    + corners[a][axis] * (u - v).abs()
-                    + corners[2][axis] * u.min(v)
+                let from = corners[0][axis];
+                let mid = corners[a][axis];
+                let first = if u.max(v) == 1. {
+                    mid
+                } else {
+                    from + (mid - from) * u.max(v)
+                };
+                first + (corners[2][axis] - mid) * u.min(v)
             });
             let mut mask = self.cells[i];
             let mut y = p[1];
@@ -206,6 +253,7 @@ mod tests {
                 water,
                 roll,
                 pitch: 0.,
+                blade: None,
             },
             base,
         )
@@ -254,6 +302,27 @@ mod tests {
             [moving.sin, moving.cos, moving.slope[0], moving.slope[1]]
         );
         assert_eq!(sections.next().unwrap()[0][3] as u32 >> 8, 64 + (64 << 7));
+    }
+
+    #[test]
+    fn a_paddle_ring_needs_water_and_stays_at_the_station_where_it_was_made() {
+        let mut c = Contacts::default();
+        let origin = [18_000_000, 56, -18_000_000];
+        let mut water = vec![Sample::default(); N];
+        let mut b = hull(0., 0., 0.);
+        c.dip(&b, 0, origin.map(f64::from), &water);
+        assert_eq!(c.strokes(origin).len(), 0);
+        let wet = &mut water[4 * W + 5];
+        wet.height = 2.8;
+        wet.depth = 1.0;
+        c.dip(&b, 0, origin.map(f64::from), &water);
+        c.dip(&b, 1, origin.map(f64::from), &water);
+        b.keel[2] += 3.;
+        c.add(b);
+        let mut hits = c.strokes(origin);
+        let [x, y, z, _] = hits.next().unwrap();
+        assert!((x - 5.29).abs() < 0.001 && (z - 4.71).abs() < 0.001 && (y - 2.8).abs() < 0.001);
+        assert!(hits.next().is_none());
     }
 
     #[test]

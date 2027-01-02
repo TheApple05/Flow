@@ -77,7 +77,9 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let uv=select(grid,(floor(grid*16.0)+0.5)/16.0,voxel);
     let p=uv*(6.2831853/256.0);
     let t=select(frame.time,floor(frame.time*12.0)/12.0,voxel);
-    let footprint=max(length(dpdx(input.uv)),length(dpdy(input.uv)));
+    // Packed material bands can put UVs above 200,000. A derivative
+    // across their rounded low bits makes bright steps on a moving sheet.
+    let footprint=max(length(dpdx(input.position.xz)),length(dpdy(input.position.xz)));
     let detail=1.0-smoothstep(0.044,0.19,footprint);
     let position=input.position+banks[0].xyz;
     let plane=cross(dpdx(input.position),dpdy(input.position));
@@ -129,7 +131,7 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
         let broken=sin(dot(p,vec2<f32>(-673.0,-917.0))+1.29*leading+0.9*ripple+t*5.54);
         let train=vec2<f32>(-0.46,0.89)*leading+vec2<f32>(0.59,0.80)*broken*fine;
         let fold=0.86*micro+0.76*train+0.68*up.xz*bow;
-        slope+=fold*(0.072+0.034*open+0.04*thunder)*moving*detail;
+        slope+=fold*(select(0.131,0.187,real)+0.034*open+0.04*thunder)*moving*detail;
     }
     if !voxel && detail>0.04 && up.y>0.68 {
         slope+=rim_slope(position,detail);
@@ -175,17 +177,23 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let exposure=smoothstep(-0.21,0.32,dot(normal.xz,eye.xz));
     let over_bed=smoothstep(0.015,0.6,path);
     let shape=moving*over_bed;
-    let split=1.0-shape*(0.60-0.49*exposure);
+    let slope_length=length(up.xz);
+    let front=smoothstep(0.065,0.43,slope_length)*shape;
+    let split=1.0-shape*(0.79-0.63*exposure);
     let ridge=exp(-14.0*abs(reflected.y-0.105))*smoothstep(-0.1,0.06,reflected.y)*fine*shape;
     let facing=select(1.0,mix(0.20,1.0,smoothstep(-0.06,0.16,dot(eye,normal))),rolling);
-    let haze=clamp(0.17+0.79*scattered+0.09*thunder+0.09*shape*(1.0-exposure),0.0,1.0);
+    let thin=smoothstep(0.01,0.51,min(path,depth));
+    let haze=clamp(0.066+0.14*thin+0.85*scattered+0.09*thunder+0.13*shape*(1.0-exposure),0.0,1.0);
     let glint=clamp(0.35*glare,0.0,1.0);
-    let silver=clamp(fresnel*facing+glint+0.22*ridge,0.0,1.0);
+    let fringe=front*(0.17+0.58*smoothstep(0.32,0.82,0.65*bow+0.49*shear));
+    let silver=clamp(fresnel*facing+glint+0.35*ridge+fringe,0.0,1.0);
     let opacity=mix(haze,1.0,silver);
     let curl=smoothstep(0.08,0.53,length(normal.xz))*exposure*(1.0-turbidity);
     let blue_light=vec3<f32>(0.012,0.38,0.35)*curl*shape*daylight*bottom.z;
     let flash=vec3<f32>(1.0,0.83,0.54)*1.7*glare*glare*shape;
-    var color=mix(water*split+blue_light,mirror+flash,silver/opacity);
+    let clear=mix(water*split+blue_light,vec3<f32>(0.008,0.043,0.079)*daylight,
+                  0.46*shape*(1.0-exposure)*(1.0-turbidity));
+    var color=mix(clear,mirror+flash,silver/opacity);
     // A sloping surface can pass through eye height without crossing
     // the camera. Its geometric plane determines which side we see.
     if water_side<0.0 {
@@ -195,11 +203,12 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let crest=max(roughness,impact)*smoothstep(0.10,0.25,length(up.xz))*smoothstep(0.16,0.86,cos(drift)+0.38*sin(wind));
     let lace=0.17*shear+0.11*bow+0.12*ripple+0.078*sin(wind*11.0+3.12*bow);
     let thread=1.0-smoothstep(0.015,0.12,abs(lace-0.064));
-    let rushing=smoothstep(0.14,0.48,length(up.xz))*moving;
-    let air=0.94*impact+0.68*crest+0.42*rushing;
+    let rushing=smoothstep(0.10,0.43,slope_length)*moving;
+    let air=0.94*impact+0.53*crest+0.68*rushing;
     let dense=smoothstep(0.52,1.06,air+lace*detail*max(roughness,impact));
     let film=fine*thread*smoothstep(0.1,0.84,air)*0.83;
-    let foam=select(0.0,max(dense,film),foam_enabled);
+    let flecks=thread*front*smoothstep(0.09,0.58,0.56+0.26*ripple-0.27*shear);
+    let foam=select(0.0,max(max(dense,film),0.94*flecks),foam_enabled);
     color=mix(color,vec3<f32>(0.77,0.93,0.95)*(daylight+glow),foam);
     if voxel && detail>0.0 {
         // Match the falling and shore water. Keep the shelf's shadow

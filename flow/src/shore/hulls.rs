@@ -66,12 +66,22 @@ struct History {
     to: Pose,
     stamp: Moment,
     drawn: Option<(super::keel::Hull, Moment)>,
+    blade: Option<(f32, Moment)>,
 }
 impl History {
     fn sample(&self) -> Option<Pose> {
         let age = self.stamp.elapsed().as_secs_f32();
         (age <= 1.2).then(|| self.from.toward(self.to, (age / 0.15).min(1.)))
     }
+}
+
+// The server disturbs one aft station on each forward half-turn.
+// Track the angle used by the displayed paddles. Never replay an old
+// stroke on a new observer, an occlusion or a backwards correction.
+fn entry(previous: f32, angle: f32) -> Option<usize> {
+    let arc = (angle - previous).rem_euclid(TAU);
+    let side = |a: f32| usize::from(a.rem_euclid(TAU) >= PI);
+    (arc < PI && side(previous) != side(angle)).then(|| side(angle))
 }
 
 fn decode(raw: &[u8]) -> Option<BTreeMap<u32, Pose>> {
@@ -131,6 +141,11 @@ pub fn accept(b: &[u8]) -> Option<bool> {
                     .get(&id)
                     .and_then(History::sample)
                     .unwrap_or_default();
+                let blade = d
+                    .poses
+                    .get(&id)
+                    .and_then(|h| h.blade)
+                    .filter(|_| !to.unsafe_to_board);
                 let drawn = d
                     .poses
                     .get(&id)
@@ -143,6 +158,7 @@ pub fn accept(b: &[u8]) -> Option<bool> {
                         to,
                         stamp,
                         drawn,
+                        blade,
                     },
                 )
             })
@@ -358,7 +374,14 @@ pub fn draw(e: &mut RenderNonLivingPreEvent<'_>) -> Flow {
         && let Some(transform) = draw.entity_transform()
         && let Some(history) = deck.poses.get_mut(&e.entity.id)
     {
+        let stamp = Moment::now();
+        let blade = history
+            .blade
+            .replace((p.stroke, stamp))
+            .filter(|(_, then)| then.elapsed().as_secs_f32() < 0.35)
+            .and_then(|(prev, _)| entry(prev, p.stroke));
         let hull = super::keel::Hull {
+            blade,
             position: transform.position_at(e.entity.partial),
             travel: [0, 2].map(|k| (transform.position[k] - transform.previous_position[k]) as f32),
             yaw: e.entity.yaw.to_radians() - p.slip,
@@ -370,7 +393,7 @@ pub fn draw(e: &mut RenderNonLivingPreEvent<'_>) -> Flow {
             && hull.yaw.is_finite()
             && hull.travel.iter().all(|x| x.is_finite())
         {
-            history.drawn = Some((hull, Moment::now()));
+            history.drawn = Some((hull, stamp));
         }
     }
     deck.draws = deck.draws.saturating_add(1);
@@ -380,6 +403,16 @@ pub fn draw(e: &mut RenderNonLivingPreEvent<'_>) -> Flow {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn paddle_entry_uses_one_side_even_when_the_interpolated_angle_wraps() {
+        assert_eq!(entry(PI - 0.08, PI + 0.04), Some(1));
+        assert_eq!(entry(TAU - 0.09, 0.07), Some(0));
+        assert_eq!(entry(-0.09, 0.07), Some(0));
+        assert_eq!(entry(0.07, TAU - 0.09), None);
+        assert_eq!(entry(0.07, 0.07), None);
+        assert_eq!(entry(PI + 0.01, PI + 0.16), None);
+    }
+
     #[test]
     fn network_rows_are_bounded_and_duplicate_boat_ids_are_refused() {
         let mut fleet = Fleet::default();

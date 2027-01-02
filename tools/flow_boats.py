@@ -117,6 +117,8 @@ def observe_dam(c, g, folder, snapshots):
             client.call("look-at", (x - 98.5) * 0.5, (y + 68) * 0.5, (z + 18.5) * 0.5)
             client.call("wait", 3)
             client.call("screenshot", folder / f"sluice-{step}-{name}.png")
+            if step in (0, 4):
+                at[name] = observer(client, "flowstyle terrain", "inland=")
             if step == 4:
                 client.call("key", "f1", "tap")
                 client.command("gamemode creative @s")
@@ -354,7 +356,8 @@ def driver_crest(c, g, out, folder):
     g.call("look-at", x, y + 0.25, z)
     g.call("wait", 5)
     g.call("screenshot", folder / "seat-above.png")
-    row(c, g, out, folder)
+    out["berth_surface"] = observer(g, "flowstyle status", "hull_cells=")
+    row(c, g, out, folder, record_stroke=True)
     out["final"] = status(g)
     require(out["final"]["stored"] == out["balance"]["stored"], "rowing changed storage")
     require(out["height_in_range"], "driver started outside the reference height range")
@@ -488,13 +491,28 @@ def contact(c, g):
     }
 
 
-def row(c, g, out, folder):
+def row(c, g, out, folder, *, record_stroke=False):
     """Exercise steering after boarding without another mount or teleport."""
     start = motion(g)
+    if record_stroke:
+        # Keep the spectator at one point through the stroke and recovery.
+        # The boat faces +Z when summoned. Look just ahead of its right rail.
+        x, y, z = start["Pos"]
+        g.command(f"tp @s {x + 3.4} {y + 0.36} {z - 2.9}")
+        g.call("wait", 6)
+        g.call("look-at", x, y + 0.33, z + 1.1)
+        g.call("wait", 5)
+        g.call("screenshot", folder / "before-stroke.png")
     with key(c, "w"):
         c.call("wait", 9)
         with key(c, "d"):
             c.call("wait", 5)
+            if record_stroke:
+                g.call("screenshot", folder / "stroke.png")
+    if record_stroke:
+        out["stroke_surface"] = observer(g, "flowstyle status", "hull_cells=")
+        g.call("wait", 5)
+        g.call("screenshot", folder / "wake.png")
     c.call("wait", 23)
     stop = follow(g, folder, "rowing")
     shift = [b - a for a, b in zip(start["Pos"], stop["Pos"])]
@@ -505,6 +523,8 @@ def row(c, g, out, folder):
     }
     require(out["rowing"]["distance"] >= 0.6 and abs(turn) >= 1, "no paddle response")
     require(out["rowing"]["hull"]["riders"] == 1, "passenger lost while steering")
+    if record_stroke:
+        out["rowing"]["surface"] = observer(g, "flowstyle status", "hull_cells=")
 
 
 def board(c, g, out, folder):

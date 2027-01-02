@@ -609,7 +609,6 @@ pub(crate) struct WaterCorner {
     sum: f64,
     weight: u8,
     dry: u8,
-    high: bool,
     full: bool,
 }
 
@@ -618,7 +617,6 @@ impl WaterCorner {
     pub(crate) fn water(&mut self, level: f64) {
         let source = level >= 0.88;
         let weight = if source { 10 } else { 1 };
-        self.high |= source;
         self.full |= level >= 1.;
         self.weight += weight;
         self.sum += level * f64::from(weight);
@@ -630,18 +628,19 @@ impl WaterCorner {
     }
 
     #[inline]
-    pub(crate) fn level(self) -> f64 {
+    pub(crate) fn level(&self) -> f64 {
         if self.full {
             return 1.;
         }
         let y = self.sum / f64::from(self.weight.max(1));
-        if self.high || self.dry == 0 {
+        if self.dry == 0 {
             return y;
         }
-        // Blend toward a thin film at a free tip. Keep the wet four-way
-        // interior at the measured level and never pinch it to zero.
+        // The first advancing cell on gravel can itself be eight eighths.
+        // A source affects the interior weighting, but its near face still
+        // runs out over the exposed bed. Leave a thin continuous film.
         let wet = 1. - 0.25 * f64::from(self.dry);
-        y * (0.09 + 0.91 * wet * wet)
+        y * (0.055 + 0.945 * wet * wet * wet)
     }
 }
 
@@ -665,7 +664,7 @@ fn corner(
                 return 1.;
             }
             edge.water(f64::from(h));
-        } else if own < 0.88 && keys.air.contains(&block) {
+        } else if keys.air.contains(&block) {
             let under = window.state(level, [p[0], y - 1, p[2]]).block();
             if !keys.wet(under) && !keys.air.contains(&under) {
                 edge.dry_bed();
@@ -811,7 +810,7 @@ impl SectionGeometry for Water {
                         falls::Hint::collect(&mut hints, [x, y, z], open, light);
                     }
                     let tint_side = tint(biome, depth as u32, true);
-                    let film = top && depth == 1 && h < 0.88;
+                    let film = top && depth == 1 && h < 1.;
                     if top {
                         let mut shade = tint(biome, depth as u32, false);
                         if film {
@@ -898,6 +897,19 @@ mod tests {
                 assert_eq!(at(false), 1.);
             }
         }
+    }
+
+    #[test]
+    fn a_source_runs_out_on_gravel_and_holds_at_a_cliff() {
+        let mut c = WaterCorner::default();
+        c.water(8. / 9.);
+        c.water(8. / 9.);
+        assert!((c.level() - 8. / 9.).abs() < 1e-9);
+        c.dry_bed();
+        c.dry_bed();
+        assert!((0.08..0.16).contains(&c.level()));
+        c.water(1.);
+        assert_eq!(c.level(), 1.);
     }
 
     #[test]

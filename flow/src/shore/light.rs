@@ -10,7 +10,7 @@ const SIDE: usize = 64;
 const ROWS: usize = 8;
 const BODIES: usize = 8;
 const TIMBER: u32 = 0x976031;
-const HEADER: usize = 5 + BODIES * 2;
+const HEADER: usize = 5 + super::keel::STROKES + BODIES * 2;
 const MATERIALS: usize = HEADER + SIDE * SIDE;
 const ROW_BYTES: usize = 16 * SIDE;
 const SLOPES: usize = MATERIALS + N + super::codec::SWATCHES;
@@ -427,12 +427,17 @@ impl Field {
         let packed_count = header.len() + 12;
         encode(&mut header, [r, g, b, 0.]);
         let [r, g, b] = optics.map_or([1.; 3], |v| v.tint.map(|k| k.clamp(0., 2.)));
-        encode(&mut header, [r, g, b, self.weather]);
+        let strokes = contacts.strokes(frame.origin);
+        encode(&mut header, [r, g, b, strokes.len() as f32]);
         encode(
             &mut header,
             frame.mouth.map_or([0.; 4], |[x, y, z]| [x, y, z, 1.]),
         );
         encode(&mut header, medium);
+        for dip in strokes {
+            encode(&mut header, dip);
+        }
+        header.resize((5 + super::keel::STROKES) * 16, 0);
         let mut total = 0;
         for pair in boats.chain(actors).take(BODIES) {
             for p in pair {
@@ -643,15 +648,15 @@ mod tests {
 
     #[test]
     fn rows_and_tracer_planes_have_separate_aligned_writes() {
-        assert_eq!(HEADER, 21);
-        assert_eq!(MATERIALS, 4117);
-        assert_eq!(MATERIALS + crate::surf::N, 5397);
-        assert_eq!(SLOPES, 5477);
-        assert_eq!(CONTACTS, 6757);
-        assert_eq!(BREEZE, 6901);
-        assert_eq!(EMISSION, 6922);
-        assert_eq!(SWELL, 7242);
-        assert_eq!(BYTES, 124064);
+        assert_eq!(HEADER, 25);
+        assert_eq!(MATERIALS, 4121);
+        assert_eq!(MATERIALS + crate::surf::N, 5401);
+        assert_eq!(SLOPES, 5481);
+        assert_eq!(CONTACTS, 6761);
+        assert_eq!(BREEZE, 6905);
+        assert_eq!(EMISSION, 6926);
+        assert_eq!(SWELL, 7246);
+        assert_eq!(BYTES, 124128);
         assert_eq!(SIDE / ROWS, u8::BITS as usize);
         assert_eq!(ROW_BYTES * SIDE + HEADER * 16, MATERIALS * 16);
         let mut row = Vec::new();

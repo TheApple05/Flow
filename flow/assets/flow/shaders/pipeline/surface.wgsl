@@ -14,7 +14,7 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
     let light = pow(f32((bits >> 2u) & 15u) / 15.0, 2.2);
     let p = uv * (6.2831853 / 256.0);
     let t = select(frame.time, floor(frame.time * 10.0) * 0.1, voxel);
-    let footprint = max(length(dpdx(input.uv)), length(dpdy(input.uv)));
+    let footprint = max(length(dpdx(input.position)), length(dpdy(input.position)));
     let detail = 1.0 - smoothstep(0.022, 0.13, footprint);
 
     // Derive the reflecting plane from this frame's displaced vertices, so
@@ -75,7 +75,7 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
         return vec4<f32>(input.color.rgb*spectrum*light,input.color.a*focus*detail);
     }
     let ripples = vec2<f32>(cos(a) + 0.52*eddy, cos(b) + 0.73*chop);
-    let strength = select(0.081+0.035*realistic,0.04+0.036*realistic,voxel);
+    let strength = select(0.129+0.051*realistic,0.04+0.036*realistic,voxel);
     let steepness = strength*roughness + 0.09*impact;
     let n = normalize(up + vec3<f32>(ripples.x, 0.03, ripples.y) * steepness * detail);
     let ray = reflect(-eye, n);
@@ -89,7 +89,9 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
     let energy = select(roughness,0.0,voxel);
     let side = 1.0-energy*(0.43-0.40*swing);
     let shallows = input.color.rgb * (0.67 + crest*0.73)*side;
-    let stripe = exp(-14.0*abs(ray.y-0.095))*energy*detail;
+    let lip = smoothstep(0.07,0.44,length(up.xz))*energy*detail;
+    let tip = lip*smoothstep(-0.21,0.73,0.61*eddy+0.57*chop);
+    let stripe = exp(-14.0*abs(ray.y-0.095))*energy*detail+0.84*tip;
     let sheen = mix(shallows, sky, clamp(0.08 + fresnel + 0.23*stripe,0.0,1.0));
 
     // Steep moving crests and turbulent impact zones aerate. Break the edge
@@ -98,12 +100,12 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
     let breaker = crest * smoothstep(0.086,0.24,strain);
     let radial = length(fract(uv) - vec2<f32>(0.5) + 0.085*vec2<f32>(eddy,chop));
     let eddy_lift = 1.0 - smoothstep(0.21,0.62,radial);
-    let air = clamp((0.28 + 0.66*eddy_lift)*impact + 0.87*breaker, 0.0, 1.0);
+    let air = clamp((0.28 + 0.66*eddy_lift)*impact + 0.75*breaker + 0.61*tip, 0.0, 1.0);
     let lace = 0.5 + 0.20*chop + 0.16*eddy +
         0.14*sin(dot(p,vec2<f32>(932.0,631.0)) - 2.5*t + chop + eddy);
     let foam = select(0.0, mix(air, smoothstep(0.63,0.89,air + lace*0.58), detail), foam_enabled);
     let color = mix(sheen + vec3<f32>(glint), vec3<f32>(0.77,0.92,0.97), foam);
-    let cover = 0.13 + realistic*0.21 + 0.38*fresnel + 0.22*glint + 0.20*stripe;
+    let cover = 0.21 + realistic*0.21 + 0.45*fresnel + 0.26*glint + 0.28*stripe;
     let opacity = mix(cover, 0.91, foam) * input.color.a;
     return vec4<f32>(color * (0.035 + 0.965*light), opacity);
 }

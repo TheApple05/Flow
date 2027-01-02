@@ -210,6 +210,7 @@ pub fn clear() {
         c.submitted = 0;
         c.mesh.bubbles = Default::default();
         c.mesh.sediment = Default::default();
+        c.mesh.contacts = Default::default();
         c.mesh.sea.clear();
         c.mesh.banks = Default::default();
         c.mesh.drift = Default::default();
@@ -302,7 +303,7 @@ pub fn status() -> String {
         })
         .unwrap_or_default();
     format!(
-        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} offshore={} {motion}{coverage} beads={} icicles={} hull_cells={} grains={}",
+        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} offshore={} {motion}{coverage} beads={} icicles={} hull_cells={} grains={} dips={} lagoon={}",
         f.now.step,
         c.submitted,
         c.mesh.veil.fog,
@@ -312,7 +313,9 @@ pub fn status() -> String {
         c.mesh.hanging[0],
         c.mesh.hanging[1],
         c.mesh.hull_cells,
-        c.mesh.grains_drawn
+        c.mesh.grains_drawn,
+        c.mesh.contacts.strokes(f.now.origin).len(),
+        u8::from(c.mesh.lagoon)
     )
 }
 
@@ -839,6 +842,7 @@ struct Mesh {
     grains_drawn: usize,
     contacts: super::keel::Contacts,
     hull_cells: usize,
+    lagoon: bool,
     sea: offshore::Patch,
     drift: drift::Drift,
     veil: haze::Veil,
@@ -2287,6 +2291,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
     *submitted = 0;
     mesh.veil.reset();
     mesh.luminous = 0;
+    mesh.lagoon = false;
     let enabled = crate::surface::effect("optics");
     let shader = if enabled {
         replacement.or(*pipeline)
@@ -2381,7 +2386,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
         None
     };
     mesh.contacts
-        .observe(mat.origin, !f.now.distant && mat.builtin);
+        .observe(mat.origin, !f.now.distant && mat.builtin, &f.now.cells);
     mesh.assemble(f, mat, (elapsed * 20. / dt as f32).min(1.));
     let mut watch = Watch::new();
     let n = mesh.quads.len().min(capacity);
@@ -2419,6 +2424,7 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
                 start = boundary;
                 *submitted += boundary;
                 mesh.luminous = light.luminous;
+                mesh.lagoon = true;
             }
         }
         if start < n && e.draw.pipeline_quads(handle, &mesh.quads[start..n]).is_ok() {
