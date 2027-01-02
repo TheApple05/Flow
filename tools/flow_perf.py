@@ -8,6 +8,7 @@ import re
 import shutil
 import subprocess
 import time
+from math import floor
 from pathlib import Path
 
 from flow_basin import Client, require, setup, sides, volume
@@ -79,19 +80,21 @@ def scene(c, mode):
     require(sides(volume(c.blocks())) == [800, 0], "initial tank mismatch")
 
 
-def cove(c, mode, quality):
+def cove(c, mode, quality, *, lake=False):
     from flow_cove_run import status
+    from flow_take import VIEWS
 
+    position, target = VIEWS["lake" if lake else "curtain"]
     c.call("wait-for", "loaded", "--timeout", 55)
     for command in (
         "gamemode spectator @s",
         "weather clear 600",
         "time set noon",
-        "tp @s 8.5 65 18.5",
+        "tp @s " + " ".join(map(str, position)),
     ):
         c.command(command)
     c.call("wait", 8)
-    c.call("look-at", 0.5, 67.5, -9.5)
+    c.call("look-at", *target)
     c.call("key", "f1", "tap")
     c.call("wait-for", "loaded", "--timeout", 55)
     if mode == "disabled":
@@ -111,15 +114,17 @@ def cove(c, mode, quality):
         )
     c.call("wait", 100)
     require(
-        c.call("state")["player"]["block_pos"] == [8, 65, 18], "cove camera mismatch"
+        c.call("state")["player"]["block_pos"] == [floor(x) for x in position],
+        "cove camera mismatch",
     )
     if mode == "disabled":
         from flow_review import feedback
 
         feedback(c, "surf", "paused")
     if mode in COVE_ACTIVE:
-        start = status(c)
-        require(start["impacts"] > 0, "no working curtain")
+        start = status(c, travelling=lake)
+        if not lake:
+            require(start["impacts"] > 0, "no working curtain")
         return start
     return {}
 
@@ -243,8 +248,9 @@ def trial(args, mode, run):
     folder.mkdir()
     game = folder / "game"
     game.mkdir()
+    distance = 7 if args.lake else 4
     (game / "options.txt").write_text(
-        "maxFps:260\nenableVsync:false\nrenderDistance:4\n"
+        f"maxFps:260\nenableVsync:false\nrenderDistance:{distance}\n"
     )
     sock = str(folder / "control.sock")
     wasm = args.wasm if mode == "disabled" or mode in ACTIVE else None
@@ -260,7 +266,8 @@ def trial(args, mode, run):
     result = {
         "run": run,
         "mode": mode,
-        "scenario": "cove" if args.showcase else "gate",
+        "scenario": "lake" if args.lake else "cove" if args.showcase else "gate",
+        "render_distance": distance,
         "quality": args.quality,
         "seconds_per_window": args.seconds,
         "loader": "stock" if mode == "stock" else ("wasm" if wasm else "native"),
@@ -319,7 +326,7 @@ def trial(args, mode, run):
                 "--name",
                 "FlowHost",
                 "--render-distance",
-                "4",
+                str(distance),
                 "--no-experimental-warning",
             ],
             stdout=log,
@@ -342,7 +349,19 @@ def trial(args, mode, run):
                 raise RuntimeError(f"start failed in {folder.name}")
             result["startup_seconds"] = time.monotonic() - (deadline - 105)
             if args.showcase:
-                result["before"] = cove(c, mode, args.quality)
+                result["before"] = cove(c, mode, args.quality, lake=args.lake)
+                if args.lake:
+                    from flow_take import VIEWS, view_clearance
+
+                    result["position"], result["target"] = VIEWS["lake"]
+                    result["eye_volume"] = view_clearance(c, result["position"])
+                    if mode in COVE_ACTIVE:
+                        from flow_boats import observer
+
+                        result["terrain"] = observer(c, "flowstyle terrain", "inland=")
+                    if not args.preview:
+                        c.call("screenshot", folder / "scene.png")
+                        c.call("wait", 20)
             else:
                 scene(c, mode)
             renderer = c.call("status").get("renderer") or {}
@@ -383,9 +402,12 @@ def trial(args, mode, run):
                 if mode in COVE_ACTIVE:
                     from flow_cove_run import discharge, status
 
-                    after = result["after"] = status(c)
+                    after = result["after"] = status(c, travelling=args.lake)
                     result["supplied_steps"] = discharge(result["before"], after)
-                    for field in ("step", "impacts", "rain", "feed", "bytes"):
+                    # At the lake the distant Cove advances without local
+                    # foam, new impact particles or streaming every frame.
+                    fields = ("step", "feed") if args.lake else ("step", "impacts", "rain", "feed", "bytes")
+                    for field in fields:
                         require(
                             after[field] > result["before"][field], "inactive " + field
                         )
@@ -454,7 +476,10 @@ def main():
         help="include simulation with stock graphics and with unshaded geometry in each Cove rotation",
     )
     p.add_argument("--profile", action="store_true", help="separate CPU phase study on one native Flow install")
+    p.add_argument("--lake", action="store_true", help="use the Mirror Lake travel view at seven chunks")
     args = p.parse_args()
+    if args.lake and (not args.showcase or args.profile):
+        p.error("--lake needs --showcase and cannot run the waterfall CPU profile")
     if args.profile and (args.single != "flow" or not args.showcase or args.preview or args.raw or args.wasm):
         p.error("profile requires --showcase and --single flow without raw, preview or WASM")
     if (args.single in ("geometry", "simulation") or args.split) and not args.showcase:

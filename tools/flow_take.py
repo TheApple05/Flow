@@ -17,6 +17,7 @@ from flow_cove_sites import DAM, GATE, SITE_VIEWS
 
 VIEWS = {
     "dam": SITE_VIEWS["dam"],
+    "lake": SITE_VIEWS["lake"],
     "curtain": ((8.5, 65, 18.5), (0.5, 67.5, -9.5)),
     "channel": ((2.8, 65.1, 10.9), (0.0, 68.0, -9.6)),
     "impact": ((1.7, 59.8, 0.4), (0.0, 61.5, -6.4)),
@@ -183,7 +184,11 @@ def capture(c, opts, report):
             "use a fresh closed Cove reservoir",
         )
     elif opts.style != "stock":
-        report["before"] = status(c)
+        report["before"] = status(c, travelling=opts.view == "lake")
+        if opts.view == "lake":
+            from flow_boats import observer
+
+            report["terrain"] = observer(c, "flowstyle terrain", "inland=")
     require(not c.call("export", "status")["active"], "another take is open")
     since = c.call("events", "--limit", 1)["last"]
     job = c.call(
@@ -256,7 +261,7 @@ def capture(c, opts, report):
                 closed["panel"] == 15 and closed["eighths"] == 4488, "unsafe closure"
             )
     elif opts.style != "stock":
-        report["after"] = status(c)
+        report["after"] = status(c, travelling=opts.view == "lake")
         if opts.frames > opts.fps:
             require(
                 report["after"]["step"] > report["before"]["step"],
