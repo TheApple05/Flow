@@ -385,7 +385,7 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     // Low three bits per component. Match current_code in view.rs.
     let code=sample.zw-vec2<f32>(3.0);
     let magnitude=abs(code);
-    let folded=code*magnitude*(0.12+0.06*magnitude);
+    let folded=code*magnitude*(0.04+0.08*magnitude);
     let velocity=select(folded,code,offshore || cube || kind==4u);
     let speed=select(min(1.0,length(velocity)*0.25),info.z,kind==4u);
     let layer=select(mix(mix(air.x,air.w,a.x),mix(air.y,air.z,a.x),a.y),sea.y,offshore);
@@ -401,7 +401,7 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
     let tilt=length(geom.xz);
     let strain=smoothstep(0.025,0.38,tilt);
     let motion=select(smoothstep(0.0,0.13,foam+storm+speed),
-        max(strain,smoothstep(0.0,0.115,foam+storm+speed)),surface);
+        max(strain,smoothstep(0.0,0.077,foam+storm+speed)),surface);
     var slope=select(0.0,(0.027+0.043*speed+0.049*storm)*motion,(effects&32u)!=0u);
     let fine=1.0-smoothstep(0.014,0.058,grad);
     var wave=ripple;

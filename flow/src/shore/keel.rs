@@ -9,6 +9,7 @@ use crate::surface::drift::plane_at;
 #[derive(Clone, Copy)]
 pub(super) struct Hull {
     pub position: [f64; 3],
+    pub travel: [f32; 2],
     pub yaw: f32,
     pub pitch: f32,
     pub roll: f32,
@@ -22,6 +23,7 @@ struct Section {
     cos: f32,
     slope: [f32; 2],
     dry: f32,
+    travel: [f32; 2],
 }
 
 impl Section {
@@ -34,6 +36,7 @@ impl Section {
         keel[1] += 0.375 * (1. - 1. / normal_y.max(0.25));
         Self {
             keel,
+            travel: hull.travel,
             sin,
             cos,
             slope: [-hull.roll.tan() / hull.pitch.cos(), hull.pitch.tan()],
@@ -91,7 +94,12 @@ impl Contacts {
     pub(super) fn sections(&self) -> impl ExactSizeIterator<Item = [[f32; 4]; 2]> + '_ {
         self.boats.iter().map(|b| {
             let [x, y, z] = b.keel;
-            [[x, y, z, b.dry], [b.sin, b.cos, b.slope[0], b.slope[1]]]
+            // Eight bits of dryness and two seven-bit velocity codes fit
+            // exactly in one f32. Travel is measured per tick. Encode a
+            // block per second as eight increments. A stopped boat is 64.
+            let [u, v] = b.travel.map(|d| (d * 160.).round().clamp(-63., 63.) + 64.);
+            let packed = (b.dry * 255.).round() + 256. * (u + 128. * v);
+            [[x, y, z, packed], [b.sin, b.cos, b.slope[0], b.slope[1]]]
         })
     }
 
@@ -193,6 +201,7 @@ mod tests {
         Section::new(
             Hull {
                 position: [base[0] + 4.75, base[1] + 2.5, base[2] + 5.5],
+                travel: [0.; 2],
                 yaw,
                 water,
                 roll,
@@ -225,6 +234,26 @@ mod tests {
         assert_eq!(hull(0., 0., 1.05).contact([4.75, 3.22, 5.5]), 3.22);
         let bow = [4.75, 3.22, 6.1];
         assert!(h.contact(bow) + 0.13 < hull(std::f32::consts::FRAC_PI_2, 0., 0.).contact(bow));
+    }
+
+    #[test]
+    fn only_a_drawn_wet_section_can_bend_the_bow_reflection() {
+        let mut c = Contacts::default();
+        c.add(hull(0., 1., 0.));
+        assert_eq!(c.sections().len(), 0);
+        let mut moving = hull(0.34, 0.1, -0.17);
+        moving.travel = [0.15, -0.025];
+        c.add(moving);
+        c.add(hull(0., 0., 0.));
+        let mut sections = c.sections();
+        let [position, shape] = sections.next().unwrap();
+        let code = position[3] as u32;
+        assert_eq!([code & 255, (code >> 8) & 127, code >> 15], [255, 88, 60]);
+        assert_eq!(
+            shape,
+            [moving.sin, moving.cos, moving.slope[0], moving.slope[1]]
+        );
+        assert_eq!(sections.next().unwrap()[0][3] as u32 >> 8, 64 + (64 << 7));
     }
 
     #[test]

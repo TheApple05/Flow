@@ -960,9 +960,9 @@ fn water_color(air: [f32; 4], fresh: f32, mud: f32, velocity: [f32; 2]) -> u32 {
 #[inline]
 fn current_code(speed: f32) -> f32 {
     let u = speed.abs();
-    let n = if u < 0.055 {
+    let n = if u < 0.025 {
         0.
-    } else if u < 0.50 {
+    } else if u < 0.32 {
         1.
     } else if u < 1.7 {
         2.
@@ -2678,7 +2678,7 @@ mod tests {
         let (_, mat) = water_scene();
         let air = [0., 0.125, 0.75, 1.];
         let c = Sample {
-            velocity: [0.13, -0.19],
+            velocity: [0.04, -0.04],
             mud: 0.7,
             fresh: 0.25,
             ..Sample::default()
@@ -2701,7 +2701,7 @@ mod tests {
             assert_eq!(m.pool_color(air, c), old);
         }
         let still = Sample {
-            velocity: [0.03, -0.03],
+            velocity: [0.019, -0.019],
             ..c
         };
         assert_eq!(mat.pool_color(air, still) & 0x0707, 0x0303);

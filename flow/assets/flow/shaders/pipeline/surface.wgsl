@@ -56,15 +56,27 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
     let chop = sin(dot(p, vec2<f32>(109.0, 317.0)) - t * 4.21 + 0.55*sin(a));
     let eddy = cos(dot(p, vec2<f32>(503.0, -111.0)) - t * 5.75 + 0.55*sin(b));
     if ((bits & 2u) != 0u) {
-        // A mobile network of focused light on shallow, sunlit riverbeds.
-        // This pass is drawn after opaque geometry and before ordinary water.
-        let u = sin(dot(p,vec2<f32>(179.0,57.0)) + 0.73*chop + 0.85*sin(b) + t);
-        let v = cos(dot(p,vec2<f32>(-46.0,203.0)) + 0.61*eddy + 0.88*cos(a) - 0.71*t);
-        let focus = 1.0 - smoothstep(0.0,0.26,abs(u + v + 0.31*chop));
-        return vec4<f32>(input.color.rgb * light, input.color.a * focus * detail);
+        // Track narrow folds where a bundle of light rays converges.
+        // Cross the long trains with a shorter one and vary their strength
+        // slowly over the bed. Integer wave numbers keep the 256 block wrap.
+        let u=sin(dot(p,vec2<f32>(179.0,57.0))+0.98*chop+0.81*sin(b)+t);
+        let v=cos(dot(p,vec2<f32>(-46.0,203.0))+0.84*eddy+0.90*cos(a)-0.71*t);
+        let w=sin(dot(p,vec2<f32>(315.0,-178.0))+1.67*u+0.82*v-t*2.09);
+        let k=vec3<f32>(0.89*u,1.19*v,0.48*w)*(1.12+0.22*sin(a)*cos(b));
+        let xx=1.0+dot(k,vec3<f32>(0.908,0.049,0.758));
+        let zz=1.0+dot(k,vec3<f32>(0.092,0.951,0.242));
+        let xz=dot(k,vec3<f32>(0.289,-0.216,-0.428));
+        let area=abs(xx*zz-xz*xz);
+        let span=0.086+min(0.32,footprint*3.0);
+        let blade=(1.0-smoothstep(0.0,span,area))*sqrt(0.086/span);
+        let pool=0.25*(1.0-smoothstep(0.0,0.53,area));
+        let focus=min(1.0,blade+pool);
+        let spectrum=mix(vec3<f32>(0.67,0.97,1.0),vec3<f32>(1.0,0.92,0.72),0.5+0.5*sin(b));
+        return vec4<f32>(input.color.rgb*spectrum*light,input.color.a*focus*detail);
     }
     let ripples = vec2<f32>(cos(a) + 0.52*eddy, cos(b) + 0.73*chop);
-    let steepness = (0.04 + 0.036*realistic)*roughness + 0.09*impact;
+    let strength = select(0.081+0.035*realistic,0.04+0.036*realistic,voxel);
+    let steepness = strength*roughness + 0.09*impact;
     let n = normalize(up + vec3<f32>(ripples.x, 0.03, ripples.y) * steepness * detail);
     let ray = reflect(-eye, n);
     let facing = clamp(abs(dot(n, eye)), 0.0, 1.0);
@@ -73,8 +85,12 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
                   smoothstep(0.0, 0.92, ray.y));
     let glint = pow(clamp(dot(ray, vec3<f32>(0.409, 0.709, 0.574)), 0.0, 1.0), 106.0) * detail;
     let crest = max(roughness, impact)*smoothstep(0.71, 1.32, sin(a) + 0.42*sin(b));
-    let shallows = input.color.rgb * (0.67 + crest*0.73);
-    let sheen = mix(shallows, sky, clamp(0.08 + fresnel,0.0,1.0));
+    let swing = smoothstep(-0.21,0.32,dot(eye.xz,n.xz));
+    let energy = select(roughness,0.0,voxel);
+    let side = 1.0-energy*(0.43-0.40*swing);
+    let shallows = input.color.rgb * (0.67 + crest*0.73)*side;
+    let stripe = exp(-14.0*abs(ray.y-0.095))*energy*detail;
+    let sheen = mix(shallows, sky, clamp(0.08 + fresnel + 0.23*stripe,0.0,1.0));
 
     // Steep moving crests and turbulent impact zones aerate. Break the edge
     // into wind-streaked threads and bubble clusters at resolvable distances.
@@ -87,7 +103,7 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
         0.14*sin(dot(p,vec2<f32>(932.0,631.0)) - 2.5*t + chop + eddy);
     let foam = select(0.0, mix(air, smoothstep(0.63,0.89,air + lace*0.58), detail), foam_enabled);
     let color = mix(sheen + vec3<f32>(glint), vec3<f32>(0.77,0.92,0.97), foam);
-    let cover = 0.13 + realistic*0.21 + 0.38*fresnel + 0.22*glint;
+    let cover = 0.13 + realistic*0.21 + 0.38*fresnel + 0.22*glint + 0.20*stripe;
     let opacity = mix(cover, 0.91, foam) * input.color.a;
     return vec4<f32>(color * (0.035 + 0.965*light), opacity);
 }

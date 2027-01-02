@@ -77,7 +77,8 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let uv=select(grid,(floor(grid*16.0)+0.5)/16.0,voxel);
     let p=uv*(6.2831853/256.0);
     let t=select(frame.time,floor(frame.time*12.0)/12.0,voxel);
-    let detail=1.0-smoothstep(0.044,0.19,max(length(dpdx(input.uv)),length(dpdy(input.uv))));
+    let footprint=max(length(dpdx(input.uv)),length(dpdy(input.uv)));
+    let detail=1.0-smoothstep(0.044,0.19,footprint);
     let position=input.position+banks[0].xyz;
     let plane=cross(dpdx(input.position),dpdy(input.position));
     let geom=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
@@ -115,7 +116,21 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let ripple=sin(dot(p,vec2<f32>(-510.0,357.0))+1.6*bow+t*5.22);
     let micro=vec2<f32>(0.7*shear+0.53*ripple+cos(drift),0.78*bow+0.49*ripple+sin(wind));
     let agitation=roughness*(0.014+0.022*open+0.035*thunder)+0.11*impact;
+    let water_side=dot(up,eye);
+    let rolling=!voxel && water_side>=0.0;
+    let drive=clamp(roughness+impact,0.0,1.0)*banks[1].w;
+    let moving=select(0.0,drive,rolling);
+    let fine=1.0-smoothstep(0.014,0.062,footprint);
     var slope=micro*agitation*detail*banks[1].w;
+    if moving>0.0 && detail>0.0 {
+        // Let a steep moving front crease the sky as it runs over gravel.
+        // The signal comes from exposure, surface grade and local impacts.
+        let leading=sin(dot(p,vec2<f32>(-142.0,276.0))+0.84*bow+0.55*shear-t*3.47);
+        let broken=sin(dot(p,vec2<f32>(-673.0,-917.0))+1.29*leading+0.9*ripple+t*5.54);
+        let train=vec2<f32>(-0.46,0.89)*leading+vec2<f32>(0.59,0.80)*broken*fine;
+        let fold=0.86*micro+0.76*train+0.68*up.xz*bow;
+        slope+=fold*(0.072+0.034*open+0.04*thunder)*moving*detail;
+    }
     if !voxel && detail>0.04 && up.y>0.68 {
         slope+=rim_slope(position,detail);
     }
@@ -130,7 +145,7 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     // The moving cover uses world coordinates, so panning the survey
     // window does not slide the reflected sky across a still pond.
     let cloud=uv+reflected.xz*80.0/max(0.06,reflected.y)-vec2<f32>(0.49*t,0.0);
-    let tile=floor(cloud/8.0);
+    let tile=mix(cloud/8.0,floor(cloud/8.0)+0.5,select(0.15,1.0,voxel));
     let cover=cos(dot(tile,vec2<f32>(1.0,2.0))*0.19634954)
              +0.69*sin(dot(tile,vec2<f32>(-3.0,1.0))*0.19634954);
     let clouds=smoothstep(0.5,1.22,cover)*lit*detail*smoothstep(0.035,0.32,reflected.y);
@@ -157,21 +172,35 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     // by the final opacity keeps the bank and horizon visible at grazing
     // angles even when the bed remains visible looking down.
     let scattered=1.0-dot(through,vec3<f32>(0.28,0.53,0.19));
-    let haze=clamp(0.17+0.79*scattered+0.09*thunder,0.0,1.0);
-    let opacity=mix(haze,1.0,fresnel);
+    let exposure=smoothstep(-0.21,0.32,dot(normal.xz,eye.xz));
+    let over_bed=smoothstep(0.015,0.6,path);
+    let shape=moving*over_bed;
+    let split=1.0-shape*(0.60-0.49*exposure);
+    let ridge=exp(-14.0*abs(reflected.y-0.105))*smoothstep(-0.1,0.06,reflected.y)*fine*shape;
+    let facing=select(1.0,mix(0.20,1.0,smoothstep(-0.06,0.16,dot(eye,normal))),rolling);
+    let haze=clamp(0.17+0.79*scattered+0.09*thunder+0.09*shape*(1.0-exposure),0.0,1.0);
     let glint=clamp(0.35*glare,0.0,1.0);
-    let silver=clamp((fresnel+glint)/opacity,0.0,1.0);
-    var color=mix(water,mirror,silver);
+    let silver=clamp(fresnel*facing+glint+0.22*ridge,0.0,1.0);
+    let opacity=mix(haze,1.0,silver);
+    let curl=smoothstep(0.08,0.53,length(normal.xz))*exposure*(1.0-turbidity);
+    let blue_light=vec3<f32>(0.012,0.38,0.35)*curl*shape*daylight*bottom.z;
+    let flash=vec3<f32>(1.0,0.83,0.54)*1.7*glare*glare*shape;
+    var color=mix(water*split+blue_light,mirror+flash,silver/opacity);
     // A sloping surface can pass through eye height without crossing
     // the camera. Its geometric plane determines which side we see.
-    if dot(up,eye)<0.0 {
+    if water_side<0.0 {
         let total=1.0-smoothstep(0.62,0.72,cosine);
         color=mix(0.66*sky*weather,water*0.67+0.11*daylight,total);
     }
     let crest=max(roughness,impact)*smoothstep(0.10,0.25,length(up.xz))*smoothstep(0.16,0.86,cos(drift)+0.38*sin(wind));
     let lace=0.17*shear+0.11*bow+0.12*ripple+0.078*sin(wind*11.0+3.12*bow);
-    let foam=select(0.0,smoothstep(0.52,1.06,0.94*impact+0.68*crest+lace*detail*max(roughness,impact)),foam_enabled);
-    color=mix(color,vec3<f32>(0.76,0.91,0.95)*(daylight+glow),foam);
+    let thread=1.0-smoothstep(0.015,0.12,abs(lace-0.064));
+    let rushing=smoothstep(0.14,0.48,length(up.xz))*moving;
+    let air=0.94*impact+0.68*crest+0.42*rushing;
+    let dense=smoothstep(0.52,1.06,air+lace*detail*max(roughness,impact));
+    let film=fine*thread*smoothstep(0.1,0.84,air)*0.83;
+    let foam=select(0.0,max(dense,film),foam_enabled);
+    color=mix(color,vec3<f32>(0.77,0.93,0.95)*(daylight+glow),foam);
     if voxel && detail>0.0 {
         // Match the falling and shore water. Keep the shelf's shadow
         // and the light emitted by blocks under the surface.
@@ -183,7 +212,7 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
         let blocks=mix(wet+vec3<f32>(0.09,0.17,0.19)*sheen*sky,vec3<f32>(0.82,0.96,0.99)*sky,step(0.23,foam)*0.4);
         color=mix(color,blocks,detail);
     }
-    let alpha=select(1.0,clamp(opacity+0.52*foam+glint,0.0,1.0),transparent);
+    let alpha=select(1.0,clamp(opacity+0.52*foam,0.0,1.0),transparent);
     // The low-cost fallback receives three discrete rings of alpha. The
     // bank buffer lets us replace them with a continuous per-pixel blend.
     let edges=min(position.xz, vec2<f32>(banks[0].w)-position.xz);

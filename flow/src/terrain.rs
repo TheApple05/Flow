@@ -600,6 +600,51 @@ impl Window<BlockState> {
     }
 }
 
+// Shared by the permanent terrain and the nearby optical sheet. Build
+// the same corner no matter which cell or section supplied it. Only an
+// exposed bed at the current elevation thins a flowing front. Treat
+// walls, glass, missing neighbours and unsupported drops separately.
+#[derive(Default)]
+pub(crate) struct WaterCorner {
+    sum: f64,
+    weight: u8,
+    dry: u8,
+    high: bool,
+    full: bool,
+}
+
+impl WaterCorner {
+    #[inline]
+    pub(crate) fn water(&mut self, level: f64) {
+        let source = level >= 0.88;
+        let weight = if source { 10 } else { 1 };
+        self.high |= source;
+        self.full |= level >= 1.;
+        self.weight += weight;
+        self.sum += level * f64::from(weight);
+    }
+
+    #[inline]
+    pub(crate) fn dry_bed(&mut self) {
+        self.dry += 1;
+    }
+
+    #[inline]
+    pub(crate) fn level(self) -> f64 {
+        if self.full {
+            return 1.;
+        }
+        let y = self.sum / f64::from(self.weight.max(1));
+        if self.high || self.dry == 0 {
+            return y;
+        }
+        // Blend toward a thin film at a free tip. Keep the wet four-way
+        // interior at the measured level and never pinch it to zero.
+        let wet = 1. - 0.25 * f64::from(self.dry);
+        y * (0.09 + 0.91 * wet * wet)
+    }
+}
+
 fn corner(
     window: &mut Window<BlockState>,
     level: &dyn BlockAndTintGetter,
@@ -609,8 +654,8 @@ fn corner(
     dx: i32,
     dz: i32,
 ) -> f32 {
-    let mut n = if own >= 0.88 { 5. } else { 1. };
-    let mut sum = own * n;
+    let mut edge = WaterCorner::default();
+    edge.water(f64::from(own));
     for [i, j] in [[dx, 0], [0, dz], [dx, dz]] {
         let p = [x + i, y, z + j];
         let block = window.state(level, p).block();
@@ -619,14 +664,24 @@ fn corner(
             if h >= 1. {
                 return 1.;
             }
-            let w = if h >= 0.88 { 5. } else { 1. };
-            n += w;
-            sum += h * w;
-        } else if keys.air.contains(&block) && own < 0.85 {
-            n += 0.38;
+            edge.water(f64::from(h));
+        } else if own < 0.88 && keys.air.contains(&block) {
+            let under = window.state(level, [p[0], y - 1, p[2]]).block();
+            if !keys.wet(under) && !keys.air.contains(&under) {
+                edge.dry_bed();
+            }
         }
     }
-    sum / n
+    edge.level() as f32
+}
+
+// Thin sheets should not project the same cyan wall as a full drop.
+// Use the actual edge height, keeping the bed and full falls unchanged.
+fn film_tint(tint: u32, thickness: f32) -> u32 {
+    let a = (tint >> 24) as f32;
+    let thick = (thickness * 1.125).clamp(0., 1.);
+    let coverage = (17. + (a - 17.) * thick).round() as u32;
+    (coverage << 24) | (tint & 0xffffff)
 }
 
 pub(crate) fn tint(biome: u32, depth: u32, vertical: bool) -> u32 {
@@ -756,8 +811,16 @@ impl SectionGeometry for Water {
                         falls::Hint::collect(&mut hints, [x, y, z], open, light);
                     }
                     let tint_side = tint(biome, depth as u32, true);
-                    if top && !tile(cx, cap, tint(biome, depth as u32, false), light) {
-                        return;
+                    let film = top && depth == 1 && h < 0.88;
+                    if top {
+                        let mut shade = tint(biome, depth as u32, false);
+                        if film {
+                            let height = cap.iter().map(|v| v[1] - y as f32).sum::<f32>() * 0.25;
+                            shade = film_tint(shade, height);
+                        }
+                        if !tile(cx, cap, shade, light) {
+                            return;
+                        }
                     }
                     for (i, edge) in sides.into_iter().enumerate() {
                         if edge == Boundary::Hidden {
@@ -766,7 +829,12 @@ impl SectionGeometry for Water {
                         let j = (i + 1) % 4;
                         let [dx, dz] = SIDES[i];
                         let side = edge.inset([cap[i], base[i], base[j], cap[j]], [dx, 0, dz]);
-                        if !tile(cx, side, tint_side, light) {
+                        let shade = if edge == Boundary::Air && film {
+                            film_tint(tint_side, (cap[i][1] + cap[j][1]) * 0.5 - y as f32)
+                        } else {
+                            tint_side
+                        };
+                        if !tile(cx, side, shade, light) {
                             return;
                         }
                     }
@@ -789,6 +857,49 @@ impl SectionGeometry for Water {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn a_spill_thins_over_a_dry_bed_but_not_over_a_drop() {
+        let film = 2. / 9.;
+        let mut tip = WaterCorner::default();
+        tip.water(film);
+        let over_drop = tip.level();
+        let mut edge = WaterCorner::default();
+        edge.water(film);
+        edge.water(film);
+        edge.dry_bed();
+        edge.dry_bed();
+        let rim = edge.level();
+        let mut point = WaterCorner::default();
+        point.water(film);
+        for _ in 0..3 {
+            point.dry_bed();
+        }
+        assert_eq!(over_drop, film);
+        let tip_height = point.level();
+        assert!(0. < tip_height && tip_height < rim && rim < film);
+        let side = tint(0x3f76e4, 1, true);
+        let thin = film_tint(side, rim as f32);
+        assert_eq!(thin & 0xffffff, side & 0xffffff);
+        assert!((17..48).contains(&(thin >> 24)));
+        assert_eq!(film_tint(side, 1.), side);
+
+        // Turning the camera across a full source or a waterfall must
+        // not expose a crack where two sections meet on the same tip.
+        for level in [8. / 9., 1.] {
+            let at = |left: bool| {
+                let mut c = WaterCorner::default();
+                c.dry_bed();
+                c.water(if left { level } else { film });
+                c.water(if left { film } else { level });
+                c.level()
+            };
+            assert_eq!(at(true), at(false));
+            if level == 1. {
+                assert_eq!(at(false), 1.);
+            }
+        }
+    }
+
     #[test]
     fn section_reads_keep_exact_neighbors_through_negative_edges_and_layer_turnover() {
         let origin = [-32, -64, 16];

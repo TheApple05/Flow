@@ -309,6 +309,7 @@ mod tests {
         let crown = [75., color([35, 90, 22])];
         let w = Water {
             motion: Default::default(),
+            falling: false,
             y: 64.875,
             light: 10,
             optics: Optics {

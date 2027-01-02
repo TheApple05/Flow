@@ -182,29 +182,39 @@ fn hull_space(p:vec3<f32>,shape:vec4<f32>)->vec3<f32> {
     let local=vec2<f32>(dot(p.xz,shape.yx),dot(p.xz,vec2<f32>(-shape.x,shape.y)));
     return vec3<f32>(local.x,p.y-dot(local,shape.zw),local.y);
 }
-// xy is the outward slope of the wet contact line, z its strength.
-// Only immersed shoulders contribute. Leave the seats, submerged boats
-// and the clear water between nearby boats alone.
-fn timber_line(p:vec3<f32>)->vec3<f32> {
-    var line=vec3<f32>(0.0);
+// The visible hull cuts the water at the same rounded shoulders as the
+// mesh. Use the velocity relative to the film for short bow folds. The
+// simulation keeps the travelling wake after the timber has passed.
+fn timber_line(p:vec3<f32>,flow:vec2<f32>,time:f32,ripple:f32)->vec4<f32> {
+    var line=vec4<f32>(0.0);
     let count=timber_count();
     for(var j=0u;j<8u;j++) {
         if j>=count {break;}
         let keel=cove[5u+j*2u];
         let v=p-keel.xyz;
-        if dot(v.xz,v.xz)>1.44 {continue;}
+        if dot(v.xz,v.xz)>2.25 {continue;}
         let shape=cove[6u+j*2u];
         let local=hull_space(v,shape);
         let q=abs(local.xz)-vec2<f32>(0.34,0.59);
         let edge=max(q,vec2<f32>(0.0));
         let dist=length(edge);
         let d=dist+min(max(q.x,q.y),0.0)-0.16;
-        let wet=smoothstep(0.005,0.14,local.y)*(1.0-smoothstep(0.42,0.85,local.y))*keel.w;
+        if d< -0.14 || d>0.62 {continue;}
+        let packed=u32(keel.w);
+        let dry=f32(packed&255u)*(1.0/255.0);
+        let motion=(vec2<f32>(f32((packed>>8u)&127u),f32(packed>>15u))-64.0)*0.125;
+        let wet=smoothstep(0.005,0.14,local.y)*(1.0-smoothstep(0.69,1.04,local.y))*dry;
         let contact=wet*(1.0-smoothstep(0.01,0.19,abs(d-0.032)));
-        if contact>line.z {
-            let outward=sign(local.xz)*edge/max(0.001,dist);
-            let side=outward.x*shape.yx+outward.y*vec2<f32>(-shape.x,shape.y);
-            line=vec3<f32>(side*contact,contact);
+        let outward=sign(local.xz)*edge/max(0.001,dist);
+        let side=outward.x*shape.yx+outward.y*vec2<f32>(-shape.x,shape.y);
+        let relative=motion-flow;
+        let pressure=smoothstep(0.035,2.24,dot(relative,side));
+        let shoulder=smoothstep(0.035,2.24,length(relative));
+        let trail=wet*(0.73*pressure+0.27*shoulder)*(1.0-smoothstep(0.1,0.62,d));
+        if contact+trail>line.z+line.w {
+            let phase=d*23.0+dot(relative,v.xz)*1.72-4.52*time;
+            let crease=sin(phase)+0.38*cos(phase*1.64+local.z*5.2);
+            line=vec4<f32>(side*(0.41*contact+0.18*trail*crease*ripple),contact,trail);
         }
     }
     return line;
@@ -485,7 +495,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let surface=liquid && !square && !under;
     var face=geom;
     var bank=vec2<f32>(0.0);
-    var timber=vec3<f32>(0.0);
+    var timber=vec4<f32>(0.0);
     if offshore && !square && geom.y>0.45 {
         face=mix(geom,swell_normal(position,sea.w),smoothstep(0.45,0.91,geom.y));
     } else if kind==0u && !square && s.x>=0.0 && s.y>=0.0 && s.x<=32.0 && s.y<=40.0 {
@@ -497,13 +507,13 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         if free*detail>0.04 {
             bank=rim_slope(point,free*detail);
             if !under && timber_count()>0u {
-                timber=timber_line(point)*detail;
+                timber=timber_line(point,film.zw,t,select(0.0,1.0,(effects&32u)!=0u))*detail;
             }
         }
     }
     let resolved=length(face.xz);
     let strain=smoothstep(0.016,0.38,resolved);
-    let motion=smoothstep(0.003,0.26,speed+foam*0.92+chop*0.43);
+    let motion=smoothstep(0.003,0.105,speed+foam*0.92+chop*0.43+timber.w);
     let forcing=max(strain,motion);
     let activity=smoothstep(0.001,0.085,speed+0.1*chop+foam);
     var perturb=select(0.0,(0.023+0.012*speed+0.050*chop)*detail*activity,(effects&32u)!=0u);
@@ -540,7 +550,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
             capillary+=crease*fine*select(0.41,0.63,realistic);
         }
     }
-    let wet_edge=bank+0.41*timber.xy;
+    let wet_edge=bank+timber.xy;
     let edge_line=clamp(1.75*length(bank)+timber.z,0.0,1.0);
     let turn=wet_edge+capillary*perturb;
     let normal=normalize(face+vec3<f32>(turn.x,0.0,turn.y));
@@ -710,7 +720,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     // bubbles can form at an immersed obstacle only with actual flow.
     // Stretch the voids along that flow and let threads tear in the eddies.
     var aeration=0.0;
-    let collision=edge_line*smoothstep(0.028,0.67,speed+0.46*foam)*0.51;
+    let collision=max(0.60*timber.w,edge_line*smoothstep(0.028,0.67,speed+0.46*foam)*0.51);
     let air_mass=select(foam,max(foam,collision),surface && (effects&1u)!=0u);
     if air_mass>0.012 {
         let stream=film.zw*0.69+select(storm*vec2<f32>(0.08,0.047),wind*0.035,cove[6901].z>0.5);

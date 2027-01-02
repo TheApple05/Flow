@@ -360,12 +360,16 @@ pub fn draw(e: &mut RenderNonLivingPreEvent<'_>) -> Flow {
     {
         let hull = super::keel::Hull {
             position: transform.position_at(e.entity.partial),
+            travel: [0, 2].map(|k| (transform.position[k] - transform.previous_position[k]) as f32),
             yaw: e.entity.yaw.to_radians() - p.slip,
             pitch: p.pitch,
             roll: p.roll,
             water: p.water,
         };
-        if hull.position.iter().all(|x| x.is_finite()) && hull.yaw.is_finite() {
+        if hull.position.iter().all(|x| x.is_finite())
+            && hull.yaw.is_finite()
+            && hull.travel.iter().all(|x| x.is_finite())
+        {
             history.drawn = Some((hull, Moment::now()));
         }
     }

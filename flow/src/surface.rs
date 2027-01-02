@@ -456,6 +456,7 @@ pub fn command(h: &mut dyn ClientHost, e: &mut CommandEvent<'_>) -> Flow {
 #[derive(Clone, Copy)]
 struct Water {
     motion: motion::Motion,
+    falling: bool,
     y: f64,
     light: u8,
     optics: Optics,
@@ -901,6 +902,7 @@ impl WaterScene {
                         });
                         Some(Water {
                             motion: motion::Motion::site(&c.biome, c.sky_light, n > 0),
+                            falling: n >= 8,
                             y,
                             optics: Optics::new(
                                 self.options,
@@ -931,7 +933,7 @@ impl WaterScene {
         }
         self.recenter(origin, side, next);
         self.survey_motion();
-        self.cache_patches();
+        self.cache_patches(&columns);
         // A higher neighbouring surface is a waterfall only when the water
         // actually reaches this elevation. Reject pools separated by a wall.
         for &(x, z) in &self.columns {
@@ -1356,28 +1358,47 @@ pub fn tick(host: &mut dyn ClientHost) {
 }
 
 impl WaterScene {
-    // Integrate heights at shared corners. Keep the cosmetic crest small near a bank
-    // and taper the overlay into the ordinary water renderer at the sample boundary.
-    fn corner(&self, x: i32, z: i32, base: f64) -> ([f64; 3], bool) {
+    // The survey and the terrain worker use the same free-edge rule.
+    // A missing sample or a drop to lower ground cannot stand in for a
+    // bank. Keep partial-tick lift off vertices that touch the shore.
+    fn corner(
+        &self,
+        x: i32,
+        z: i32,
+        base: f64,
+        ground: &[Option<SurfaceColumn>],
+    ) -> ([f64; 3], bool) {
+        let floor = base.floor();
+        let mut corner = crate::terrain::WaterCorner::default();
         let mut count = 0;
-        let mut total = 0.0;
-        let mut weights = 0.0;
         for (dx, dz) in [(0, 0), (-1, 0), (0, -1), (-1, -1)] {
-            if let Some(w) = self
-                .sample(x + dx, z + dz)
-                .filter(|w| w.y.floor() == base.floor())
-            {
-                let weight = if w.y - w.y.floor() >= 0.8 { 10.0 } else { 1.0 };
-                weights += weight;
-                total += w.y * weight;
-                count += 1;
+            let Some(i) = slot(self.origin, self.side, x + dx, z + dz) else {
+                continue;
+            };
+            match self.water[i] {
+                Some(w) if w.y.floor() == floor => {
+                    corner.water(if w.falling { 1. } else { w.y - floor });
+                    count += 1;
+                }
+                None if ground
+                    .get(i)
+                    .and_then(Option::as_ref)
+                    .is_some_and(|c| f64::from(c.height) == floor) =>
+                {
+                    corner.dry_bed();
+                }
+                _ => {}
             }
         }
-        let y = if count > 0 { total / weights } else { base };
+        let y = if count > 0 {
+            floor + corner.level()
+        } else {
+            base
+        };
         ([f64::from(x), y + 0.004, f64::from(z)], count == 4)
     }
 
-    fn cache_patches(&mut self) {
+    fn cache_patches(&mut self, ground: &[Option<SurfaceColumn>]) {
         let radius = (self.side / 2) as i32;
         // Index 0 is outside the interior and stands for the fixed bank.
         self.lift.fill(f64::NAN);
@@ -1422,7 +1443,7 @@ impl WaterScene {
             }
             let points = std::array::from_fn::<_, 4, _>(|corner| {
                 let (dx, dz) = [(0, 0), (0, 1), (1, 1), (1, 0)][corner];
-                let (point, inside) = self.corner(x + dx, z + dz, w.y);
+                let (point, inside) = self.corner(x + dx, z + dz, w.y, ground);
                 let index = slot(self.origin, self.side, x + dx, z + dz)
                     .filter(|&idx| {
                         inside
@@ -2222,7 +2243,7 @@ mod tests {
         let top_down = s.refract([0.0, w.y, 0.0], w);
         s.eye = [-2.5, 4.0, 0.5];
         assert_ne!(top_down, s.refract([0.0, w.y, 0.0], w));
-        s.cache_patches();
+        s.cache_patches(&[]);
         let tile = s.patches.iter().position(|p| p.cell == i).unwrap();
         s.sheets(1.0, 0.1);
         let oblique = s.highlights[tile].color;
@@ -2259,6 +2280,7 @@ mod tests {
             vec![
                 Some(Water {
                     motion: motion::Motion::exposed(),
+                    falling: false,
                     y: 0.89,
                     light: 15,
                     optics: Optics::default()
@@ -2307,7 +2329,7 @@ mod tests {
         assert_eq!(separated[cell(0, 1)].unwrap().optics.seam, [0; 4]);
         assert_eq!(separated[cell(1, 1)].unwrap().optics.seam, [0; 4]);
         s.water = water;
-        s.cache_patches();
+        s.cache_patches(&[]);
         let patch = s.patches.iter().find(|p| p.cell == cell(0, 1)).unwrap();
         assert_eq!(&patch.indices[..2], &[0, 0]);
         assert!(patch.indices[2..].iter().all(|&i| i != 0));
@@ -2325,7 +2347,7 @@ mod tests {
             }
             s.water[index(2 * direction)] = None;
             s.survey_motion();
-            s.cache_patches();
+            s.cache_patches(&[]);
             s.waves[index(0)].foam = 1.;
             s.advance();
             let along = s.waves[index(direction)].foam;
@@ -2347,7 +2369,7 @@ mod tests {
                 w.optics.depth = depth;
             }
             s.survey_motion();
-            s.cache_patches();
+            s.cache_patches(&[]);
             let far = slot(s.origin, s.side, 3, 0).unwrap();
             let source = slot(s.origin, s.side, 0, 0).unwrap();
             s.waves[source].velocity = 0.025;
@@ -2383,7 +2405,7 @@ mod tests {
                 w.optics.depth = if z > 0 { 0.28 } else { 12. };
             }
             s.survey_motion();
-            s.cache_patches();
+            s.cache_patches(&[]);
             s.waves[at(0)].velocity = 0.06;
             s.advance();
             assert!(s.waves[at(sign)].height > 0.01);
@@ -2412,7 +2434,7 @@ mod tests {
         }
         s.storm = 1.;
         s.survey_motion();
-        s.cache_patches();
+        s.cache_patches(&[]);
         assert!(s.caustics.is_empty());
         s.sheets(0., 0.);
         let flat: Vec<_> = s.highlights.iter().map(|q| q.corners).collect();
@@ -2439,7 +2461,7 @@ mod tests {
     #[test]
     fn moving_water_stays_joined_across_negative_chunk_boundary() {
         let mut s = pond();
-        s.cache_patches();
+        s.cache_patches(&[]);
         for time in [0.0, 0.33, 10.5] {
             s.sheets(time, 0.5);
             let tile = |x: f64| {
@@ -2460,7 +2482,7 @@ mod tests {
         let mut s = pond();
         s.style = 2;
         s.storm = 0.65;
-        s.cache_patches();
+        s.cache_patches(&[]);
         s.pulse([0.5, 0.89, 0.5], 1.2);
         for tick in 0..4 {
             s.advance();
@@ -2507,7 +2529,7 @@ mod tests {
                 }
             }
         }
-        s.cache_patches();
+        s.cache_patches(&[]);
         let mut area = 0.0;
         for q in &s.caustics {
             let [x, _, z] = q.corners[0];
@@ -2539,7 +2561,7 @@ mod tests {
             let wall = slot(s.origin, s.side, 0, z).unwrap();
             s.water[wall] = None;
         }
-        s.cache_patches();
+        s.cache_patches(&[]);
         s.pulse([-1.5, 0.89, 0.5], 1.1);
         let nearby = slot(s.origin, s.side, -4, 0).unwrap();
         let isolated = slot(s.origin, s.side, 1, 0).unwrap();
@@ -2575,7 +2597,7 @@ mod tests {
     #[test]
     fn field_stays_in_world_coordinates_during_a_window_resize() {
         let mut s = pond();
-        s.cache_patches();
+        s.cache_patches(&[]);
         s.pulse([-0.5, 0.89, -0.5], 0.9);
         s.advance();
         let old = slot(s.origin, s.side, -1, -1).unwrap();
@@ -2593,6 +2615,7 @@ mod tests {
             vec![
                 Some(Water {
                     motion: motion::Motion::exposed(),
+                    falling: false,
                     y: 0.89,
                     light: 15,
                     optics: Optics::default()
@@ -2611,12 +2634,12 @@ mod tests {
         let mut s = pond();
         let index = slot(s.origin, s.side, 0, 0).unwrap();
         s.water[index].as_mut().unwrap().y = 0.2;
-        let ([_, y, _], _) = s.corner(0, 0, 0.2);
+        let ([_, y, _], _) = s.corner(0, 0, 0.2, &[]);
         assert!(y > 0.85);
         for w in s.water.iter_mut().flatten() {
             w.y -= 36.0;
         }
-        let ([_, below, _], _) = s.corner(0, 0, -35.8);
+        let ([_, below, _], _) = s.corner(0, 0, -35.8, &[]);
         assert!((below + 36.0 - y).abs() < 1e-9);
     }
 
@@ -2627,7 +2650,7 @@ mod tests {
         for s in [&mut clipped, &mut reference] {
             s.style = 2;
             s.storm = 1.;
-            s.cache_patches();
+            s.cache_patches(&[]);
             s.pulse([0.5, 0.89, -1.5], 1.7);
             s.advance();
             s.eye = [0.5, 1.1, 0.5];
@@ -2683,7 +2706,7 @@ mod tests {
         let mut s = pond();
         s.style = 2;
         s.storm = 1.0;
-        s.cache_patches();
+        s.cache_patches(&[]);
         for i in 0..180 {
             s.clock = i;
             s.pulse([0.5, 0.89, 0.5], 1.5);
