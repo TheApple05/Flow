@@ -26,3 +26,34 @@ Both [compiled libraries](libraries.json) matched the SHA-256 values in their re
 In [alpha.53](../alpha53/README.md#why-six-eighths-could-persist) the driver received six eighths of water across all nine contacts. The [new regression](../../../flow/src/shore/rail.rs) replays the measured hull position and nine saved liquid amounts. It [failed on the previous rule](rail-before.txt) because the first contact remained two eighths below the reference level. The log omits the local path and process ID. On alpha.54, all nine contacts allow a one-eighth rise. At the next estimated resting height, eight rise again. The remaining column has insufficient water.
 
 The [alpha.52 control](../alpha52/README.md#repeating-the-ledge-with-a-fixed-spring-dose) now uses the same [two-client test](https://github.com/TheApple05/Flow/blob/8660c65745d42cc5c2ff92369cda835e78ae7b4c/tools/flow_boats.py#L249-L357) as this candidate. To repeat the comparison, use an isolated dedicated server, two compatible clients and a fresh [Cove](https://github.com/TheApple05/Flow/releases/download/v0.2.0-alpha.50/CascadeCove.zip) for each package. Run [flow_loopback.py](../../../tools/flow_loopback.py) with `--boats --driver-crest --showcase CascadeCove.zip`. Verify the five setup readings, 50% cargo, dry bilge, rider, movement and zero balance error. Use `--boats` without `--driver-crest` for the separate manual recovery test.
+
+## Crossing the ledge
+
+[Candidate data](driver-clock.json) · [Control data](../alpha52/driver-clock.json) · [Seat from above](seat-above.png) · [After steering](rowing.png) · [Stopped save](clock-footprint.json)
+
+**The alpha.54 boat kept its passenger and steered after the wave.** The alpha.52 boat sank to Y 60 and lost the driver. Each run used two clients on a dedicated server with the same Horizon runtime, public world, launch coordinates, four stacks of iron blocks, setup clock and 62,720-unit pulse.
+
+| Step | Spring input in both runs | Stored on alpha.52 | Stored on alpha.54 | Difference |
+| ---: | ---: | ---: | ---: | ---: |
+| 200 | 177,000 | 13,408,229 | 13,408,128 | -101 |
+| 215 | 190,275 | 13,151,685 | 13,151,588 | -97 |
+| 220 | 194,700 | 13,153,606 | 13,153,494 | -112 |
+| 225 | 199,125 | 13,158,031 | 13,157,919 | -112 |
+| 372 | 199,125 | 13,158,031 | 13,157,919 | -112 |
+
+The final difference came from 85 fewer units entering from the ocean and 27 more leaving it. That amounts to 0.02734 blocks of water across the entire pool. The release point was identical, but before the pulse the two hulls had drifted 1.455 blocks apart horizontally. The clocks match. The exact water surfaces and paths differ. This comparison demonstrates one successful crossing, with no guarantee of success at every berth.
+
+| Measurement | Alpha.52 | Alpha.54 |
+| --- | ---: | ---: |
+| Y before the wave | 62.525 | 62.456 |
+| Lowest Y across ten samples | 60.000 | 62.324 |
+| Final Y before steering | 60.000 | 62.523 |
+| Riders after the wave | 0 | 1 |
+| Water aboard | 0 | 0 |
+| Balance error | 0 | 0 |
+
+The driver pressed forward and then added right steering. Without another mount or teleport the boat moved 4.030 blocks and turned 49.455 degrees. It held 50% cargo and one rider. Water rose from 13,157,919 to 13,220,639 units with the pulse, then held through steering at step 794 and an independent read of the stopped save at step 814. The save contained one boat, no water aboard and no pending dirty cells.
+
+![The guest sees the upright chest boat above the ledge](crest.png)
+
+The [earlier guest view](../alpha52/driver-clock.png) showed the boat underwater. Here the seat and floorboards are visible, with a bright cyan area below the hull. The [rowing view](rowing.png) still shows angular patches on the water. Review both during the shoreline lighting work.
