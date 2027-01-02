@@ -152,6 +152,26 @@ With an empty launcher folder and native build cache, the official 0.2.178 launc
 
 The launcher compiled the downloaded `Flow.hmod` for the new **PublicFlow** instance and exported a dedicated server. Both [fresh manifests](cold-install.json) selected only Flow 0.2.0-alpha.60 and matched the [earlier install](install.json). [The earlier DLLs](libraries.json) have different hashes. Verify the public package and installed source digest. These native builds have no byte-for-byte reproducibility claim.
 
+## CPU time at the waterfall
+
+**The falling water took the most CPU time in all five conditions.** In clear weather the median for the [fall phase](https://github.com/TheApple05/Flow/blob/82ff694fb99452ed997e6f42abaecc70d7eef2d6/flow/src/shore/view.rs#L1949) was 108.60 µs per frame. That includes the moving curtain, detached droplets, side streams and mist. The median sum of all eleven measured phases was 288.46 µs. There is no measurement of the cost of a single effect inside the fall phase.
+
+[All 25 windows](cpu.json) · [Backup activity during the run](background.json) · [Phase definitions](../timings/mesh.md) · [Test procedure](https://github.com/TheApple05/Flow/blob/82ff694fb99452ed997e6f42abaecc70d7eef2d6/tools/flow_perf.py#L208)
+
+Used the [original client DLL](libraries.json) built from the same package as the release, stock nightly `0632bb9`, the public world, Auto quality, default textures, 960 × 540 offscreen, render distance 4, Vulkan on an RTX 3090. The test harness used a two-logical-CPU affinity mask. We looked from (8.5, 65, 18.5) towards (0.5, 67.5, −9.5). Each row has five consecutive 240-frame windows in one running game. Values are medians of mean CPU µs per frame. The last column sums all phases within each window first, then gives the median and observed range.
+
+| Setting | Water steps | Fully interpolated frames / 1,200 | Fall | Sea | Grid | Submit | All phases |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Smooth, clear | 170 → 254 | 4 | 108.60 | 45.63 | 37.67 | 32.20 | 288.46 (259.68–305.66) |
+| Smooth, frozen | 276 → 276 | 1200 | 105.55 | 84.94 | 32.75 | 67.60 | 352.94 (350.66–371.87) |
+| Smooth, rain | 420 → 507 | 5 | 111.29 | 43.94 | 40.45 | 35.16 | 303.39 (287.02–307.44) |
+| Optics off, rain | 529 → 614 | 8 | 115.21 | 42.56 | 42.38 | 27.12 | 258.25 (255.11–294.22) |
+| Realistic, rain | 636 → 723 | 6 | 119.39 | 39.55 | 44.18 | 38.05 | 316.18 (310.74–339.16) |
+
+All ten before and after balances closed. Freezing the server held the entire shore reading at step 276 while the renderer kept drawing. Rain continued for the final two rows, and the water continued evolving between conditions. The optics-off row is diagnostic. These numbers include instrumentation, exclude GPU work and omit engine work outside the measured sections. They do not rank the styles or establish a frame-rate improvement over stock.
+
+The next optimization must preserve every visible sheet and drop. Compare the emitted geometry and its ordered digest on the [shelf fixture](../timings/mesh.md) before comparing timings.
+
 ## Limits of this checkpoint
 
 These are in-game checks on one Windows x64 PC. The dedicated clients, server and separate LAN test all ran locally. This build has no matched uncapped timing result, external multiplayer proof or claim of parity with stock. The [earlier measured losses](../timings/river/README.md) are a reason to expect a cost. Use a disposable world. Changes to an existing stream can outlast the mod. [Installation and recovery](../../../FLOW-GUIDE.md) · [Remaining work](../../../FLOW-ROADMAP.md#delivery-plan).
