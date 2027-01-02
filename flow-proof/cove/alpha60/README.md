@@ -152,6 +152,28 @@ With an empty launcher folder and native build cache, the official 0.2.178 launc
 
 The launcher compiled the downloaded `Flow.hmod` for the new **PublicFlow** instance and exported a dedicated server. Both [fresh manifests](cold-install.json) selected only Flow 0.2.0-alpha.60 and matched the [earlier install](install.json). [The earlier DLLs](libraries.json) have different hashes. Verify the public package and installed source digest. These native builds have no byte-for-byte reproducibility claim.
 
+### Playing the downloaded world
+
+The [newly compiled client](cold-install.json) loaded the downloaded `CascadeCove.zip`. [The Travel menu](public-map.png) took the player to all nine destinations in Spectator, at the exact nine expected block positions. [Explore](public-explore.png) returned the player to the deck in Creative. Simulation advanced from step 1,232 to 1,271 after the return. The [saved water reading](public-play.json) balanced at step 1,272 with 14,199,885 units stored.
+
+The Hold setting stayed on across six graphs while the world advanced from step 426 to 527. A draft left gravity at 100% until Apply changed it to 110%. A [conflicting change to 102%](public-conflict.png) superseded a stale draft. The final edit restored 100%, including on disk.
+
+Three views show where the water still falls short. [Mirror Lake](public-lake.png) reads as a series of flat blue steps, [Whispering Creek](public-creek.png) is hard to see between leaves and [Tropical Lagoon](public-lagoon.png) has bright repeating streaks. These are the first views after travel with the HUD visible. Loading, viewpoints and reflections can each affect the result. Revisit the same positions after the surfaces have settled.
+
+## Thirteen seconds at Cascade Cove
+
+[Download the silent 720p clip](https://github.com/TheApple05/Flow/raw/refs/heads/develop/river-life/flow-proof/cove/alpha60/Flow-Cascade-Cove.mp4) · [Cameras and water readings](takes.json) · [Video verification and SHA-256](clip.json) · [Background transfer readings](film-background.json)
+
+| Playback | What to watch | Setting | Simulation steps around export |
+| --- | --- | --- | --- |
+| 0–5 s | The front of a wave changes from sky blue to green as it crosses the rocks. | Smooth, noon | 146–253 |
+| 5–9 s | Look through the gaps between falling strands and down at the broken current beside the post. | Realistic, noon | 381–473 |
+| 9–13 s | A copper reflection crosses the inlet below the lanterns. | Realistic, sunset | 603–696 |
+
+The [capture tool](https://github.com/TheApple05/Flow/blob/82ff694fb99452ed997e6f42abaecc70d7eef2d6/tools/flow_take.py) exported consecutive frames in the original alpha.60 client, using the same world bytes as the public download. High quality, clear weather, caustics on, seven chunks. The cuts omit setup between views. All six before and after water readings balanced. At shutdown the save contained 13,644,257 units at step 701, exactly the starting amount plus the feed and net exchange.
+
+Horizon exported at 24 fps. All 312 H.264 frames decoded at 1280 × 720. Within each shot the brightness changed between every pair of consecutive frames. The export cadence cannot tell us the frame rate in ordinary play.
+
 ## CPU time at the waterfall
 
 **The falling water took the most CPU time in all five conditions.** In clear weather the median for the [fall phase](https://github.com/TheApple05/Flow/blob/82ff694fb99452ed997e6f42abaecc70d7eef2d6/flow/src/shore/view.rs#L1949) was 108.60 µs per frame. That includes the moving curtain, detached droplets, side streams and mist. The median sum of all eleven measured phases was 288.46 µs. There is no measurement of the cost of a single effect inside the fall phase.
