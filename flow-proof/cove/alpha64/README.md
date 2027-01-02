@@ -53,3 +53,15 @@ Under the wall, mean RGB at x 473–536, y 300–335 changed from 76/97/112 to 7
 All five Smooth returns preserved submitted geometry counts. The spring advanced 27–28 steps after each hold. Returning from the [creek](creek-smooth-auto.png) and [lagoon](lagoon-smooth-auto.png) to the Cove gave zero water error. The save held 13,945,304 units at step 1,176. The channel under the leaves still has angular edges. The repeating pattern in the lagoon remains visible.
 
 [Flow Visuals joined the stock host](client-only.json) and cycled through Smooth, Realistic, Voxel, Off and Smooth without changing the 800 stored units. Opening the gate produced 128 wet cells including 25 downstream. The [exposed side](visuals-guest-1-smooth.png) still has a visible join at the next layer. This case checks a client-only installation. The host ran ordinary Horizon water.
+
+## Two openings at the village
+
+[Two clients on one dedicated server](dedicated.json) opened and closed the dam twice. The first opening showed 20 spill faces on one client and 26 on the other. Their downstream readings differed at first, 147 and 165. Both read 298 at the first close, 768 on reopening and 866 at the final close. The dam held 4,488 units in total at every check.
+
+| [First opening](sluice-1-near.png) | [Second opening](sluice-3-near.png) |
+| --- | --- |
+| ![Water over the sill](sluice-1-near.png) | ![Second surge over the bank](sluice-3-near.png) |
+
+The square of bright foam visible on [alpha.63](../alpha63/sluice-3-near.png) did not appear in either frame. Across 86 × 71 pixels starting at (402, 319) and (397, 256), the counts with all three RGB channels at least 200 were 1,019 and 249 on alpha.62, 0 and 464 on alpha.63 and 0 and 0 here. Water was advancing while the cameras sampled. This only describes those frames. Some exposed faces still look like straight panes of glass, and the lower pool has a repeating pattern.
+
+The [boat at the far bank](sluice-4-far.png) moved 7.8125 blocks downstream. The two clients left and rejoined. On server restart, the boat was at the same x and z as the reconnect, within a millionth of a block vertically. The shore had taken 143 distant steps. Its balance error was zero both on reconnect and after restart, with 14,072,244 units stored at step 2,724. This test used an unoccupied chest boat. The rider and recovery checks are separate.
