@@ -22,3 +22,15 @@ The first source comparison caught a mismatch. Cargo had regenerated the package
 | [Flow Visuals](visuals.json) | 154,324 | 23 | `c5d0285217d6d7358d666020b14ad7ce38a87b8abf5b27a14bbc336d77d2608b` |
 
 Flow tree `3f3dc17c60d9899fdd3ac390182fccaec8f0a6cd` · SDK `66610a21ef0f07dd79a9c333f58d96a10c3b4186` · [Horizon revisions](../upstream.md)
+
+The unmodified Windows launcher 0.2.178 built the [gameplay client and dedicated server](install.json) from the checked archive on Horizon 26.4.1 nightly `0632bb989214233e82dcd837950a521c15d97d02`. Both selected only Flow and reported installed source `0978a8a02076123928dde80637e396fcb560bf0cefd9113fb0866c56aa635d05`. The launcher reported 73 seconds for the client and 79 for the server with the prebuilt game and optimized native libraries. [Binary hashes](libraries.json) · [Separate client-only installation](standalone-visuals.json)
+
+## Exposed sides on an unmodified host
+
+The [stock host and Visuals guest](client-only.json) agreed on all 800 eighths through Smooth, Realistic, Voxel, Off and back to Smooth. [Opening the gate](visuals-open.png) gave both players 128 wet cells, 25 downstream. The underlying water matched alpha.60.
+
+| [Alpha.60](../alpha60/visuals-guest-1-smooth.png) | [Alpha.61](visuals-guest-1-smooth.png) |
+| --- | --- |
+| ![Previous tank](../alpha60/visuals-guest-1-smooth.png) | ![Visible color steps on the open face](visuals-guest-1-smooth.png) |
+
+**Visual failure.** The side has a bright lip and a dark base, but the face has horizontal stripes. The median RGB of columns 186–225 in the original 960 × 540 Smooth capture changes from (167, 208, 231) at row 266 to (82, 151, 189) at 307. Distinct steps start at rows 271, 280, 289, 298 and 307. The 16 × 16 texture maps only six rows to that part of the column. The host already lays out 1,323 layers at 64 × 64 and the guest 1,324 at the same size. Use the available rows in the existing sprite and compare those same pixels before accepting a revision.
