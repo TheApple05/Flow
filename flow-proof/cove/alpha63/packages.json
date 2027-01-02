@@ -1,0 +1,27 @@
+{
+  "source": "4005681e0237c5e9f7447bcad5edbad5127737e5",
+  "horizon": "66610a21ef0f07dd79a9c333f58d96a10c3b4186",
+  "Flow": {
+    "bytes": 494044,
+    "sha256": "e3b9282ce89b5e3166d57a379bb29942e1ce65eab9b6dc673a83f9e60c6a8c57",
+    "entries": 87,
+    "layouts": {
+      "flow": {
+        "mod_flow::api::Body": "32ff134ff413ed8d",
+        "mod_flow::api::Composition": "5556f7c47911e19b",
+        "mod_flow::api::Interface": "eecc8b2cc7785473",
+        "mod_flow::api::Optics": "b6bbbb4b534e0432",
+        "mod_flow::api::Sample": "239085b05d9d804b",
+        "mod_flow::api::Step": "1315070c12c55e39"
+      }
+    },
+    "members_checked": 85
+  },
+  "Visuals": {
+    "bytes": 164932,
+    "sha256": "bc7f8434309f27f15e91b26981b2722579493c0055eb869d50b64fd73f16bde9",
+    "entries": 25,
+    "layouts": null,
+    "members_checked": 24
+  }
+}
