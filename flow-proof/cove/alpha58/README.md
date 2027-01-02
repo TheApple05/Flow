@@ -83,3 +83,30 @@ The [crossing](crossing.json) held step 480 and packet 478 for twelve material a
 The two flagged Realistic samples are at pixel (406, 339) and (148, 399). The largest jump was 33. [Alpha.57](../alpha57/crossing.json) had no flagged Realistic rows. That local regression remains visible in the numbers.
 
 The broad pale bands at the edges of the [previous inlet](../alpha57/plane-high-smooth.png) have gone. In the high view, mean RGB intensity across rows 337–348 at x=20–160 fell from 171.9 to 91.9. At x=853–953 it fell from 149.5 to 95.2. The centre at x=425–596 stayed close at 115.8 and 114.9. At the lip the middle 80% of pixel intensities across x=427–633 and y=279–329 spans 101–152, up from 112–133. Camera, weather, time, packet **number** and terrain match. The wave states differ slightly at that step, with 13,948,171 units in this run and 13,954,938 previously. Both balance exactly.
+
+## Water through the dam
+
+[Two players and the dedicated server](gates.json) agreed on 4,488 eighths in the reservoir test and 800 in the separate tank at every observation. The dam passed 165, 314, 783 and 893 eighths downstream at the four samples. The boat moved 7.8125 blocks downstream and turned 1.906°. The guest rejoined, both players returned after restart and the Cove advanced in the distance with zero balance error.
+
+| Camera | Closed | First opening | Final closure |
+| --- | ---: | ---: | ---: |
+| Near | [0](gates-sluice-0-near.png) | [28](gates-sluice-1-near.png) | [58](gates-sluice-4-near.png) |
+| Far | 33 | [68](gates-sluice-1-far.png) | [57](gates-sluice-4-far.png) |
+
+These are enhanced inland quads for the whole viewport. The fallback count was zero. Both cameras again recorded zero nearby falling faces. The water moves but the gate looks like a flat blue wall. The solver [transfers whole eighths](../../../flow/src/hydraulics.rs) and [writes ordinary water levels](../../../flow/src/world.rs). The [falling-water index](../../../flow/src/terrain/falls.rs) only accepts stock falling states. The gravel front and its regular light pattern still need work.
+
+## One recovery run with the same boat
+
+[Full sequence](capsize.json) · [Stopped save](rescue-footprint.json)
+
+1. The slower 212,992-unit pulse left 3,072 units aboard. The save and reloaded boat agreed. Bailing emptied the boat and it [resurfaced](capsize-afloat.png) from Y 60.012 to 62.692.
+2. A second 212,992-unit pulse, with one step between charges instead of six, ejected the rider. Both clients reported [180° roll](capsize-inverted.png) and boarding disabled. The red message in the [first interaction](capsize-attempt-click.png) is the expected rejection of a mount command while inverted. The subsequent empty-hand use at 1.346 blocks produced a 19° recovering hull and then an upright hull.
+3. A second use at 1.848 blocks reboarded the boat with 50% cargo and a dry bilge. It [turned 59.50° and travelled 5.225 blocks](capsize-rowing.png). The final reading and the stopped save both contained exactly 13,179,008 + 425,984 = 13,604,992 units.
+
+| [After reboarding](capsize-righted.png) | [Seated](capsize-seated.png) |
+| --- | --- |
+| ![Passenger back in the boat](capsize-righted.png) | ![Water at the bow](capsize-seated.png) |
+
+The [previous green sheet](../alpha57/rescue-seated.png) across the rider’s face is absent in this capture. The waterline still cuts a triangle across the bow. The keel was at Y 62.523 and the nearby gauge read 63.189. This visit had a different berth and crest.
+
+The public prerelease remains [alpha.50](https://github.com/TheApple05/Flow/releases/tag/v0.2.0-alpha.50). The above tests cover standalone gameplay on the named Windows nightly. Timed performance, a cold installation, additional GPUs and Visuals-only gameplay remain unverified on this build.
