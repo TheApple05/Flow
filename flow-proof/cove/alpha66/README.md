@@ -17,3 +17,12 @@ Use the [same route](../../../tools/flow_coast_views.py) and the same [showcase]
 For a real-time view, [the export tool](../../../tools/flow_take.py) now accepts `--view lagoon` and `--view creek` as well as `--view lake`. Keep the same disposable session, size, time and weather when comparing revisions. Use `--caustics on` or `--caustics off` with a lit water style. It restores the preceding settings after the take.
 
 The composed inland shader passed Naga validation and emitted 55,432 bytes of SPIR-V. The three export poses match [the mod's travel destinations](../../../flow/src/showcase.rs).
+
+## Archive verification
+
+[337 regular tests](tests.txt) passed with warnings treated as errors. The optional profiler is separate. The [archive check](packages.json) matched both source manifests to the Flow tree `f92cb82b4c5140710373d55079a950dbb6c276a2` and checked every entry for archive damage. The six exported layouts match alpha.65.
+
+| Native package | Files compared with source | Bytes | SHA-256 |
+| --- | ---: | ---: | --- |
+| [Flow](flow.json) | 85 | 498,189 | `94e0df83bcc29d034a4ac578c0fc63a67a60fe43692d663e2f75260111abe09e` |
+| [Flow Visuals](visuals.json) | 24 | 169,084 | `7fe7745b953cd8b5888cb27ae9783628d5244187b7e0e946165e4eff743e69eb` |
