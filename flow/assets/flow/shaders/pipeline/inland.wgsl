@@ -35,10 +35,18 @@ fn bank_color(t:f32) -> vec3<f32> {
     let rgb=vec3<f32>(vec3<u32>(n>>16u,(n>>8u)&255u,n&255u))/255.0;
     return rgb*rgb;
 }
+// Direction comes from connected changes in the water level. Decode the
+// signed six-bit components above the original skylight value.
+fn current_at(packed:f32) -> vec2<f32> {
+    let word=u32(packed*0.5);
+    let pair=vec2<u32>(word,word>>6u);
+    return (vec2<f32>((pair+32u)&vec2<u32>(63u))-32.0)/31.0;
+}
 // Two nearby columns are enough for the meniscus, the strip of shade
 // under a bank and the thin end of a descending surface. All three
 // disappear before the middle of the cell. No texture moves in a pond.
-fn bank_contact(p:vec3<f32>, level:f32, detail:f32) -> vec4<f32> {
+fn bank_contact(p:vec3<f32>, level:f32, detail:f32, flow:ptr<function,vec2<f32>>) -> vec4<f32> {
+    let here=*flow;
     let f=fract(p.xz);
     let d=min(f,1.0-f);
     let ds=select(vec2<f32>(-1.0),vec2<f32>(1.0),f>vec2<f32>(0.5));
@@ -57,7 +65,12 @@ fn bank_contact(p:vec3<f32>, level:f32, detail:f32) -> vec4<f32> {
         if water>0.0 {
             // Check still levels. Motion of the camera or the crest cannot
             // turn a shared edge between two level cells into a white line.
-            let step_down=smoothstep(0.37,1.27,level-wall-water);
+            let diff=level-wall-water;
+            if abs(diff)<0.95 {
+                let weight=0.5*(1.0-smoothstep(0.0,0.48,d[k]));
+                *flow+=weight*(current_at(banks[idx].z)-here);
+            }
+            let step_down=smoothstep(0.37,1.27,diff);
             thin=max(thin,step_down*lip);
         } else {
             let rise=wall-p.y;
@@ -94,7 +107,7 @@ fn river_mirror(pos:vec3<f32>, ray:vec3<f32>, daylight:vec3<f32>, sky:vec3<f32>)
             let tint=bank_color(select(bed.y,top.y,crown));
             let lamp=bed.w*bed.w*vec3<f32>(1.0,0.49,0.16);
             let falloff=1.0-smoothstep(6.0,23.0,enter);
-            let shade=select(0.24+0.62*bed.z,0.32+0.21*ray.y,crown);
+            let shade=select(0.24+1.24*fract(0.5*bed.z),0.32+0.21*ray.y,crown);
             return mix(sky,tint*(shade*daylight+lamp)+0.46*lamp,falloff);
         }
         if leave>=23.0 { break; }
@@ -105,7 +118,7 @@ fn river_mirror(pos:vec3<f32>, ray:vec3<f32>, daylight:vec3<f32>, sky:vec3<f32>)
     }
     return sky;
 }
-// Each loaded tile has 256 columns and 16 conservative height bounds.
+// Each tile has 256 columns and 16 groups of conservative height bounds.
 // Offsets are local to this view, even at the world border. Zero in
 // the directory means the client has no usable data for that chunk.
 fn lake_tile(cell:vec2<i32>) -> i32 {
@@ -182,8 +195,12 @@ fn opposite_bank(pos:vec3<f32>, ray:vec3<f32>, daylight:vec3<f32>, sky:vec3<f32>
         let q=cell%16;
         let group=tile+256+4*(q.y/4)+q.x/4;
         let y=pos.y+rise*enter;
-        let empty=banks[group].x<=y;
-        let size=select(1.0,4.0,empty);
+        // The ray never descends. Cross the largest clear square
+        // containing this cell without stepping over a post or leaf.
+        let bounds=banks[group].xyz;
+        let empty=bounds.x<=y;
+        let wide=select(8.0,16.0,bounds.z<=y);
+        let size=select(select(1.0,4.0,empty),wide,bounds.y<=y);
         let part=fract(at/size);
         let edge=select(part,1.0-part,forward)*size*inverse;
         let leave=enter+min(edge.x,edge.y);
@@ -209,13 +226,39 @@ fn opposite_bank(pos:vec3<f32>, ray:vec3<f32>, daylight:vec3<f32>, sky:vec3<f32>
     return sky;
 }
 
+// Let different trains carry the reflection in and out of a gust.
+// Frequencies are whole cycles per 256 blocks. Each wave travels at its
+// own gravity-wave speed and softens as its wavelength approaches a pixel.
+fn wind_ripples(p:vec2<f32>, t:f32, low:vec2<f32>, slack:f32, fine:f32) -> vec2<f32> {
+    let bend=vec2<f32>(sin(dot(p,vec2<f32>(47.0,-54.0))+0.73*low.y-t*1.37),
+                       cos(dot(p,vec2<f32>(76.0,31.0))+0.95*low.x+t*1.08));
+    let q=p+0.0039*bend+0.0028*low;
+    let kx=vec4<f32>(123.0,-222.0,103.0,337.0);
+    let kz=vec4<f32>(92.0,78.0,-381.0,655.0);
+    let angle=kx*q.x+kz*q.y-t*vec4<f32>(6.08,7.53,9.75,13.32);
+    let wave=cos(angle)*vec4<f32>(0.0051,0.0027,0.00129,0.00048*fine);
+    return vec2<f32>(dot(kx,wave),dot(kz,wave))*(1.10-0.67*slack);
+}
+
+// Mix oppositely travelling ridges instead of multiplying time by a
+// per-cell direction. A change in the current cannot reset their phase.
+fn running_ripples(p:vec2<f32>,t:f32,flow:vec2<f32>,low:vec2<f32>) -> vec2<f32> {
+    let phase=p*364.0+low*1.86;
+    let travel=t*8.1;
+    return abs(flow)*sin(phase)*cos(travel)-flow*cos(phase)*sin(travel);
+}
+
 fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let distant=input.uv.y < -512.0;
     let tags=floor((input.uv+vec2<f32>(64.0))/512.0);
     let bits=select(u32(max(0.0,tags.y)),60u,distant);
     let voxel=select((bits&64u)!=0u,input.color.g>0.5,distant);
     let real=select((bits&1u)!=0u,input.color.r>0.5,distant);
-    let grid=select(input.uv-tags*512.0,input.uv+vec2<f32>(0.0,1024.0),distant);
+    let position=input.position+banks[0].xyz;
+    let coarse=select(input.uv-tags*512.0,input.uv+vec2<f32>(0.0,1024.0),distant);
+    // The UV bands retain the integer offset even when interpolation
+    // discards small fractions. Recover those from the actual vertex.
+    let grid=position.xz+round(coarse-position.xz);
     let uv=select(grid,(floor(grid*16.0)+0.5)/16.0,voxel);
     let p=uv*(6.2831853/256.0);
     let t=select(frame.time,floor(frame.time*12.0)/12.0,voxel);
@@ -223,7 +266,6 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     // across their rounded low bits makes bright steps on a moving sheet.
     let footprint=max(length(dpdx(input.position.xz)),length(dpdy(input.position.xz)));
     let detail=1.0-smoothstep(0.044,0.19,footprint);
-    let position=input.position+banks[0].xyz;
     let plane=cross(dpdx(input.position),dpdy(input.position));
     let geom=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
     let up=select(geom,-geom,geom.y<0.0);
@@ -255,6 +297,7 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     var bottom=vec4<f32>(0.0);
     var surface=vec4<f32>(0.0);
     var dye=input.color.rgb;
+    var current=vec2<f32>(0.0);
     if lake {
         let site=u32(-column_data.y)-1u;
         let rock=u32(column_data.x);
@@ -265,6 +308,8 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
         dye=material.xyz;
     } else {
         bottom=banks[home];
+        current=current_at(bottom.z);
+        bottom.z=2.0*fract(0.5*bottom.z);
         surface=banks[home+1];
     }
     let depth=surface.z;
@@ -295,22 +340,22 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let drive=clamp(select(roughness,0.0,lake)+impact,0.0,1.0)*banks[1].w;
     let moving=select(0.0,drive,rolling);
     let fine=1.0-smoothstep(0.014,0.062,footprint);
+    var contact=vec4<f32>(0.0);
+    if detail>0.04 && up.y>0.68 && water_side>=0.0 {
+        contact=bank_contact(position,bottom.x+depth,detail,&current);
+    }
     var slope=micro*agitation*detail*banks[1].w;
     slope+=low*(0.046+0.058*open)*broad*near_sea*moving*(1.0-0.60*detail);
     if moving>0.0 && detail>0.0 {
-        // Let a steep moving front crease the sky as it runs over gravel.
-        // The signal comes from exposure, surface grade and local impacts.
-        let leading=sin(dot(p,vec2<f32>(-142.0,276.0))+0.84*bow+0.55*shear-t*3.47);
-        let broken=sin(dot(p,vec2<f32>(-673.0,-917.0))+1.29*leading+0.9*ripple+t*5.54);
-        let train=vec2<f32>(-0.46,0.89)*leading+vec2<f32>(0.59,0.80)*broken*fine;
-        let fold=0.86*micro+0.76*train+0.68*up.xz*bow;
-        slope+=fold*(select(0.131,0.187,real)+0.034*open+0.04*thunder)*moving*detail;
+        let shelter_band=sin(dot(p,vec2<f32>(20.0,-13.0))-t*0.83+0.76*low.y);
+        let slack=smoothstep(-0.44,0.86,shelter_band)*(1.0-thunder);
+        let wind_wave=wind_ripples(p,t,low,slack,fine);
+        let stream=running_ripples(p,t,current,low);
+        let strike=clamp(impact+length(current),0.0,1.0);
+        let fold=wind_wave+1.18*stream+0.61*up.xz*bow+0.47*strike*micro;
+        slope+=fold*(select(0.102,0.147,real)+0.028*open+0.04*thunder)*moving*detail;
     }
-    var contact=vec4<f32>(0.0);
-    if detail>0.04 && up.y>0.68 && water_side>=0.0 {
-        contact=bank_contact(position,bottom.x+depth,detail);
-        if !voxel {slope+=contact.xy;}
-    }
+    if !voxel {slope+=contact.xy;}
     if lake && !voxel {
         // A travelling wind patch interrupts the still reflection.
         // The longer folds survive minification without drawing the

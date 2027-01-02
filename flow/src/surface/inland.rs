@@ -140,11 +140,20 @@ fn material(optics: super::Optics) -> f32 {
     f32::from(corners) * 2. + optics.turbidity
 }
 
+// Two signed six-bit components above the existing skylight fraction.
+// Zero current keeps the original word. At maximum flow the remaining
+// precision still resolves all sixteen light levels.
+fn lit_current(sky: f32, current: [f32; 2]) -> f32 {
+    let [x, z] = current.map(|v| ((v.clamp(-1., 1.) * 31.).round() as i32 & 63) as u16);
+    sky + 2. * f32::from(x | (z << 6))
+}
+
 fn bank(terrain: [f32; 4], leaves: Option<[f32; 2]>, water: Option<Water>) -> [[f32; 4]; 2] {
     let [height, rgb, sky, lamp] = terrain;
     let [crown, tint] = leaves.unwrap_or([-2048., 0.]);
     if let Some(w) = water {
         let bed = w.optics.bed.map_or(rgb, color);
+        let sky = lit_current(sky, w.motion.current);
         return [
             [w.y as f32 - w.optics.depth, bed, sky, lamp],
             [crown, tint, w.optics.depth.max(0.001), material(w.optics)],
@@ -373,6 +382,20 @@ mod tests {
         waves.fill(super::super::Wave::default());
         field.aeration(&water, &waves);
         assert!(field.foam.is_empty() && !field.foam_dirty);
+    }
+
+    #[test]
+    fn current_can_cross_zero_without_changing_the_bed_light() {
+        for level in 0..=15 {
+            let sky = level as f32 / 15.;
+            for [x, z] in [[0, 0], [-31, 31], [31, -31], [-1, -1], [0, 1]] {
+                let value = lit_current(sky, [x as f32 / 31., z as f32 / 31.]);
+                let word = (value * 0.5).floor() as i32;
+                let signed = |v: i32| ((v + 32) & 63) - 32;
+                assert_eq!([signed(word), signed(word >> 6)], [x, z]);
+                assert_eq!(((value % 2.) * 15.).round() as i32, level);
+            }
+        }
     }
 
     #[test]

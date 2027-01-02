@@ -32,8 +32,8 @@ struct Tile {
 
 // The sign of the material separates a full source from a solid bank.
 // Other water levels, roofed pools and missing columns have no mirror
-// plane here. Four-by-four maxima let a ray cross empty water quickly
-// without skipping an isolated post, rock, or thin tree.
+// plane here. Each group has room for the enclosing heights too, so
+// a ray can cross 4, 8 or 16 clear blocks with the same buffer read.
 fn encode(cells: &[[f32; 4]; 256], level: f32) -> Tile {
     let mut data = Vec::with_capacity(STRIDE * 16);
     let mut wet = 0;
@@ -46,8 +46,16 @@ fn encode(cells: &[[f32; 4]; 256], level: f32) -> Tile {
         wet += usize::from(cell[1] < 0.);
         inland::write(&mut data, cell);
     }
-    for h in maxima {
-        inland::write(&mut data, [h, 0., 0., 0.]);
+    let mut quarters = [-2048_f32; 4];
+    let mut tile = -2048_f32;
+    let quarter = |i: usize| (i / 8) * 2 + (i % 4) / 2;
+    for (i, &h) in maxima.iter().enumerate() {
+        let k = quarter(i);
+        quarters[k] = quarters[k].max(h);
+        tile = tile.max(h);
+    }
+    for (i, h) in maxima.into_iter().enumerate() {
+        inland::write(&mut data, [h, quarters[quarter(i)], tile, 0.]);
     }
     Tile {
         data,
@@ -495,15 +503,21 @@ mod tests {
         // beneath the overhanging crown intact.
         cells[8 * 16 + 2][2..].copy_from_slice(&[79., 5.]);
         let tile = encode(&cells, 66.89);
-        let max = |i: usize| {
-            let off = (256 + i) * 16;
-            f32::from_le_bytes(tile.data[off..off + 4].try_into().unwrap())
+        let bounds = |i: usize| -> [f32; 3] {
+            std::array::from_fn(|k| {
+                let off = (256 + i) * 16 + 4 * k;
+                f32::from_le_bytes(tile.data[off..off + 4].try_into().unwrap())
+            })
         };
         assert_eq!(tile.wet, 255);
         assert_eq!(tile.data.len(), 16 * STRIDE);
-        assert_eq!(max(2), 66.89);
-        assert_eq!(max(3), 69.);
-        assert_eq!(max(8), 79.);
+        // Group 2 is open until the post at the right edge of its
+        // quarter. The other quarter contains only an overhanging leaf.
+        assert_eq!(bounds(2), [66.89, 69., 79.]);
+        assert_eq!(bounds(3), [69., 69., 79.]);
+        assert_eq!(bounds(8), [79., 79., 79.]);
+        assert_eq!(bounds(13), [66.89, 79., 79.]);
+        assert_eq!(bounds(15), [66.89, 66.89, 79.]);
         for edge in [-1874999, -4, 0, 1874999] {
             let mut slots = HashSet::new();
             for dz in -HALF..=HALF {

@@ -953,14 +953,16 @@ impl WaterScene {
         if let Some(area) = self.shore {
             inland::join(area, &self.columns, side, &mut next);
         }
+        self.recenter(origin, side, next);
+        self.survey_motion();
         if detailed {
-            self.banks.scan(host, origin, side, &columns, &next);
-            self.banks.lake.select(&next, side, self.shore, origin);
+            self.banks.scan(host, origin, side, &columns, &self.water);
+            self.banks
+                .lake
+                .select(&self.water, side, self.shore, origin);
         } else {
             self.banks.clear();
         }
-        self.recenter(origin, side, next);
-        self.survey_motion();
         self.cache_patches(&columns);
         // A higher neighbouring surface is a waterfall only when the water
         // actually reaches this elevation. Reject pools separated by a wall.
