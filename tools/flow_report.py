@@ -5,6 +5,9 @@ import json
 import statistics
 from pathlib import Path
 
+from flow_samples import SCENES
+
+
 def interval(diffs):
     # 95% two-sided Student t interval for five paired runs.
     mean = statistics.mean(diffs)
@@ -75,6 +78,9 @@ for filename in args.summaries:
         conditions.add(
             (
                 value.get("scenario", "gate"),
+                value.get("render_distance"),
+                tuple(value.get("position", ())),
+                tuple(value.get("target", ())),
                 value.get("quality", "auto"),
                 value.get("world_sha256"),
                 value.get("seconds_per_window"),
@@ -83,11 +89,13 @@ for filename in args.summaries:
         )
 if len(conditions) != 1 or set(records.get("stock", {})) != set(range(1, 6)):
     raise ValueError("require one setup with the same map and five stock trials")
-scenario, quality, world, seconds, graphics = conditions.pop()
+scenario, distance, position, target, quality, world, seconds, graphics = conditions.pop()
+if scenario == "lake" and (distance != 7 or len(position) != 3 or len(target) != 3):
+    raise ValueError("require the seven-chunk lake camera and target")
 print(f"{scenario}  preset {quality}  map {world or 'generated'}")
 if seconds is not None:
     print(f"{seconds} seconds per window")
-for scene in ("clear", "storm") if scenario == "cove" else ("closed", "opening"):
+for scene in SCENES[scenario]:
     print(scene)
     for name, runs in records.items():
         if sorted(runs) != list(range(1, 6)):

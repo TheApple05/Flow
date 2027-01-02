@@ -12,7 +12,11 @@ from pathlib import Path
 
 from flow_basin import require
 
-SCENES = {"gate": ("closed", "opening"), "cove": ("clear", "storm")}
+SCENES = {
+    "gate": ("closed", "opening"),
+    "cove": ("clear", "storm"),
+    "lake": ("clear", "storm"),
+}
 MODES = {"stock", "empty", "baseline", "disabled", "simulation", "geometry", "flow"}
 
 
