@@ -988,7 +988,7 @@ impl Shore {
                 None
             };
             if let Some(drive) = motion {
-                if drive.support_driver && e.controlling_passenger(h).is_some() {
+                if drive.support_driver {
                     self.rails.cover(feet, local(hi));
                 }
                 for (value, delta) in push.iter_mut().zip(drive.push) {
@@ -1039,12 +1039,18 @@ impl Shore {
                 self.pool
                     .impact_spray(i, (-v[1]) as f32, area as f32 * (1. + load * 0.5));
             }
-            let speed = (v[0].hypot(v[2]) + 0.7 * v[1].abs()).min(1.);
+            // The server does not store horizontal velocity on a guest's
+            // boat. Apply its measured travel to this water impulse only.
+            let [vx, vz] = motion
+                .map(|m| m.travel.map(f64::from))
+                .filter(|[x, z]| x.hypot(*z) > v[0].hypot(v[2]))
+                .unwrap_or([v[0], v[2]]);
+            let speed = (vx.hypot(vz) + 0.7 * v[1].abs()).min(1.);
             if !fish && shelf.is_none() && speed > 0.035 && self.pool.step.is_multiple_of(2) {
                 self.pool.disturb(
                     i,
                     (speed * area * 1.65) as f32,
-                    [v[0] as f32 * 3., v[2] as f32 * 3.],
+                    [vx as f32 * 3., vz as f32 * 3.],
                 );
             }
             if currents {

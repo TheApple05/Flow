@@ -62,6 +62,7 @@ pub struct Contact {
     pub points: [Support; 4],
     pub forward: [f32; 2],
     pub velocity: [f32; 3],
+    pub pilot_speed: f32,
     pub height: f32,
     pub load: Load,
     pub switches: u8,
@@ -88,6 +89,17 @@ pub fn stations([x, z]: [f32; 2], [fx, fz]: [f32; 2]) -> [[f32; 2]; 4] {
             z + (a * LENGTH * fz + b * BEAM * fx) * 0.5,
         ]
     })
+}
+
+// The blade enters forward of the beam and outboard of the rail. Use
+// the same water column for the solver impulse and the guest's first ring.
+pub fn blade([x, z]: [f32; 2], [fx, fz]: [f32; 2], side: usize) -> [f32; 2] {
+    let reach = if side == 0 { 1.24 } else { -1.24 };
+    [x + 0.51 * fx + reach * fz, z + 0.51 * fz - reach * fx]
+}
+
+pub fn touches(depth: f32, above_keel: f32) -> bool {
+    depth >= 0.03125 && (-0.12..1.04).contains(&above_keel)
 }
 
 impl Trim {
@@ -248,11 +260,12 @@ impl Trim {
         }
         let force = (0.003 * cross + 0.008 * self.slip * speed).clamp(-0.018, 0.018);
         out.lateral = [-fz * force, fx * force];
-        if !self.inverted && self.riders > 0 && speed > 0.03 {
+        let paddle = speed.max(c.pilot_speed);
+        if !self.inverted && self.riders > 0 && paddle > 0.03 {
             let old = (self.rowing / PI) as usize;
-            self.rowing = (self.rowing + 0.19 + speed * 1.15).rem_euclid(2. * PI);
+            self.rowing = (self.rowing + 0.19 + paddle * 1.15).rem_euclid(2. * PI);
             let next = (self.rowing / PI) as usize;
-            if old != next && c.points[next + 2].wet {
+            if old != next {
                 out.stroke = Some(next);
             }
         }
@@ -277,6 +290,7 @@ mod tests {
                 water,
             },
             velocity: [0.; 3],
+            pilot_speed: 0.,
             switches,
         }
     }
@@ -387,6 +401,44 @@ mod tests {
         }
         assert!(strokes.len() >= 5 && strokes.windows(2).all(|pair| pair[0] != pair[1]));
     }
+    #[test]
+    fn the_blade_reaches_outside_the_rail_but_not_down_a_drop() {
+        let port = blade([0., 0.], [0., 1.], 0);
+        let starboard = blade([0., 0.], [0., 1.], 1);
+        assert!(port[0] > 1. && port[1] > 0.);
+        assert_eq!(port, [-starboard[0], starboard[1]]);
+        assert_eq!(blade([0., 0.], [-1., 0.], 0), [-port[1], port[0]]);
+        assert!(touches(1., 0.25));
+        assert!(!touches(0., 0.25));
+        assert!(!touches(2., -0.5));
+    }
+
+    #[test]
+    fn a_driven_boat_can_push_water_without_faking_velocity_or_changing_support() {
+        let (mut driven, mut still) = (Trim::default(), Trim::default());
+        let mut strokes = vec![];
+        for step in 0..36 {
+            let mut c = ride([0.26; 4], MODES, 0);
+            c.load.riders = 1;
+            c.pilot_speed = if step < 24 { 0.18 } else { 0. };
+            let a = driven.step(c);
+            let mut c = ride([0.26; 4], MODES, 0);
+            c.load.riders = 1;
+            let b = still.step(c);
+            assert_eq!(
+                (a.lift, a.lateral, a.support_driver),
+                (b.lift, b.lateral, b.support_driver)
+            );
+            assert_eq!(driven.speed, 0.);
+            assert_eq!((a.fill, a.bail, a.eject), (b.fill, b.bail, b.eject));
+            if let Some(side) = a.stroke {
+                assert!(step < 24);
+                strokes.push(side);
+            }
+        }
+        assert_eq!(strokes, vec![1, 0, 1]);
+    }
+
     #[test]
     fn flooding_reduces_reserve_buoyancy_and_sinking_requires_its_own_switch() {
         let mut t = Trim::default();

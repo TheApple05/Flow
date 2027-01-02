@@ -303,7 +303,7 @@ pub fn status() -> String {
         })
         .unwrap_or_default();
     format!(
-        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} offshore={} {motion}{coverage} beads={} icicles={} hull_cells={} grains={} dips={} lagoon={}",
+        "{stream} step={} quads={} drift={drift} held={held} rings={rings} fog={} steam={} luminous={} offshore={} {motion}{coverage} beads={} icicles={} hull_cells={} grains={} dips={} blade_entries={} lagoon={}",
         f.now.step,
         c.submitted,
         c.mesh.veil.fog,
@@ -315,6 +315,7 @@ pub fn status() -> String {
         c.mesh.hull_cells,
         c.mesh.grains_drawn,
         c.mesh.contacts.strokes(f.now.origin).len(),
+        c.mesh.contacts.entries,
         u8::from(c.mesh.lagoon)
     )
 }

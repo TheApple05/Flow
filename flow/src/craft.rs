@@ -17,6 +17,34 @@ pub struct Boat {
     pub wet: u8,
     pub beam_mm: i32,
     pub heel_permille: i32,
+    // Only used for surface contact. A network driver moves by position
+    // packets, while Horizon deliberately keeps the hull velocity at zero.
+    // Never write this displacement back to the boat or its buoyancy.
+    pub(super) helm: Option<(u32, [f32; 2])>,
+    pub strokes: u32,
+}
+
+impl Boat {
+    fn advance(&mut self, now: u64, id: u32, driver: Option<u32>, at: [f32; 2]) -> [f32; 2] {
+        let from = self.helm;
+        self.helm = driver.map(|rider| (rider, at));
+        let continuous = self.net == Some(id) && self.last.checked_add(1) == Some(now);
+        self.net = Some(id);
+        self.last = now;
+        if continuous
+            && let Some((old, p)) = from
+            && Some(old) == driver
+        {
+            let dx = at[0] - p[0];
+            let dz = at[1] - p[1];
+            // At 20 Hz, a correction over a block in one step is not a
+            // rowing stroke. The accepted position still seeds the next step.
+            if dx * dx + dz * dz <= 1. {
+                return [dx, dz];
+            }
+        }
+        [0.; 2]
+    }
 }
 
 #[derive(Clone)]
@@ -68,7 +96,7 @@ impl Fleet {
         }
         .draft();
         format!(
-            "Flow hull riders={} cargo={} water={} pitch={} roll={} slip={} inverted={} recovery={} draft_mm={} modes={} wet={} beam_mm={} heel_permille={} age={}",
+            "Flow hull riders={} cargo={} water={} pitch={} roll={} slip={} inverted={} recovery={} draft_mm={} modes={} wet={} beam_mm={} heel_permille={} age={} strokes={} oar_mrad={}",
             t.riders,
             (b.cargo * 100.).round() as i32,
             b.tank.mass,
@@ -82,7 +110,9 @@ impl Fleet {
             b.wet,
             b.beam_mm,
             b.heel_permille,
-            now.saturating_sub(b.last)
+            now.saturating_sub(b.last),
+            b.strokes,
+            (t.rowing * 1000.).round() as i32
         )
     }
     pub fn switch(&mut self, name: &str, on: bool) -> bool {
@@ -214,6 +244,7 @@ pub struct Drive {
     pub shape: f32,
     pub push: [f64; 3],
     pub support_driver: bool,
+    pub travel: [f32; 2],
 }
 
 pub fn drive(p: &mut Pool, h: &mut dyn ServerHost, e: EntityRef, hull: Hull) -> Option<Drive> {
@@ -235,9 +266,13 @@ pub fn drive(p: &mut Pool, h: &mut dyn ServerHost, e: EntityRef, hull: Hull) -> 
     if hull.chest && (boat.net != Some(e.id()) || (p.step + u64::from(e.id())).is_multiple_of(20)) {
         boat.cargo = cargo(e, h);
     }
-    boat.net = Some(e.id());
+    let driver = if hull.riders == 0 {
+        None
+    } else {
+        e.controlling_passenger(h).map(|p| p.entity().id())
+    };
+    let travel = boat.advance(p.step, e.id(), driver, [x, z]);
     boat.cell = hull.center;
-    boat.last = p.step;
     let load = Load {
         riders: hull.riders,
         cargo: boat.cargo,
@@ -248,6 +283,7 @@ pub fn drive(p: &mut Pool, h: &mut dyn ServerHost, e: EntityRef, hull: Hull) -> 
         points,
         forward: fwd,
         velocity: hull.motion,
+        pilot_speed: travel[0].hypot(travel[1]),
         height,
         load,
         switches: p.fleet.options,
@@ -272,8 +308,14 @@ pub fn drive(p: &mut Pool, h: &mut dyn ServerHost, e: EntityRef, hull: Hull) -> 
         return_water(&mut p.cell, boat, r.bail);
     }
     if let Some(k) = r.stroke {
-        let [a, b] = anchors[k + 2];
-        if let Some(i) = cell_at(a, b) {
+        let [a, b] = vessel::blade([x, z], fwd, k);
+        if let Some(i) = cell_at(a, b)
+            && vessel::touches(
+                p.cell[i].mass as f32 / UNIT as f32,
+                p.cell[i].altitude() - height,
+            )
+        {
+            boat.strokes = boat.strokes.saturating_add(1);
             p.disturb(i, 0.46, [-fwd[0] * 1.6, -fwd[1] * 1.6]);
         }
     }
@@ -281,13 +323,31 @@ pub fn drive(p: &mut Pool, h: &mut dyn ServerHost, e: EntityRef, hull: Hull) -> 
     Some(Drive {
         shape,
         push: [dx.into(), r.lift.into(), dz.into()],
-        support_driver: r.support_driver,
+        support_driver: r.support_driver && driver.is_some(),
+        travel,
     })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn accepted_travel_requires_one_continuous_driver_and_two_close_samples() {
+        let mut b = Boat::default();
+        let idle = [0.; 2];
+        assert_eq!(b.advance(5, 13, Some(3), [4., 1.]), idle);
+        assert_eq!(b.advance(6, 13, Some(3), [4., 1.125]), [0., 0.125]);
+        assert_eq!(b.advance(7, 13, Some(3), [4., 1.125]), idle);
+        assert_eq!(b.advance(9, 13, Some(3), [4., 1.25]), idle);
+        assert_eq!(b.advance(10, 13, Some(4), [4., 1.5]), idle);
+        assert_eq!(b.advance(11, 14, Some(4), [4., 1.75]), idle);
+        assert_eq!(b.advance(12, 14, Some(4), [27., 18.]), idle);
+        assert_eq!(b.advance(13, 14, Some(4), [26.75, 18.]), [-0.25, 0.]);
+        assert_eq!(b.advance(14, 14, None, [26.5, 18.]), idle);
+        assert_eq!(b.advance(15, 14, Some(4), [26.25, 18.]), idle);
+        assert_eq!(b.advance(16, 14, Some(4), [f32::NAN, 17.]), idle);
+    }
 
     #[test]
     fn dry_keel_with_a_wet_rail_and_a_jump_over_the_crest() {

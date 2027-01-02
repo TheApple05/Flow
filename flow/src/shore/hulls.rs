@@ -75,7 +75,7 @@ impl History {
     }
 }
 
-// The server disturbs one aft station on each forward half-turn.
+// The server dips one blade on each forward half-turn.
 // Track the angle used by the displayed paddles. Never replay an old
 // stroke on a new observer, an occlusion or a backwards correction.
 fn entry(previous: f32, angle: f32) -> Option<usize> {
@@ -227,11 +227,12 @@ fn diagnostics() -> String {
             );
             if let Some(p) = d.poses.values().next().and_then(History::sample) {
                 s += &format!(
-                    " roll={} pitch={} tank={} boarding={}",
+                    " roll={} pitch={} tank={} boarding={} oar_mrad={}",
                     p.roll.to_degrees().round() as i32,
                     p.pitch.to_degrees().round() as i32,
                     (p.water * CAPACITY as f32).round() as i32,
-                    !p.unsafe_to_board
+                    !p.unsafe_to_board,
+                    (p.stroke.rem_euclid(TAU) * 1000.).round() as i32
                 );
             }
             s
@@ -324,10 +325,14 @@ pub fn draw(e: &mut RenderNonLivingPreEvent<'_>) -> Flow {
     };
     let Some(m) = slot else { return Flow::Continue };
     for (index, part) in m.paddles.iter_mut().enumerate() {
-        let side = if index == 0 { 1. } else { -1. };
-        part.pose.x_rot = -0.65 - 0.33 * p.stroke.sin();
-        let arc = 0.59 * (p.stroke + 0.9).cos();
-        part.pose.y_rot = if index == 0 { arc } else { PI + side * arc };
+        // Alternate the blades with the two half-turns that feed the
+        // server's water. Reach forward for entry, pull back underwater
+        // and lift the blade above the rail on its return.
+        let phase = p.stroke + index as f32 * PI - 0.44;
+        let (pull, reach) = phase.sin_cos();
+        part.pose.x_rot = -0.32 - 0.51 * pull;
+        let arc = 0.62 * reach;
+        part.pose.y_rot = if index == 0 { arc } else { PI - arc };
     }
     let draw = &mut *e.draw;
     draw.push();

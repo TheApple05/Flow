@@ -127,6 +127,7 @@ def read(data, *, shelf=None, footprint=None):
                 "ledge sample",
             )
     fleet = set()
+    rowing = []
     aboard = 0
     if magic[3] == 6:
         (modes,) = take("B")
@@ -158,6 +159,7 @@ def read(data, *, shelf=None, footprint=None):
                 and (not down or modes & 2),
                 "invalid hull state",
             )
+            rowing.append(dict(cell=cell, riders=riders, angle=stroke))
             aboard += amount
         require(fleet or modes != 1, "unnecessary fleet extension")
     stores = {
@@ -214,6 +216,7 @@ def read(data, *, shelf=None, footprint=None):
         "shelves": len(ledges),
         "held": retained,
         "boats": len(fleet),
+        "rowing": rowing,
         "aboard": aboard,
         "air": len(parcels),
         "breaking": len(strips),

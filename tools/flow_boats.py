@@ -117,7 +117,7 @@ def observe_dam(c, g, folder, snapshots):
             client.call("look-at", (x - 98.5) * 0.5, (y + 68) * 0.5, (z + 18.5) * 0.5)
             client.call("wait", 3)
             client.call("screenshot", folder / f"sluice-{step}-{name}.png")
-            if step in (0, 4):
+            if step in (0, 1, 4):
                 at[name] = observer(client, "flowstyle terrain", "inland=")
             if step == 4:
                 client.call("key", "f1", "tap")
@@ -361,6 +361,12 @@ def driver_crest(c, g, out, folder):
     out["final"] = status(g)
     require(out["final"]["stored"] == out["balance"]["stored"], "rowing changed storage")
     require(out["height_in_range"], "driver started outside the reference height range")
+    start = out["berth_surface"]
+    active = (out["stroke_surface"], out["wake_surface"])
+    require(out["rowing"]["hull"]["strokes"] > out["after"]["strokes"],
+            "no wet paddle impulse from the occupied hull")
+    require(any(v["blade_entries"] > start["blade_entries"] and v["dips"] > 0 and v["lagoon"]
+                for v in active), "the guest missed the paddle entry or its wake")
 
 
 def load(c, g, out, folder):
@@ -510,9 +516,11 @@ def row(c, g, out, folder, *, record_stroke=False):
             if record_stroke:
                 g.call("screenshot", folder / "stroke.png")
     if record_stroke:
+        # Wait for the independently interpolated guest after the driver releases D.
         out["stroke_surface"] = observer(g, "flowstyle status", "hull_cells=")
         g.call("wait", 5)
         g.call("screenshot", folder / "wake.png")
+        out["wake_surface"] = observer(g, "flowstyle status", "hull_cells=")
     c.call("wait", 23)
     stop = follow(g, folder, "rowing")
     shift = [b - a for a, b in zip(start["Pos"], stop["Pos"])]

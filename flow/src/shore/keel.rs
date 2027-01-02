@@ -58,17 +58,39 @@ impl Section {
         if !(0.0..1.04).contains(&height) {
             return y;
         }
-        // Rounded shoulders, with the opening inside both rails. The
-        // surface may wash over a heeling, flooded or submerged boat.
-        let q = [across.abs() - 0.34, along.abs() - 0.59];
+        // The floor is half a block wide on each side. The side rail
+        // projects another eighth, with its lower edge 3/16 above the keel.
+        // Turn the well up inside the timber, not out in the open water.
+        let q = [across.abs() - 0.46, along.abs() - 0.82];
         let outside = (q[0].max(0.).powi(2) + q[1].max(0.).powi(2)).sqrt();
-        let distance = outside + q[0].max(q[1]).min(0.) - 0.16;
-        let apron = ((distance + 0.14) / 0.58).clamp(0., 1.);
-        let wall = ((distance + 0.19) / 0.21).clamp(0., 1.);
-        let rail = 0.24 * wall * wall * (3. - 2. * wall);
-        let wash = ((1.04 - height) / 0.29).clamp(0., 1.);
-        let blend = self.dry * wash * (1. - apron * apron * (3. - 2. * apron));
-        y - (height - rail).max(0.) * blend
+        let d = outside + q[0].max(q[1]).min(0.) - 0.16;
+        if d >= 0.32 {
+            return y;
+        }
+        let wash = ((1.04 - height) / 0.29).clamp(0., 1.) * self.dry;
+        let ramp = |s: f32| {
+            let t = s.clamp(0., 1.);
+            t * t * (3. - 2. * t)
+        };
+        let rail = 0.21 * ramp((d + 0.29) / 0.16);
+        let inside = 1. - ramp((d + 0.16) / 0.21);
+        let sink = (height - rail).max(0.) * inside;
+
+        // Raise a low pressure ridge on the advancing side. Its support
+        // ends inside the refined patch so stationary neighbours still
+        // share the two edges of the original sheet.
+        let mut rise = 0.;
+        if outside > 0. && height > 0.04 {
+            let right = q[0].max(0.) * across.signum() / outside;
+            let forward = q[1].max(0.) * along.signum() / outside;
+            let dx = self.cos * right - self.sin * forward;
+            let dz = self.sin * right + self.cos * forward;
+            let approach = self.travel[0] * dx + self.travel[1] * dz;
+            let bow = ramp(approach * 5.) * 0.085;
+            let taper = 1. - ramp((d - 0.075).abs() / 0.245);
+            rise = (0.012 + bow) * taper * ramp((d + 0.11) / 0.15);
+        }
+        y + (rise - sink) * wash
     }
 }
 
@@ -79,6 +101,7 @@ pub(super) struct Contacts {
     boats: Vec<Section>,
     cells: Vec<u32>,
     strokes: Vec<([f64; 3], Moment)>,
+    pub(super) entries: u32,
 }
 
 pub(super) const STROKES: usize = 4;
@@ -113,12 +136,12 @@ impl Contacts {
     // Keep the hit in world coordinates. Only the small offset gets rounded.
     fn dip(&mut self, b: &Section, side: usize, origin: [f64; 3], cells: &[Sample]) {
         let [x, y, z] = b.keel;
-        let [px, pz] = crate::vessel::stations([x, z], [-b.sin, b.cos])[side + 2];
+        let [px, pz] = crate::vessel::blade([x, z], [-b.sin, b.cos], side);
         if b.dry <= 0. || !(0.0..W as f32).contains(&px) || !(0.0..H as f32).contains(&pz) {
             return;
         }
         let water = cells[pz as usize * W + px as usize];
-        if water.depth < 0.03125 || !(-0.35..1.04).contains(&(water.height - y)) {
+        if !crate::vessel::touches(water.depth, water.height - y) {
             return;
         }
         let at = [px, water.height, pz];
@@ -126,6 +149,7 @@ impl Contacts {
         if self.strokes.len() == STROKES {
             self.strokes.remove(0);
         }
+        self.entries = self.entries.saturating_add(1);
         self.strokes.push((world, Moment::now()));
     }
 
@@ -154,7 +178,7 @@ impl Contacts {
     fn add(&mut self, hull: Section) {
         let [x, _, z] = hull.keel;
         // The box, apron, and the largest allowed horizontal corner lean.
-        const R: f32 = 1.65;
+        const R: f32 = 1.87;
         if hull.dry <= 0.
             || self.boats.len() >= crate::vessel::MAX
             || x < -R
@@ -206,7 +230,13 @@ impl Contacts {
             let mut mask = self.cells[i];
             let mut y = p[1];
             while mask != 0 {
-                y = y.min(self.boats[mask.trailing_zeros() as usize].contact(p));
+                let next = self.boats[mask.trailing_zeros() as usize].contact(p);
+                // A dry interior wins over another boat's pressure ridge.
+                y = if y < p[1] || next < p[1] {
+                    y.min(next)
+                } else {
+                    y.max(next)
+                };
                 mask &= mask - 1;
             }
             points[k] = [p[0], y, p[2]];
@@ -285,6 +315,19 @@ mod tests {
     }
 
     #[test]
+    fn the_bow_rises_ahead_of_the_moving_hull_and_the_sheet_stays_level_beyond_it() {
+        let still = hull(0., 0., 0.);
+        let mut moving = still;
+        moving.travel[1] = 0.21;
+        let ahead = [4.75, 2.82, 6.56];
+        let astern = [4.75, 2.82, 4.44];
+        assert!(moving.contact(ahead) > still.contact(ahead) + 0.07);
+        assert_eq!(moving.contact(astern), still.contact(astern));
+        assert_eq!(moving.contact([4.75, 2.82, 6.92]), 2.82);
+        assert_eq!(moving.contact([4.75, 2.82, 5.5]), 2.5);
+    }
+
+    #[test]
     fn only_a_drawn_wet_section_can_bend_the_bow_reflection() {
         let mut c = Contacts::default();
         c.add(hull(0., 1., 0.));
@@ -312,7 +355,7 @@ mod tests {
         let mut b = hull(0., 0., 0.);
         c.dip(&b, 0, origin.map(f64::from), &water);
         assert_eq!(c.strokes(origin).len(), 0);
-        let wet = &mut water[4 * W + 5];
+        let wet = &mut water[6 * W + 5];
         wet.height = 2.8;
         wet.depth = 1.0;
         c.dip(&b, 0, origin.map(f64::from), &water);
@@ -321,7 +364,8 @@ mod tests {
         c.add(b);
         let mut hits = c.strokes(origin);
         let [x, y, z, _] = hits.next().unwrap();
-        assert!((x - 5.29).abs() < 0.001 && (z - 4.71).abs() < 0.001 && (y - 2.8).abs() < 0.001);
+        assert_eq!(c.entries, 1);
+        assert!((x - 5.99).abs() < 0.001 && (z - 6.01).abs() < 0.001 && (y - 2.8).abs() < 0.001);
         assert!(hits.next().is_none());
     }
 
@@ -349,7 +393,11 @@ mod tests {
         }
         let mut count = 0;
         assert!(c.refine(i, tile(4), |vs, uv| {
-            assert!(vs.iter().all(|p| p[1] <= 3.2 && p[1] > 2.2));
+            // No travel in this case. Only the 12 mm meniscus can rise.
+            for [x, y, z] in vs {
+                let original = 3.2 - 0.03 * (x - 4.) - 0.04 * (z - 5.);
+                assert!(y <= original + 0.012001 && y > 2.2);
+            }
             assert_eq!(vs.map(|p| [p[0], p[2]]), uv);
             count += 1;
         }));

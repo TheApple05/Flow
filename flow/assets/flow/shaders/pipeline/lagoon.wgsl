@@ -185,38 +185,46 @@ fn hull_space(p:vec3<f32>,shape:vec4<f32>)->vec3<f32> {
 // The visible hull cuts the water at the same rounded shoulders as the
 // mesh. Use the velocity relative to the film for short bow folds. The
 // simulation keeps the travelling wake after the timber has passed.
-fn timber_line(p:vec3<f32>,flow:vec2<f32>,time:f32,ripple:f32)->vec4<f32> {
+fn timber_line(p:vec3<f32>,flow:vec2<f32>,time:f32,ripple:f32,air_eye:bool,backface:bool)->vec4<f32> {
     var line=vec4<f32>(0.0);
     let count=timber_count();
     for(var j=0u;j<8u;j++) {
         if j>=count {break;}
         let keel=cove[9u+j*2u];
         let v=p-keel.xyz;
-        if dot(v.xz,v.xz)>2.25 {continue;}
+        if dot(v.xz,v.xz)>3.24 {continue;}
         let shape=cove[10u+j*2u];
         let local=hull_space(v,shape);
-        let q=abs(local.xz)-vec2<f32>(0.34,0.59);
+        // Stay inside the actual wooden rim, including either end of
+        // a chest boat. Never show the floor of the displaced volume as
+        // a turquoise second surface through the sheet in front of it.
+        let q=abs(local.xz)-vec2<f32>(0.46,0.82);
         let edge=max(q,vec2<f32>(0.0));
         let dist=length(edge);
         let d=dist+min(max(q.x,q.y),0.0)-0.16;
-        if d< -0.27 || d>0.72 {continue;}
+        if d>0.62 {continue;}
         let packed=u32(keel.w);
         let dry=f32(packed&255u)*(1.0/255.0);
+        if air_eye && dry>0.98 && local.y> -0.05 && local.y<0.55 {
+            if d< -0.112 || (backface && d<0.23) {discard;}
+        }
+        if d< -0.27 {continue;}
         let motion=(vec2<f32>(f32((packed>>8u)&127u),f32(packed>>15u))-64.0)*0.125;
-        let wet=smoothstep(0.005,0.14,local.y)*(1.0-smoothstep(0.69,1.04,local.y))*dry;
-        let contact=wet*(1.0-smoothstep(0.018,0.275,abs(d-0.061)));
+        let wet=smoothstep(-0.04,0.10,local.y)*(1.0-smoothstep(0.69,1.04,local.y))*dry;
+        let contact=wet*(1.0-smoothstep(0.0,0.27,abs(d-0.021)));
         let outward=sign(local.xz)*edge/max(0.001,dist);
         let side=outward.x*shape.yx+outward.y*vec2<f32>(-shape.x,shape.y);
         let relative=motion-flow;
         let pressure=smoothstep(0.035,2.24,dot(relative,side));
         let shoulder=smoothstep(0.035,2.24,length(relative));
-        let trail=wet*(0.73*pressure+0.27*shoulder)*(1.0-smoothstep(0.1,0.62,d));
+        let trail=wet*(0.72*pressure+0.28*shoulder)*smoothstep(-0.12,0.025,d)
+                *(1.0-smoothstep(0.12,0.62,d));
         if contact+trail>line.z+line.w {
             let phase=d*23.0+dot(relative,v.xz)*1.72-4.52*time;
             let crease=sin(phase)+0.38*cos(phase*1.64+local.z*5.2);
             // The dry well rises toward the water outside the boat.
             // Its normal points back toward the timber.
-            line=vec4<f32>(side*(-0.38*contact+0.29*trail*crease*ripple),contact,trail);
+            line=vec4<f32>(side*(-0.45*contact+0.32*trail*crease*ripple),contact,trail);
         }
     }
     return line;
@@ -234,18 +242,19 @@ fn blade_wash(p:vec3<f32>,flow:vec2<f32>,grain_value:f32)->vec4<f32> {
         let delta=p.xz-hit.xz-flow*(0.41*age);
         if dot(delta,delta)>9.0 || abs(p.y-hit.y)>0.85 {continue;}
         let r=length(delta);
-        let front=0.12+age*(3.37-0.74*age);
+        let front=0.14+age*(3.92-1.26*age);
         let d=r-front;
-        let width=0.15+0.47*age;
+        let width=0.24+0.66*age;
         let weight=(1.0-smoothstep(0.28,0.84,abs(p.y-hit.y)))*
                     (1.0-smoothstep(0.55,1.0,age))/
                     (1.0+1.45*age);
         let envelope=weight*(1.0-smoothstep(0.012,width,abs(d+0.35*width)));
-        let fold=sin(d*(26.0-9.0*age)-14.0*age+0.49*grain_value);
+        let fold=sin(d*(27.0-12.0*age)-12.0*age+0.51*grain_value);
+        let splash=weight*(1.0-smoothstep(0.05,0.34+0.15*age,r))*(1.0-smoothstep(0.07,0.50,age));
         let froth=weight*(1.0-smoothstep(0.06,0.29+age*0.27,abs(d+0.11)))*
                    (1.0-smoothstep(0.19,0.71,age));
-        let normal=delta/max(0.015,r)*(0.46*fold*envelope);
-        result=vec4<f32>(result.xy+normal,max(result.z,envelope),max(result.w,froth));
+        let normal=delta/max(0.015,r)*(0.58*fold*envelope+0.28*splash);
+        result=vec4<f32>(result.xy+normal,max(result.z,envelope),max(result.w,max(splash,froth)));
     }
     return result;
 }
@@ -296,9 +305,9 @@ fn environment(o:vec3<f32>,dir:vec3<f32>,light:vec3<f32>,sky:vec3<f32>,t:f32)->v
         var origin=entity.xyz-o;
         var beam=dir;
         if j<timber_count() {
-            origin=hull_space(origin,shape)+vec3<f32>(0.0,0.185,0.0);
+            origin=hull_space(origin,shape)+vec3<f32>(0.0,0.265,0.0);
             beam=hull_space(dir,shape);
-            half_size=vec3<f32>(0.50,0.185,0.75);
+            half_size=vec3<f32>(0.613,0.265,0.96);
             tint=9920561.0;
         }
         let inverse=select(vec3<f32>(-1.0),vec3<f32>(1.0),beam>=vec3<f32>(0.0))/max(vec3<f32>(0.0001),abs(beam));
@@ -551,13 +560,12 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         }
         // The steep dry well sits outside the smooth sheet. Include the
         // whole wet rim even where the mesh normal is nearly horizontal.
-        if detail>0.0 && timber_count()>0u {
-            timber=timber_line(point,film.zw,t,select(0.0,1.0,(effects&32u)!=0u))*detail;
-            if under && eye.y>0.0 && cove[4].w==0.0 && timber.z>0.0 {
-                // Air-side views can see the far wall through the front
-                // sheet. It has no second underwater sky window.
-                discard;
-            }
+        if timber_count()>0u {
+            let air_eye=eye.y>0.0 && cove[4].w==0.0;
+            let lit=timber_line(point,film.zw,t,select(0.0,1.0,(effects&32u)!=0u),air_eye,under);
+            // Only the high frequencies disappear with distance. The
+            // water mask and shadow need to survive at glancing angles.
+            timber=lit*vec4<f32>(detail,detail,1.0,detail);
         }
         if !under && cove[2].w>0.5 && detail>0.0 {
             wash=blade_wash(point,film.zw,ripples.x)*detail;
@@ -590,20 +598,26 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         // Two moving scales break distant sky bands into glancing strips.
         // Warp the short trains by the long train and the local current.
         // Both disappear at rest, the finer one before it aliases.
-        let roll=dot(wave_uv,vec2<f32>(1.42,-2.16))-1.63*t+0.82*ripples.y;
+        // A continuous angular field steers short waves toward the
+        // local flow. Vary the spacing between packets as they run over
+        // the longer wave. Keep the third band out of unresolved pixels.
+        let swell=wave_uv-s;
+        let curl=vec2<f32>(swell.y,-swell.x);
+        let roll=dot(wave_uv,vec2<f32>(1.42,-2.16))-1.63*t+0.78*ripples.y;
+        let strength_group=smoothstep(-0.78,0.88,sin(roll*0.72+0.8*ripples.x)+swell.y);
         let run=dot(wave_uv,vec2<f32>(-3.73,4.89))+2.78*t+1.18*sin(roll);
-        let fold=sin(run)+0.41*sin(2.0*run+0.68*ripples.x);
-        let streak=dot(wave_uv,vec2<f32>(-3.04,10.92))+4.04*t+0.96*sin(run);
+        let fold=sin(run)+0.37*sin(2.0*run+0.68*ripples.x);
+        let streak=dot(wave_uv+0.71*curl,vec2<f32>(-3.04,10.92))+4.04*t+1.18*sin(run);
         let ribbons=sin(streak+1.4*ripples.x)+0.38*sin(1.88*streak-ripples.y);
-        capillary+=vec2<f32>(-0.62,0.78)*fold*0.49+drift*sin(roll);
-        capillary+=vec2<f32>(-0.26,0.96)*ribbons*select(0.48,0.78,realistic);
+        capillary+=(vec2<f32>(-0.62,0.78)+0.53*swell)*fold*0.46+drift*sin(roll);
+        capillary+=(vec2<f32>(-0.26,0.96)+0.77*curl)*ribbons*select(0.48,0.71,realistic)*(0.36+strength_group*0.89);
         if fine>0.0 {
-            let q=mix(s,wave_uv,0.21)-drift*0.092*sin(roll)+0.055*ripples;
-            let x=dot(q,vec2<f32>(13.14,27.1))-t*5.37+0.61*fold;
+            let q=s+swell*0.37+curl*0.22-drift*0.092*sin(roll)+0.066*ripples;
+            let x=dot(q,vec2<f32>(13.14,27.1))-t*5.37+0.8*fold;
             let y=dot(q,vec2<f32>(42.1,-12.09))+1.4*ripples.x-t*7.6;
             let crease=vec2<f32>(0.43,0.91)*sin(x+ripples.y)+vec2<f32>(0.96,-0.27)*cos(y);
-            let sharp=sin(3.22*x+0.48*y+fold)+sin(2.53*y-1.9*ripples.x+streak);
-            capillary+=(crease*select(0.55,0.78,realistic)+vec2<f32>(0.16,0.24)*sharp*fine)*fine;
+            let sharp=sin(2.62*x+0.48*y+fold)+sin(2.13*y-1.9*ripples.x+streak);
+            capillary+=(crease*select(0.50,0.68,realistic)+vec2<f32>(0.12,0.18)*sharp*fine)*fine*(1.11-0.53*strength_group);
         }
     }
     let wet_edge=bank+timber.xy+select(vec2<f32>(0.0),wash.xy,(effects&32u)!=0u);
@@ -758,10 +772,10 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
             // The overhanging rail cuts light to the water underneath.
             // Keep a thin brighter band where the film turns up the wood.
             let line=timber.z;
-            let fillet=smoothstep(0.66,0.94,line)*(1.0-smoothstep(0.94,1.0,line));
+            let fillet=smoothstep(0.52,0.72,line)*(1.0-smoothstep(0.72,0.86,line));
             let dark_wood=vec3<f32>(0.047,0.026,0.013)*light+warm*0.15;
-            col=mix(col,dark_wood,0.72*line);
-            col+=mix(vec3<f32>(0.66,0.94,0.98),sky,0.41)*fillet*refl*0.71;
+            col=mix(col,dark_wood,0.84*line);
+            col+=mix(vec3<f32>(0.66,0.94,0.98)*light,sky,0.41)*fillet*refl*(0.41+0.16*ripples.y);
             opacity=mix(opacity,0.93,line);
         }
     }
