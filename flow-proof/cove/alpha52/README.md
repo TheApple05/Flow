@@ -105,3 +105,21 @@ On a fresh Cove, the half-loaded hull started near (1.633, 62.85, 11.627). The b
 | Last | −0.312 | 62.000 | 9.688 | Rail still submerged |
 
 The final operator reading had zero riders, an empty bilge and one degree of roll. No sampled column contained water at Y 63. The fall therefore cannot be attributed to a measured crest in the upper layer. A change of support at the ledge and transient water between samples are both possible. The two clients are sampled sequentially. Repeat that identical input on the candidate and check the whole recorded path, the passenger and the ledger.
+
+## Repeating the ledge with a fixed spring dose
+
+[Ten readings](driver-clock.json) · [Guest view](driver-clock.png) · [Stopped save](clock-footprint.json) · [Test code](https://github.com/TheApple05/Flow/blob/8660c65745d42cc5c2ff92369cda835e78ae7b4c/tools/flow_boats.py#L249-L357)
+
+**The dry boat lost the player again.** Both clients and the dedicated server used the same alpha.52 installation as above. The operator froze the loaded world before the guest joined. On a fresh copy of the public Cove, the operator stopped waves at step 215, tide at 220 and the spring at 225. The spring had delivered 199,125 units. At step 372 the operator resumed normal time and launched the boat at the original coordinates. The driver was mounted by command and gave no steering input. Only the setup runs on a fixed clock.
+
+| Reading | Boat Y | Water reported to the driver |
+| --- | ---: | --- |
+| Before the wave | 62.525 | Six to eight eighths at Y 62 |
+| First after | 62.512 | Six eighths in all six columns |
+| Second after | 62.270 | Four to eight eighths, with the highest contact 0.057 blocks above the rail |
+| Third after | 61.501 | The highest contact was 0.825 blocks above the rail |
+| Last | 60.000 | The boat rested on the ledge |
+
+The 49-column wave raised storage from 13,158,031 to 13,220,751 units. The operator counted zero riders, 50% cargo, no water aboard and an upright hull. The independent decoder found the same water total, one boat and an empty bilge in the stopped save at step 652. The driver and guest are sampled in sequence, so these measurements locate the loss of support without resolving the exact frame of the first contact.
+
+To compare builds, run the same `--boats --driver-crest` test and compare all five setup readings. Do not compare absolute water totals from the earlier unsynchronized run. The shoreline had exchanged a different volume with the sea.
