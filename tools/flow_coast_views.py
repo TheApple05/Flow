@@ -81,12 +81,18 @@ def matched_styles(c, output, result, view="curtain", check_return=False):
         c.call("wait", 12)
         frozen = group["water"] = status(c)
         packet = None
-        for label in ("smooth", "realistic", "voxel", "geometry", "smooth-return"):
+        views = ["smooth", "realistic", "voxel", "geometry"]
+        inspect_bank = check_return and view == "channel"
+        if inspect_bank:
+            views.append("wetness-off")
+        for label in (*views, "smooth-return"):
             style = label if label in ("realistic", "voxel") else "smooth"
             optics = label != "geometry"
             c.command("flowstyle " + style)
             c.command("flowstyle quality high")
             c.command("flowstyle effect optics " + str(optics).lower())
+            if inspect_bank and label in ("wetness-off", "smooth-return"):
+                c.command("flowstyle effect wetness " + str(label != "wetness-off").lower())
             c.call("wait", 8)
             marker = c.call("events", "--limit", 1)["last"]
             actual = settings(c)
@@ -96,6 +102,13 @@ def matched_styles(c, output, result, view="curtain", check_return=False):
             m = re.search(r"shore local step=(\d+) quads=(\d+)", " ".join(lines))
             require(m and int(m[2]) > 0, f"no local surface for {label}: {lines}")
             step, quads = map(int, m.groups())
+            if inspect_bank:
+                wet = not any("wetness" in line.split("disabled effects", 1)[1] for line in lines)
+                require(wet == (label != "wetness-off"), f"wrong bank setting for {label}")
+                if not wet:
+                    removed = group["frames"][0]["draw"] - quads
+                    require(removed > 0, "no change when disabling bank and film geometry")
+                    group["wet_quads"] = removed
             if packet is None:
                 packet = step
                 require(0 <= frozen["step"] - step <= 8, f"old water packet {step}")

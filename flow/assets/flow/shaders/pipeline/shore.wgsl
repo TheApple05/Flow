@@ -151,13 +151,25 @@ fn pipeline_fragment(input:PipelineInput) -> PipelineSurface {
         let film=mix(vec3<f32>(0.006,0.014,0.019),vec3<f32>(0.093,0.22,0.25),
                      0.28+0.38*pow(1.0-view,3.0));
         if local.x>43.5 {
+            // A meniscus bends the reflection at the wall. Only direct
+            // glints and water carrying air should whiten a quiet bank.
             let y=clamp(p.y,0.0,1.0);
             let bent=normalize(geom+vec3<f32>(0.0,1.4*(1.0-y),0.0));
-            let spark=pow(max(0.0,dot(reflect(-face,bent),sun)),48.0)*(1.0-storm);
-            let line=smoothstep(0.53,0.96,y);
-            let cloudy=select(0.0,info.z,(effects&1u)!=0u);
-            let color=mix(film*light,mist,0.14+0.48*line+0.21*cloudy)+0.66*spark*light;
-            return PipelineSurface(vec4<f32>(color,age*(0.10+0.42*line+0.30*spark)),input.position);
+            let ray=reflect(-face,bent);
+            let grazing=1.0-clamp(abs(dot(face,bent)),0.0,1.0);
+            let silver=specular_scale*(0.021+0.979*pow(grazing,5.0));
+            let sunspot=pow(max(0.0,dot(ray,sun)),64.0)*noon*(1.0-storm);
+            let spark=clamp(sunspot*specular_scale,0.0,1.0);
+            let air=select(0.0,smoothstep(0.06,0.82,info.z),(effects&1u)!=0u);
+            // Integrate the narrow contact across the pixel footprint.
+            // An unresolved curve should fade instead of flashing on motion.
+            let coverage=min(1.0,0.65/max(0.001,abs(dx.y)+abs(dy.y)));
+            let rim=smoothstep(0.18,0.97,y);
+            let clear=mix(film,vec3<f32>(0.29,0.52,0.69),min(1.0,silver));
+            let color=mix(clear*light,mist,air*rim*0.69)+0.72*spark*light;
+            let opacity=age*coverage*(0.062+rim*(0.092+0.37*air)+0.41*spark);
+            if opacity<0.012 {discard;}
+            return PipelineSurface(vec4<f32>(color,opacity),input.position);
         }
         // A cutout or missing wall must show through even if a higher
         // solid block in this column was present at the last observation.
