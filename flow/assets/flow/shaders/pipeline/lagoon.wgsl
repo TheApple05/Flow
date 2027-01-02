@@ -185,7 +185,7 @@ fn hull_space(p:vec3<f32>,shape:vec4<f32>)->vec3<f32> {
 // The visible hull cuts the water at the same rounded shoulders as the
 // mesh. Use the velocity relative to the film for short bow folds. The
 // simulation keeps the travelling wake after the timber has passed.
-fn timber_line(p:vec3<f32>,flow:vec2<f32>,time:f32,ripple:f32,air_eye:bool,backface:bool)->vec4<f32> {
+fn timber_line(p:vec3<f32>,flow:vec2<f32>,time:f32,ripple:f32,air_eye:bool)->vec4<f32> {
     var line=vec4<f32>(0.0);
     let count=timber_count();
     for(var j=0u;j<8u;j++) {
@@ -205,11 +205,7 @@ fn timber_line(p:vec3<f32>,flow:vec2<f32>,time:f32,ripple:f32,air_eye:bool,backf
         if d>0.62 {continue;}
         let packed=u32(keel.w);
         let dry=f32(packed&255u)*(1.0/255.0);
-        if air_eye && dry>0.98 && local.y> -0.05 {
-            // The return face of the drawdown is hidden by the near
-            // sheet. Keep its underside when the camera is immersed.
-            if (local.y<0.55 && d< -0.112) || (backface && d<0.59 && local.y<0.755) {discard;}
-        }
+        if air_eye && dry>0.98 && local.y> -0.05 && local.y<0.55 && d< -0.112 {discard;}
         if d< -0.27 {continue;}
         let motion=(vec2<f32>(f32((packed>>8u)&127u),f32(packed>>15u))-64.0)*0.125;
         let wet=smoothstep(-0.04,0.10,local.y)*(1.0-smoothstep(0.69,1.04,local.y))*dry;
@@ -356,17 +352,25 @@ fn micro(p:vec2<f32>,t:f32)->vec2<f32> {
     let c=dot(p,vec2<f32>(7.6,12.7))+sin(b)*0.92-t*3.42;
     return vec2<f32>(0.68*cos(a)+0.35*sin(b),0.55*sin(a)-0.56*cos(b)+0.23*cos(c));
 }
-// A short train ends inside its local envelope. Three overlapping
-// envelopes on a triangular grid keep the slope continuous as they travel.
-// Each one has its own propagation direction, length and phase speed.
-fn packet_slope(id:vec2<f32>,d:vec2<f32>,t:f32) -> vec2<f32> {
+// Each local packet has two crossing trains and a shorter oblique
+// ripple. Filter each direction by its projected wavelength. A long
+// footprint looking along the water can still resolve a crosswise wave.
+fn packet_slope(id:vec2<f32>,d:vec2<f32>,t:f32,dx:vec2<f32>,dy:vec2<f32>)->vec2<f32> {
     let seed=wave_hash(id);
     let axis=vec2<f32>(cos(6.2831853*seed),sin(6.2831853*seed));
-    let k=12.2+15.4*fract(seed*29.31);
-    let theta=k*dot(axis,d)-sqrt(9.81*k)*0.39*t+6.2831853*fract(seed*67.87);
-    return axis*sin(theta);
+    let cross_axis=vec2<f32>(-axis.y,axis.x);
+    let fine_axis=0.8*axis-0.6*cross_axis;
+    let k=vec3<f32>(14.2,34.0,65.0)+vec3<f32>(15.4,18.0,32.0)*fract(seed*vec3<f32>(29.31,61.97,89.71));
+    let phase=6.2831853*fract(seed*vec3<f32>(67.87,113.31,193.07));
+    let u=vec3<f32>(axis.x,cross_axis.x,fine_axis.x);
+    let v=vec3<f32>(axis.y,cross_axis.y,fine_axis.y);
+    let footprint=k*max(abs(u*dx.x+v*dx.y),abs(u*dy.x+v*dy.y));
+    let visible=1.0-smoothstep(vec3<f32>(0.82),vec3<f32>(2.55),footprint);
+    let wave=k*(u*d.x+v*d.y)-sqrt(9.81*k)*0.39*t+phase;
+    let slopes=visible*vec3<f32>(0.79,0.56,0.31)*sin(wave);
+    return vec2<f32>(dot(slopes,u),dot(slopes,v));
 }
-fn ripple_packets(p:vec2<f32>,t:f32) -> vec2<f32> {
+fn ripple_packets(p:vec2<f32>,t:f32,dx:vec2<f32>,dy:vec2<f32>)->vec2<f32> {
     let q=(p-vec2<f32>(0.14,-0.09)*t)*0.70;
     let id=floor(q+dot(q,vec2<f32>(0.3660254)));
     let a=q-id+dot(id,vec2<f32>(0.21132487));
@@ -375,7 +379,8 @@ fn ripple_packets(p:vec2<f32>,t:f32) -> vec2<f32> {
     let c=a-0.57735027;
     let r=max(vec3<f32>(0.0),vec3<f32>(0.5)-vec3<f32>(dot(a,a),dot(b,b),dot(c,c)));
     let w=normalize(r*r);
-    return w.x*packet_slope(id,a/0.70,t)+w.y*packet_slope(id+side,b/0.70,t)+w.z*packet_slope(id+1.0,c/0.70,t);
+    return w.x*packet_slope(id,a/0.70,t,dx,dy)+w.y*packet_slope(id+side,b/0.70,t,dx,dy)
+          +w.z*packet_slope(id+1.0,c/0.70,t,dx,dy);
 }
 // Three crossing capillary waves focus refracted sunlight. Approximate
 // the area change under a small bundle of rays by the determinant of the
@@ -512,6 +517,9 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let delta=pipeline_scene_distance(input)-span;
     let path=clamp(delta,0.0,48.0);
     let grad=max(length(dpdx(input.uv)),length(dpdy(input.uv)));
+    // Stride-compressed offshore UVs are not physical wavelengths.
+    let footprint_x=dpdx(position);
+    let footprint_y=dpdy(position);
     let detail=1.0-smoothstep(0.063,0.31,grad);
     let plane=cross(dpdx(input.position),dpdy(input.position));
     let raw=plane*inverseSqrt(max(1e-20,dot(plane,plane)));
@@ -528,7 +536,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     // Classify the side of the geometric plane once per triangle.
     // Comparing sampled height with the eye cuts a single tilted wave
     // into two materials along the middle of the screen.
-    let under=select(eye.y<0.0,dot(geom,eye)<0.0,kind==0u && geom.y>0.0001);
+    var under=select(eye.y<0.0,dot(geom,eye)<0.0,kind==0u && geom.y>0.0001);
     let lip=kind==4u;
     let info=pow(clamp(input.color.rgb,vec3<f32>(0.0),vec3<f32>(1.0)),vec3<f32>(1.0/2.2));
     if kind==7u {
@@ -571,7 +579,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     // Keep the wave phases in the water's local coordinates. The long
     // irregular groups survive for a few blocks and break the repeating
     // diagonal of short wind waves. No phase changes the surface at rest.
-    let moving=kind==0u && !square && !under && (effects&32u)!=0u && detail>0.0;
+    let moving=kind==0u && !square && (effects&32u)!=0u && detail>0.0;
     var wave_uv=s;
     if moving {
         let eddy=grain(0.37*s-vec2<f32>(0.071,0.046)*t)-0.5;
@@ -586,7 +594,6 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         chop=smoothstep(0.0,10.0,length(wind));
     }
     let liquid=kind==0u || lip;
-    let surface=liquid && !square && !under;
     var face=geom;
     var bank=vec2<f32>(0.0);
     var timber=vec4<f32>(0.0);
@@ -595,11 +602,9 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     if offshore && !square && geom.y>0.45 {
         let swell=swell_normal(position,sea.w);
         face=mix(geom,swell.xyz,smoothstep(0.45,0.91,geom.y));
-        if !under {
-            let rise=smoothstep(0.08,0.70,point.y)*smoothstep(41.0,44.0,position.y);
-            let cap=smoothstep(0.052,0.224,swell.w);
-            cresting=cap*rise*sea.x;
-        }
+        let rise=smoothstep(0.08,0.70,point.y)*smoothstep(41.0,44.0,position.y);
+        let cap=smoothstep(0.052,0.224,swell.w);
+        cresting=cap*rise*sea.x;
     } else if kind==0u && !square && s.x>=0.0 && s.y>=0.0 && s.x<=32.0 && s.y<=40.0 {
         let soft=sheet_normal(s-0.5);
         // Keep vertical walls, curls and perched curtains. A narrow wet
@@ -613,7 +618,16 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         // whole wet rim even where the mesh normal is nearly horizontal.
         if timber_count()>0u {
             let air_eye=cove[4].w==0.0;
-            let lit=timber_line(point,film.zw,t,select(0.0,1.0,(effects&32u)!=0u),air_eye,under);
+            let lit=timber_line(point,film.zw,t,select(0.0,1.0,(effects&32u)!=0u),air_eye);
+            // The mesh follows the cutout on a 1/6-block grid. Keep
+            // its depth but shade the shoulder with the continuous rail
+            // slope from timber_line. Individual triangles must not switch
+            // between the underwater ceiling and sky against a dry seat.
+            let shoulder=smoothstep(0.012,0.18,lit.z+length(lit.xy));
+            face=mix(face,soft,shoulder);
+            if air_eye && shoulder>0.0 {
+                under=false;
+            }
             // Only the high frequencies disappear with distance. The
             // water mask and shadow need to survive at glancing angles.
             timber=lit*vec4<f32>(detail,detail,1.0,detail);
@@ -622,6 +636,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
             wash=blade_wash(point,film.zw,ripples.x)*detail;
         }
     }
+    let surface=liquid && !square && !under;
     let resolved=length(face.xz);
     let strain=smoothstep(0.016,0.38,resolved);
     let motion=smoothstep(0.002,0.091,speed+foam*0.92+chop*0.43+timber.w+wash.z);
@@ -636,6 +651,9 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         face+=vec3<f32>(face.x*boost,0.0,face.z*boost);
         let scale=select(0.096,0.133,realistic)+0.028*sqrt(speed)+0.045*chop+0.039*strain;
         perturb=select(0.0,scale*detail*forcing,(effects&32u)!=0u);
+    } else if moving {
+        // The underside catches the same changing slopes in Snell's window.
+        perturb=detail*forcing*(0.069+0.027*strain+0.033*chop);
     }
     if chop>0.0 && cove[6905].z>0.5 && perturb>0.0 {
         let axis=wind/max(0.01,length(wind));
@@ -645,7 +663,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     }
     let drift=film.zw/(1.0+speed);
     let fine=1.0-smoothstep(0.012,0.054,grad);
-    if surface && perturb>0.0 {
+    if (surface || moving) && perturb>0.0 {
         // Two moving scales break distant sky bands into glancing strips.
         // Warp the short trains by the long train and the local current.
         // Both disappear at rest, the finer one before it aliases.
@@ -662,11 +680,11 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         let ribbons=sin(streak+1.4*ripples.x)+0.38*sin(1.88*streak-ripples.y);
         capillary+=(vec2<f32>(-0.62,0.78)+0.53*swell)*fold*0.46+drift*sin(roll);
         capillary+=(vec2<f32>(-0.26,0.96)+0.77*curl)*ribbons*select(0.48,0.71,realistic)*(0.36+strength_group*0.89);
-        let packet_detail=1.0-smoothstep(0.026,0.075,grad);
+        let packet_detail=1.0-smoothstep(0.043,0.12,grad);
         if packet_detail>0.0 {
-            let q=wave_uv+curl*0.19-drift*0.09*sin(roll);
-            let short=ripple_packets(q,t);
-            capillary+=short*select(0.90,1.17,realistic)*packet_detail*(1.06-0.38*strength_group);
+            let q=s+swell*0.38+curl*0.22-drift*0.092*sin(roll)+0.045*ripples;
+            let short=ripple_packets(q,t,footprint_x,footprint_y);
+            capillary+=short*select(1.06,1.28,realistic)*packet_detail*(1.15-0.33*strength_group);
         }
     }
     let wet_edge=bank+timber.xy+select(vec2<f32>(0.0),wash.xy,(effects&32u)!=0u);
@@ -771,13 +789,15 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     // neighbouring face sees the dark floor, or a strip of reflected sky.
     if surface {
         let airy=(effects&8u)!=0u;
-        let toward=dot(normal.xz,eye.xz);
+        // The broad face carries light through a wave. The much smaller
+        // ripples bend the reflected image without carving dark holes in it.
+        let toward=dot(mix(face.xz,normal.xz,0.26),eye.xz);
         let exposure=smoothstep(-0.24,0.31,toward);
         let slope=length(normal.xz);
         let lifted=smoothstep(0.035,0.41,point.y)*(1.0-smoothstep(1.2,2.35,point.y));
         let shoulder=max(glow,strain*(0.15+0.85*lifted));
         let clear_water=(1.0-mud*0.91)*(1.0-effluent*0.88)*(1.0-algal*0.63)*(1.0-tannin*0.69);
-        let face_light=smoothstep(0.056,0.45,slope);
+        let face_light=smoothstep(0.056,0.45,mix(resolved,slope,0.24));
         let peak=lifted*max(strain,0.46*motion);
         let swell=clamp(0.96*shoulder+0.38*face_light*forcing+0.22*peak,0.0,1.0);
         let caul=light_through*(0.30+0.70*noon)*(1.0-0.44*storm);
@@ -804,12 +824,12 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         // sun path over disturbed water but keep its brightest core narrow.
         let facing=smoothstep(-0.06,0.16,dot(eye,normal));
         let reflected=mix(0.18,1.0,facing)*fresnel;
-        let sky_band=exp(-abs(ray.y-0.105)*15.0)*smoothstep(-0.08,0.06,ray.y);
+        let sky_band=exp(-abs(ray.y-0.105)*11.0)*smoothstep(-0.08,0.06,ray.y);
         let ridge=sky_band*(0.42+0.58*exposure)*forcing*fine;
         let chisel=smoothstep(0.058,0.31,slope)*smoothstep(0.034,0.155,ray.y)*forcing;
         let curl=chisel*(1.0-smoothstep(0.14,0.41,ray.y));
-        let sheen=clamp(edge_line*0.18+ridge*0.19+glint*light_through*noon*0.51
-                        +curl*select(0.11,0.23,realistic),0.0,0.82)*refl;
+        let sheen=clamp(edge_line*0.18+ridge*0.125+glint*light_through*noon*0.51
+                        +curl*select(0.079,0.14,realistic),0.0,0.82)*refl;
         let silver=clamp(reflected+sheen*(1.0-reflected),0.0,1.0);
         let skim=mix(mirror,sky,max(0.26*edge_line,0.25*ridge)*light_through);
         let flash=vec3<f32>(1.0,0.84,0.54)*noon*light_through*glint*(1.3+3.6*glint);
@@ -830,6 +850,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         }
     }
     var return_path=0.0;
+    var interface_scatter=vec3<f32>(0.0);
     if under {
         // Snell's window. Outside the critical angle the underside reflects
         // the submerged bank. Inside it the real world behind the free
@@ -859,6 +880,16 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
         let window=mix(vec3<f32>(0.06,0.39,0.46),vec3<f32>(0.46,0.91,0.96),wet_light);
         let through=exp(-min(span,22.0)*(absorption*0.37));
         let ceiling=mix(window,reflected,total);
+        // A sunlit fold and its bubbles lie on the interface. Reflected
+        // bed light travels the extra leg to the floor but this light
+        // only traverses the path between the swimmer and that fold.
+        if moving && wet_light>0.0 && cove[4].w>0.0 {
+            let ridge=smoothstep(-0.06,0.44,dot(normal.xz,eye.xz));
+            let curl=smoothstep(0.06,0.49,length(normal.xz));
+            let band=forcing*detail*curl*(0.13+0.87*ridge);
+            let scatter=(0.23+0.77*total)*wet_light*(0.31*band+0.15*foam);
+            interface_scatter=vec3<f32>(0.14,0.79,0.68)*scatter*through;
+        }
         col=mix(fog*0.66,ceiling,through)*light+glint*0.21;
         opacity=mix(0.19,0.98,total)+0.12*(1.0-total)*(1.0-through.y);
     }
@@ -961,7 +992,8 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
             let distance=max(0.0,span-1.0)+return_path;
             let path=distance*medium.w;
             let veil=1.0-exp(-distance*absorption*0.26-vec3<f32>(path*path*3.0));
-            col=mix(col,medium.rgb,veil);
+            let near_path=span*medium.w;
+            col=mix(col,medium.rgb,veil)+interface_scatter*exp(-3.0*near_path*near_path);
             opacity=mix(opacity,1.0,veil.y);
         }
     }
