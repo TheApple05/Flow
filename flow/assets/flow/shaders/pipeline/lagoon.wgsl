@@ -286,7 +286,7 @@ fn foam_rims(q:vec2<f32>,width:f32)->f32 {
 // offshore.rs packs four blend factors in the low nibbles. The high
 // nibbles preserve foam at the wet rim, row spacing and surveyed depth.
 // Interpolate in the local grid. A shoal can end one lane before another.
-fn sea_sample(p:vec2<f32>,bytes:vec4<u32>)->vec3<f32> {
+fn sea_sample(p:vec2<f32>,bytes:vec4<u32>)->vec4<f32> {
     let a=bytes>>vec4<u32>(4u);
     let data=a.x|(a.y<<4u)|(a.z<<8u)|(a.w<<12u);
     let stride=f32(1u<<((data>>10u)&3u));
@@ -295,7 +295,29 @@ fn sea_sample(p:vec2<f32>,bytes:vec4<u32>)->vec3<f32> {
     let blend=mix(mix(distance.x,distance.w,f.x),mix(distance.y,distance.z,f.x),f.y);
     let air=mix(f32(data&31u),f32((data>>5u)&31u),f.x)*(1.0/31.0);
     let depth=f32(data>>12u);
-    return vec3<f32>(blend,air*(1.0-smoothstep(40.0,41.0,p.y)),depth);
+    return vec4<f32>(blend,air*(1.0-smoothstep(40.0,41.0,p.y)),depth,stride);
+}
+// Two cell-centered gradients per vec4, in the same row order as
+// the wave mesh. Interpolate the slopes before normalizing, including
+// across the diagonal of a quad. Vertical closing faces keep their plane.
+fn swell_at(p:vec2<i32>,last:i32)->vec2<f32> {
+    let q=clamp(p,vec2<i32>(0),vec2<i32>(31,last));
+    let pair=cove[7242+q.y*16+q.x/2];
+    return select(pair.xy,pair.zw,(q.x&1)!=0);
+}
+fn swell_normal(p:vec2<f32>,stride:f32)->vec3<f32> {
+    let grid=vec2<f32>(p.x,(p.y-40.0)/stride)-0.5;
+    let q=vec2<i32>(floor(grid));
+    let f=fract(grid);
+    let last=i32(32.0/stride)-1;
+    let a=mix(swell_at(q,last),swell_at(q+vec2<i32>(1,0),last),f.x);
+    let b=mix(swell_at(q+vec2<i32>(0,1),last),swell_at(q+vec2<i32>(1,1),last),f.x);
+    let d=mix(a,b,f.y);
+    let face=normalize(vec3<f32>(-d.x,1.0,-d.y));
+    if grid.y<0.0 {
+        return mix(sheet_normal(p-0.5),face,smoothstep(-0.5,0.0,grid.y));
+    }
+    return face;
 }
 // Match the terrain sheet's depth ramp and sixteen coverage levels before
 // the last moving cell. The bent normal can still catch a sunlit crest.
@@ -400,7 +422,7 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let corners=vec4<f32>(bytes>>vec4<u32>(3u))/31.0;
     let a=fract(s);
     var air=mix(mix(corners.x,corners.w,a.x),mix(corners.y,corners.z,a.x),a.y);
-    var sea=vec3<f32>(0.0);
+    var sea=vec4<f32>(0.0,0.0,0.0,1.0);
     if offshore {
         sea=sea_sample(position,bytes);
         air=sea.y;
@@ -416,7 +438,9 @@ fn pipeline_fragment(input:PipelineInput)->PipelineSurface {
     let activity=smoothstep(0.001,0.085,speed+0.1*chop+foam);
     let perturb=select(0.0,(0.023+0.012*speed+0.050*chop)*detail*activity,(effects&32u)!=0u);
     var face=geom;
-    if kind==0u && !square && s.x>=0.0 && s.y>=0.0 && s.x<=32.0 && s.y<=40.0 {
+    if offshore && !square && geom.y>0.45 {
+        face=mix(geom,swell_normal(position,sea.w),smoothstep(0.45,0.91,geom.y));
+    } else if kind==0u && !square && s.x>=0.0 && s.y>=0.0 && s.x<=32.0 && s.y<=40.0 {
         let soft=sheet_normal(s-0.5);
         // Preserve vertical walls, curls and perched curtains.
         let free=smoothstep(0.45,0.91,geom.y)*(1.0-smoothstep(2.0,4.0,point.y));

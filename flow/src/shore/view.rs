@@ -28,6 +28,7 @@ use crate::surface::visibility::Frustum;
 mod layout;
 #[path = "offshore.rs"]
 mod offshore;
+pub(super) const SWELL_BYTES: usize = offshore::SLOPE_BYTES;
 
 const ID: &str = "flow:shore";
 const TRACK: usize = 256;
@@ -2333,6 +2334,11 @@ pub fn stage(host: &dyn ClientHost, e: &mut RenderLevelStageEvent<'_>) {
                 quality,
                 sun,
                 mesh.sea.active,
+                |data| {
+                    if style != 3 {
+                        mesh.sea.slopes(data);
+                    }
+                },
             )
         {
             mesh.close_seams(mat, &light.fringe.samples);

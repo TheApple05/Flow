@@ -16,7 +16,8 @@ const SLOPES: usize = MATERIALS + N + super::codec::SWATCHES;
 const CONTACTS: usize = SLOPES + N;
 const BREEZE: usize = CONTACTS + super::fringe::COUNT;
 const EMISSION: usize = BREEZE + 1 + super::codec::SWATCHES / 4;
-const BYTES: u32 = ((EMISSION + N / 4) * 16) as u32;
+const SWELL: usize = EMISSION + N / 4;
+const BYTES: u32 = (SWELL * 16 + super::view::SWELL_BYTES) as u32;
 type Vec4 = [f32; 4];
 fn encode(out: &mut Vec<u8>, v: Vec4) {
     for value in v {
@@ -135,6 +136,8 @@ pub struct Field {
     pub(super) fringe: super::fringe::Fringe,
     land: Vec<u8>,
     dye: Vec<u8>,
+    swell: Vec<u8>,
+    swell_stamp: Option<(u64, u32, u8, [u8; W])>,
     actors: Vec<[Vec4; 2]>,
     positions: Vec<(i32, i32)>,
     last: Option<i64>,
@@ -172,6 +175,7 @@ impl Field {
         self.filled = false;
         self.row = 0;
         self.stamp = None;
+        self.swell_stamp = None;
         self.fringe.samples.clear();
         self.plankton = Default::default();
         self.luminous = 0;
@@ -387,6 +391,7 @@ impl Field {
         quality: u8,
         sun: f32,
         reach: [u8; W],
+        slopes_at_sea: impl FnOnce(&mut Vec<u8>),
     ) -> Option<RenderPipelineRef> {
         if !self.filled || matches!(quality, 1 | 4) || self.origin != Some(frame.origin) {
             return None;
@@ -497,12 +502,25 @@ impl Field {
                     self.dye.extend_from_slice(&cell.to_le_bytes());
                 }
             } else if dark {
-                self.dye.resize((BYTES as usize) - MATERIALS * 16, 0);
+                self.dye.resize((SWELL - MATERIALS) * 16, 0);
             }
             e.draw
                 .write_pipeline_buffer(pipeline, 0, (MATERIALS * 16) as u32, &self.dye)
                 .ok()?;
             self.stamp = Some((frame.step, filters, dark, reach));
+        }
+        // Offshore heights blend between packets. The slope belongs to
+        // this interpolated frame, unlike the two stored inland endpoints.
+        let key = (frame.step, alpha.to_bits(), quality, reach);
+        if self.swell_stamp != Some(key) {
+            self.swell.clear();
+            slopes_at_sea(&mut self.swell);
+            if !self.swell.is_empty() {
+                e.draw
+                    .write_pipeline_buffer(pipeline, 0, (SWELL * 16) as u32, &self.swell)
+                    .ok()?;
+                self.swell_stamp = Some(key);
+            }
         }
         Some(pipeline)
     }
@@ -614,7 +632,8 @@ mod tests {
         assert_eq!(CONTACTS, 6757);
         assert_eq!(BREEZE, 6901);
         assert_eq!(EMISSION, 6922);
-        assert_eq!(BYTES, 115872);
+        assert_eq!(SWELL, 7242);
+        assert_eq!(BYTES, 124064);
         assert_eq!(SIDE / ROWS, u8::BITS as usize);
         assert_eq!(ROW_BYTES * SIDE + HEADER * 16, MATERIALS * 16);
         let mut row = Vec::new();

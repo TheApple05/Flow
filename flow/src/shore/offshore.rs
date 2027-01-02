@@ -7,6 +7,7 @@ use crate::surf::{H, N, W};
 use mod_api::{ClientHost, Heightmap, HostBlockStates, PipelineQuad};
 
 const LENGTH: usize = 32;
+pub(super) const SLOPE_BYTES: usize = LENGTH * W * 8;
 const REST: f32 = -1. / 9.;
 type Reach = [u8; W];
 
@@ -182,6 +183,35 @@ impl Patch {
     fn quad(&self, x: usize, row: usize) -> [[f32; 3]; 4] {
         [[x, row], [x, row + 1], [x + 1, row + 1], [x + 1, row]]
             .map(|[u, r]| [u as f32, self.grid[r][u], (H + r * self.spacing) as f32])
+    }
+
+    /// One gradient at the center of each wet quad. Average the two
+    /// parallel edges, so both triangles of a crest share a tangent plane.
+    /// The grid already includes the inlet blend, time and shoal falloff.
+    pub(super) fn slopes(&self, out: &mut Vec<u8>) {
+        out.clear();
+        if self.count == 0 {
+            return;
+        }
+        let size = SLOPE_BYTES / self.spacing;
+        out.reserve(size);
+        let scale = 0.5 / self.spacing as f32;
+        for (r, pair) in self.grid.windows(2).enumerate() {
+            let end = (r + 1) * self.spacing;
+            let [a, b] = [&pair[0], &pair[1]];
+            for x in 0..W {
+                if usize::from(self.active[x]) < end {
+                    out.extend_from_slice(&[0; 8]);
+                    continue;
+                }
+                let dx = ((a[x + 1] - a[x]) + (b[x + 1] - b[x])) * 0.5;
+                let dz = ((b[x] - a[x]) + (b[x + 1] - a[x + 1])) * scale;
+                out.extend_from_slice(&dx.to_le_bytes());
+                out.extend_from_slice(&dz.to_le_bytes());
+            }
+        }
+        // A shorter survey must never expose an earlier extended row.
+        out.resize(size, 0);
     }
 
     pub fn height(&self, x: f32, z: f32) -> Option<f32> {
@@ -384,6 +414,37 @@ impl Patch {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn inlet_slopes_keep_a_tilted_plane_at_every_stride_and_clear_the_shoals() {
+        let mut data = Vec::new();
+        for step in [1, 2, 4] {
+            let mut patch = Patch {
+                count: 2 * W,
+                spacing: step,
+                grid: (0..=2)
+                    .map(|r| std::array::from_fn(|x| x as f32 * 0.25 - (r * step) as f32 * 0.125))
+                    .collect(),
+                active: [2 * step as u8; W],
+                ..Patch::default()
+            };
+            patch.active[5] = step as u8;
+            patch.slopes(&mut data);
+            assert_eq!(data.len(), SLOPE_BYTES / step);
+            for (k, pair) in data.chunks_exact(8).enumerate() {
+                let dx = f32::from_le_bytes(pair[..4].try_into().unwrap());
+                let dz = f32::from_le_bytes(pair[4..].try_into().unwrap());
+                if k == W + 5 || k >= 2 * W {
+                    assert_eq!([dx, dz], [0.; 2]);
+                } else {
+                    assert_eq!([dx, dz], [0.25, -0.125]);
+                }
+            }
+            patch.count = 0;
+            patch.slopes(&mut data);
+            assert!(data.is_empty());
+        }
+    }
 
     #[test]
     fn irregular_shoals_and_the_open_end_reach_the_section_material() {
