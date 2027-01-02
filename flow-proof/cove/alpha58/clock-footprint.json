@@ -1,0 +1,185 @@
+{
+  "sha256": "3ca8d8e2242e901470e490298a98d62c9a73e2c584e1673cf2bce8d1d1bdfe7e",
+  "step": 889,
+  "remote_steps": 7,
+  "mapped": true,
+  "stored": 13220751,
+  "start": 13070336,
+  "feed": 199125,
+  "in": 2069367,
+  "out": 2180797,
+  "rain": 0,
+  "evap": 0,
+  "edits": 62720,
+  "ground": 13220751,
+  "contact": {
+    "soil": 0,
+    "groundwater": 0,
+    "snow": 0,
+    "slush": 0,
+    "ice": 0,
+    "vapor": 0,
+    "pendant": 0,
+    "beads": 0
+  },
+  "plants": 57,
+  "surveyed": 1280,
+  "chemistry": {
+    "deposit": 272.66214081761086,
+    "celsius": 15.656963031183667,
+    "minerals": 0.6437180212594711,
+    "dissolved": 0.7100746670701895,
+    "organic": 0.04341504197294855,
+    "pollution": 0,
+    "stagnation": 0.025032606869808488,
+    "algae": 0.000011769999840612176,
+    "silt": 0.0006165734939349461
+  },
+  "physics": {
+    "discharge": 885,
+    "gravity": 100,
+    "viscosity": 100,
+    "tension": 100,
+    "windx": 0,
+    "windz": 0,
+    "tidecm": 16,
+    "wavecm": 315,
+    "weather": 100,
+    "impact": 100,
+    "frequency": 0,
+    "intensity": 100,
+    "kind": 0,
+    "center": 0,
+    "radius": 0,
+    "percent": 0,
+    "duration": 0,
+    "left": 0
+  },
+  "airborne": 0,
+  "perched": 0,
+  "shelves": 0,
+  "held": 0,
+  "boats": 1,
+  "rowing": [
+    {
+      "cell": 880,
+      "riders": 1,
+      "angle": 1.0352916717529297
+    }
+  ],
+  "aboard": 0,
+  "air": 0,
+  "breaking": 0,
+  "breaking_units": 0,
+  "dirty": 0,
+  "origin": [
+    -16,
+    63,
+    -12
+  ],
+  "mouth": null,
+  "impacts": 1125,
+  "joined": 10070,
+  "splashes": 8945,
+  "ocean": false,
+  "enabled": true,
+  "waves": 0,
+  "effects": 78,
+  "impact": [
+    20.019,
+    -0.178,
+    8.99
+  ],
+  "footprint": [
+    {
+      "x": -1,
+      "z": 14,
+      "bed_y": 58,
+      "units": 20596,
+      "fresh": 1028,
+      "foam": 0.00124,
+      "liquid_y": 63.0283203125,
+      "projected_eighths": 40
+    },
+    {
+      "x": 0,
+      "z": 14,
+      "bed_y": 58,
+      "units": 20724,
+      "fresh": 1060,
+      "foam": 0.00777,
+      "liquid_y": 63.0595703125,
+      "projected_eighths": 39
+    },
+    {
+      "x": 1,
+      "z": 14,
+      "bed_y": 58,
+      "units": 21320,
+      "fresh": 1392,
+      "foam": 0.00247,
+      "liquid_y": 63.205078125,
+      "projected_eighths": 41
+    },
+    {
+      "x": -1,
+      "z": 15,
+      "bed_y": 58,
+      "units": 21263,
+      "fresh": 600,
+      "foam": 0.00616,
+      "liquid_y": 63.191162109375,
+      "projected_eighths": 40
+    },
+    {
+      "x": 0,
+      "z": 15,
+      "bed_y": 58,
+      "units": 20106,
+      "fresh": 704,
+      "foam": 0.01778,
+      "liquid_y": 62.90869140625,
+      "projected_eighths": 38
+    },
+    {
+      "x": 1,
+      "z": 15,
+      "bed_y": 58,
+      "units": 21164,
+      "fresh": 993,
+      "foam": 0.00746,
+      "liquid_y": 63.1669921875,
+      "projected_eighths": 41
+    },
+    {
+      "x": -1,
+      "z": 16,
+      "bed_y": 58,
+      "units": 20798,
+      "fresh": 240,
+      "foam": 0.00166,
+      "liquid_y": 63.07763671875,
+      "projected_eighths": 40
+    },
+    {
+      "x": 0,
+      "z": 16,
+      "bed_y": 58,
+      "units": 21170,
+      "fresh": 461,
+      "foam": 0.00759,
+      "liquid_y": 63.16845703125,
+      "projected_eighths": 40
+    },
+    {
+      "x": 1,
+      "z": 16,
+      "bed_y": 58,
+      "units": 20480,
+      "fresh": 746,
+      "foam": 0.00444,
+      "liquid_y": 63,
+      "projected_eighths": 39
+    }
+  ]
+}

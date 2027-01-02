@@ -1,0 +1,1053 @@
+{
+  "horizon": "0632bb989214233e82dcd837950a521c15d97d02",
+  "mod_source": "406889618907c187cee453a9f6d576e5ee0e168514e0e55022a79ae752fbdbfc",
+  "ok": true,
+  "world_sha256": "823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196",
+  "setup": [
+    {
+      "step": 200,
+      "stored": 13408229,
+      "feed": 177000,
+      "in": 2001618,
+      "out": 1840725,
+      "error": 0
+    },
+    {
+      "step": 215,
+      "stored": 13151685,
+      "feed": 190275,
+      "in": 2052161,
+      "out": 2161087,
+      "error": 0
+    },
+    {
+      "step": 220,
+      "stored": 13153606,
+      "feed": 194700,
+      "in": 2069367,
+      "out": 2180797,
+      "error": 0
+    },
+    {
+      "step": 225,
+      "stored": 13158031,
+      "feed": 199125,
+      "in": 2069367,
+      "out": 2180797,
+      "error": 0
+    },
+    {
+      "step": 372,
+      "stored": 13158031,
+      "feed": 199125,
+      "in": 2069367,
+      "out": 2180797,
+      "error": 0
+    }
+  ],
+  "start": {
+    "step": 372,
+    "stored": 13158031,
+    "start": 13070336,
+    "feed": 199125,
+    "in": 2069367,
+    "out": 2180797,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 18,
+    "splashes": 8873,
+    "joined": 9980,
+    "impacts": 1125,
+    "cells": 829,
+    "crest_mm": 463,
+    "writes": 12442,
+    "bytes": 3262105,
+    "pushes": 25,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 252720,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 9,
+    "strides": 1,
+    "strokes": 0,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 7,
+    "breaking_units": 56,
+    "plants": 57,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 2002,
+    "impact_y_cm": -18,
+    "impact_z_cm": 899
+  },
+  "before": {
+    "riders": 1,
+    "cargo": 50,
+    "water": 0,
+    "pitch": -2,
+    "roll": -4,
+    "slip": 0,
+    "inverted": false,
+    "recovery": false,
+    "draft_mm": 255,
+    "modes": 1,
+    "wet": 4,
+    "beam_mm": 14,
+    "heel_permille": 25,
+    "age": 1,
+    "strokes": 0,
+    "oar_mrad": 0
+  },
+  "contact": [
+    {
+      "pos": [
+        1.3199496812409304,
+        62.526118904739185,
+        11.181190897725562
+      ],
+      "bounds": [
+        0,
+        62,
+        10,
+        2,
+        64,
+        11
+      ],
+      "water": [
+        [
+          0,
+          62,
+          10,
+          8
+        ],
+        [
+          0,
+          62,
+          11,
+          8
+        ],
+        [
+          1,
+          62,
+          10,
+          7
+        ],
+        [
+          1,
+          62,
+          11,
+          4
+        ],
+        [
+          2,
+          62,
+          10,
+          8
+        ],
+        [
+          2,
+          62,
+          11,
+          8
+        ]
+      ],
+      "rail_clearance": null
+    },
+    {
+      "pos": [
+        1.4490316107322774,
+        62.50840921481614,
+        11.678957452591076
+      ],
+      "bounds": [
+        0,
+        62,
+        10,
+        2,
+        64,
+        12
+      ],
+      "water": [
+        [
+          0,
+          62,
+          10,
+          8
+        ],
+        [
+          0,
+          62,
+          11,
+          6
+        ],
+        [
+          0,
+          62,
+          12,
+          6
+        ],
+        [
+          1,
+          62,
+          10,
+          8
+        ],
+        [
+          1,
+          62,
+          11,
+          7
+        ],
+        [
+          1,
+          62,
+          12,
+          6
+        ],
+        [
+          2,
+          62,
+          10,
+          7
+        ],
+        [
+          2,
+          62,
+          11,
+          6
+        ],
+        [
+          2,
+          62,
+          12,
+          6
+        ]
+      ],
+      "rail_clearance": null
+    },
+    {
+      "pos": [
+        1.2578538777648611,
+        62.410427225356024,
+        11.713283509308939
+      ],
+      "bounds": [
+        0,
+        62,
+        11,
+        1,
+        63,
+        12
+      ],
+      "water": [
+        [
+          0,
+          62,
+          11,
+          6
+        ],
+        [
+          0,
+          62,
+          12,
+          7
+        ],
+        [
+          1,
+          62,
+          11,
+          5
+        ],
+        [
+          1,
+          62,
+          12,
+          7
+        ]
+      ],
+      "rail_clearance": 0.19514944757824537
+    },
+    {
+      "pos": [
+        1.162056170514509,
+        62.45984040307642,
+        11.040240971611732
+      ],
+      "bounds": [
+        0,
+        62,
+        10,
+        1,
+        64,
+        11
+      ],
+      "water": [
+        [
+          0,
+          62,
+          10,
+          8
+        ],
+        [
+          0,
+          62,
+          11,
+          7
+        ],
+        [
+          1,
+          62,
+          10,
+          5
+        ],
+        [
+          1,
+          62,
+          11,
+          7
+        ]
+      ],
+      "rail_clearance": null
+    },
+    {
+      "pos": [
+        1.4840659711745032,
+        62.509963735223394,
+        11.206912491923093
+      ],
+      "bounds": [
+        0,
+        62,
+        10,
+        2,
+        64,
+        11
+      ],
+      "water": [
+        [
+          0,
+          62,
+          10,
+          6
+        ],
+        [
+          0,
+          62,
+          11,
+          8
+        ],
+        [
+          1,
+          62,
+          10,
+          8
+        ],
+        [
+          1,
+          62,
+          11,
+          5
+        ],
+        [
+          2,
+          62,
+          10,
+          8
+        ],
+        [
+          2,
+          62,
+          11,
+          8
+        ]
+      ],
+      "rail_clearance": null
+    },
+    {
+      "pos": [
+        1.6699725550163234,
+        62.52422183114633,
+        11.945145828635999
+      ],
+      "bounds": [
+        0,
+        62,
+        11,
+        2,
+        64,
+        12
+      ],
+      "water": [
+        [
+          0,
+          62,
+          11,
+          7
+        ],
+        [
+          0,
+          62,
+          12,
+          8
+        ],
+        [
+          1,
+          62,
+          11,
+          7
+        ],
+        [
+          1,
+          62,
+          12,
+          8
+        ],
+        [
+          2,
+          62,
+          11,
+          6
+        ],
+        [
+          2,
+          62,
+          12,
+          7
+        ]
+      ],
+      "rail_clearance": null
+    },
+    {
+      "pos": [
+        1.4379472117223862,
+        62.52334781597693,
+        11.674651108768632
+      ],
+      "bounds": [
+        0,
+        62,
+        10,
+        2,
+        64,
+        12
+      ],
+      "water": [
+        [
+          0,
+          62,
+          10,
+          8
+        ],
+        [
+          0,
+          62,
+          11,
+          8
+        ],
+        [
+          0,
+          62,
+          12,
+          8
+        ],
+        [
+          1,
+          62,
+          10,
+          8
+        ],
+        [
+          1,
+          62,
+          11,
+          7
+        ],
+        [
+          1,
+          62,
+          12,
+          7
+        ],
+        [
+          2,
+          62,
+          10,
+          8
+        ],
+        [
+          2,
+          62,
+          11,
+          8
+        ],
+        [
+          2,
+          62,
+          12,
+          8
+        ]
+      ],
+      "rail_clearance": null
+    },
+    {
+      "pos": [
+        1.3553658638035624,
+        62.52313648766046,
+        11.63168284691246
+      ],
+      "bounds": [
+        0,
+        62,
+        10,
+        2,
+        64,
+        12
+      ],
+      "water": [
+        [
+          0,
+          62,
+          10,
+          8
+        ],
+        [
+          0,
+          62,
+          11,
+          8
+        ],
+        [
+          0,
+          62,
+          12,
+          8
+        ],
+        [
+          1,
+          62,
+          10,
+          8
+        ],
+        [
+          1,
+          62,
+          11,
+          7
+        ],
+        [
+          1,
+          62,
+          12,
+          8
+        ],
+        [
+          2,
+          62,
+          10,
+          8
+        ],
+        [
+          2,
+          62,
+          11,
+          8
+        ],
+        [
+          2,
+          62,
+          12,
+          8
+        ]
+      ],
+      "rail_clearance": null
+    },
+    {
+      "pos": [
+        1.302917152824645,
+        62.52329852634972,
+        11.423682954640176
+      ],
+      "bounds": [
+        0,
+        62,
+        10,
+        1,
+        64,
+        12
+      ],
+      "water": [
+        [
+          0,
+          62,
+          10,
+          8
+        ],
+        [
+          0,
+          62,
+          11,
+          7
+        ],
+        [
+          0,
+          62,
+          12,
+          8
+        ],
+        [
+          1,
+          62,
+          10,
+          8
+        ],
+        [
+          1,
+          62,
+          11,
+          7
+        ],
+        [
+          1,
+          62,
+          12,
+          8
+        ]
+      ],
+      "rail_clearance": null
+    },
+    {
+      "pos": [
+        1.3395145952743057,
+        62.523258198373775,
+        11.304981892390723
+      ],
+      "bounds": [
+        0,
+        62,
+        10,
+        2,
+        64,
+        11
+      ],
+      "water": [
+        [
+          0,
+          62,
+          10,
+          8
+        ],
+        [
+          0,
+          62,
+          11,
+          7
+        ],
+        [
+          1,
+          62,
+          10,
+          7
+        ],
+        [
+          1,
+          62,
+          11,
+          5
+        ],
+        [
+          2,
+          62,
+          10,
+          8
+        ],
+        [
+          2,
+          62,
+          11,
+          7
+        ]
+      ],
+      "rail_clearance": null
+    }
+  ],
+  "height_in_range": true,
+  "gauge_before": "Flow gauge [1, 63, 11] tick=451 depth=2.829 surface=63.010 velocity=[0.19, 0.00, 0.09] head=0.010 biome=Some(0.5) fresh=0.00 sediment=0.03 air=0.52 rain=0.00 thunder=0.00 loaded=true",
+  "brush": "Updated add at [1, 63, 11] columns=49 units=62720",
+  "reference_berth": [
+    1.3882480852349663,
+    62.5232643724096,
+    9.909442718645895
+  ],
+  "berth": {
+    "Pos": [
+      1.4029076068777429,
+      62.52326535643672,
+      11.262387835855638
+    ],
+    "Motion": [
+      0.0,
+      0.0,
+      0.0
+    ],
+    "Rotation": [
+      0.0,
+      0.0
+    ]
+  },
+  "after": {
+    "riders": 1,
+    "cargo": 50,
+    "water": 0,
+    "pitch": -2,
+    "roll": -1,
+    "slip": 0,
+    "inverted": false,
+    "recovery": false,
+    "draft_mm": 255,
+    "modes": 1,
+    "wet": 4,
+    "beam_mm": -114,
+    "heel_permille": 123,
+    "age": 1,
+    "strokes": 0,
+    "oar_mrad": 0
+  },
+  "gauge_after": "Flow gauge [1, 63, 11] tick=629 depth=2.998 surface=63.267 velocity=[0.04, 0.00, 0.13] head=0.267 biome=Some(0.5) fresh=0.10 sediment=0.03 air=0.17 rain=0.00 thunder=0.00 loaded=true",
+  "balance": {
+    "step": 638,
+    "stored": 13220751,
+    "start": 13070336,
+    "feed": 199125,
+    "in": 2069367,
+    "out": 2180797,
+    "rain": 0,
+    "evap": 0,
+    "edits": 62720,
+    "error": 0,
+    "air": 0,
+    "splashes": 8945,
+    "joined": 10070,
+    "impacts": 1125,
+    "cells": 831,
+    "crest_mm": 179,
+    "writes": 16656,
+    "bytes": 5026395,
+    "pushes": 290,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 428226,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 0,
+    "strides": 1,
+    "strokes": 0,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 0,
+    "breaking_units": 0,
+    "plants": 57,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 2002,
+    "impact_y_cm": -18,
+    "impact_z_cm": 899
+  },
+  "berth_surface": {
+    "step": 658,
+    "quads": 805,
+    "drift": 19,
+    "held": 0,
+    "rings": 0,
+    "fog": 0,
+    "steam": 0,
+    "luminous": 0,
+    "offshore": 0,
+    "drag": 0,
+    "ballast": 0,
+    "contacts": 0,
+    "drop_cm": 0,
+    "plumes": 0,
+    "mist_quads": 0,
+    "beads": 0,
+    "icicles": 0,
+    "hull_cells": 12,
+    "grains": 23,
+    "dips": 0,
+    "blade_entries": 0,
+    "lagoon": 1,
+    "stream": 0,
+    "snags": 0,
+    "circles": 0
+  },
+  "stroke_surface": {
+    "step": 721,
+    "quads": 1142,
+    "drift": 20,
+    "held": 0,
+    "rings": 1,
+    "fog": 0,
+    "steam": 0,
+    "luminous": 0,
+    "offshore": 0,
+    "drag": 0,
+    "ballast": 0,
+    "contacts": 0,
+    "drop_cm": 0,
+    "plumes": 0,
+    "mist_quads": 0,
+    "beads": 0,
+    "icicles": 0,
+    "hull_cells": 13,
+    "grains": 22,
+    "dips": 2,
+    "blade_entries": 2,
+    "lagoon": 1,
+    "stream": 0,
+    "snags": 0,
+    "circles": 0
+  },
+  "wake_surface": {
+    "step": 733,
+    "quads": 1187,
+    "drift": 20,
+    "held": 0,
+    "rings": 1,
+    "fog": 0,
+    "steam": 0,
+    "luminous": 0,
+    "offshore": 0,
+    "drag": 0,
+    "ballast": 0,
+    "contacts": 0,
+    "drop_cm": 0,
+    "plumes": 0,
+    "mist_quads": 0,
+    "beads": 0,
+    "icicles": 0,
+    "hull_cells": 14,
+    "grains": 30,
+    "dips": 2,
+    "blade_entries": 2,
+    "lagoon": 1,
+    "stream": 0,
+    "snags": 0,
+    "circles": 0
+  },
+  "released": {
+    "riders": 1,
+    "cargo": 50,
+    "water": 0,
+    "pitch": 1,
+    "roll": -2,
+    "slip": 0,
+    "inverted": false,
+    "recovery": false,
+    "draft_mm": 255,
+    "modes": 1,
+    "wet": 4,
+    "beam_mm": 43,
+    "heel_permille": 54,
+    "age": 1,
+    "strokes": 2,
+    "oar_mrad": 1035
+  },
+  "rowing": {
+    "from": {
+      "Pos": [
+        1.4298560559162758,
+        62.521767433755876,
+        11.376152036436583
+      ],
+      "Motion": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "Rotation": [
+        0.0,
+        0.0
+      ]
+    },
+    "to": {
+      "Pos": [
+        0.5160077134749449,
+        62.52329928262411,
+        15.244816059653228
+      ],
+      "Motion": [
+        0.0,
+        0.0,
+        0.0
+      ],
+      "Rotation": [
+        79.99847,
+        0.0
+      ]
+    },
+    "distance": 3.9751327169685253,
+    "turn": 79.99847,
+    "hull": {
+      "riders": 1,
+      "cargo": 50,
+      "water": 0,
+      "pitch": 1,
+      "roll": 3,
+      "slip": 0,
+      "inverted": false,
+      "recovery": false,
+      "draft_mm": 255,
+      "modes": 1,
+      "wet": 4,
+      "beam_mm": -94,
+      "heel_permille": 120,
+      "age": 1,
+      "strokes": 2,
+      "oar_mrad": 1035
+    },
+    "contact": {
+      "pos": [
+        0.7166992037022285,
+        62.52327337594788,
+        15.352950000968793
+      ],
+      "bounds": [
+        0,
+        62,
+        14,
+        1,
+        64,
+        16
+      ],
+      "water": [
+        [
+          0,
+          62,
+          14,
+          7
+        ],
+        [
+          0,
+          62,
+          15,
+          7
+        ],
+        [
+          0,
+          62,
+          16,
+          8
+        ],
+        [
+          1,
+          62,
+          14,
+          8
+        ],
+        [
+          1,
+          62,
+          15,
+          7
+        ],
+        [
+          1,
+          62,
+          16,
+          8
+        ]
+      ],
+      "rail_clearance": null
+    },
+    "surface": {
+      "step": 865,
+      "quads": 1193,
+      "drift": 20,
+      "held": 0,
+      "rings": 0,
+      "fog": 0,
+      "steam": 0,
+      "luminous": 0,
+      "offshore": 0,
+      "drag": 0,
+      "ballast": 0,
+      "contacts": 0,
+      "drop_cm": 0,
+      "plumes": 0,
+      "mist_quads": 0,
+      "beads": 0,
+      "icicles": 0,
+      "hull_cells": 16,
+      "grains": 20,
+      "dips": 0,
+      "blade_entries": 2,
+      "lagoon": 1,
+      "stream": 0,
+      "snags": 0,
+      "circles": 0
+    }
+  },
+  "final": {
+    "step": 870,
+    "stored": 13220751,
+    "start": 13070336,
+    "feed": 199125,
+    "in": 2069367,
+    "out": 2180797,
+    "rain": 0,
+    "evap": 0,
+    "edits": 62720,
+    "error": 0,
+    "air": 0,
+    "splashes": 8945,
+    "joined": 10070,
+    "impacts": 1125,
+    "cells": 831,
+    "crest_mm": 233,
+    "writes": 17326,
+    "bytes": 6550687,
+    "pushes": 522,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 435541,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 0,
+    "strides": 1,
+    "strokes": 0,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 0,
+    "breaking_units": 0,
+    "plants": 57,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 2002,
+    "impact_y_cm": -18,
+    "impact_z_cm": 899
+  }
+}

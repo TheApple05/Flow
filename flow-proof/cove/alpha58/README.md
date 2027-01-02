@@ -33,4 +33,53 @@ The six public API layouts match [alpha.57](../alpha57/packages.json). These are
 
 The [unmodified Windows x64 launcher 0.2.178](install.json) compiled Flow on 26.4.1 nightly `0632bb989214233e82dcd837950a521c15d97d02`. The client took 69 seconds and the dedicated server 76 seconds on the prepared toolchain. Both contain only Flow. [Both native library hashes](libraries.json) matched disk, and both manifests identify the same installed source `406889618907c187cee453a9f6d576e5ee0e168514e0e55022a79ae752fbdbfc`.
 
-Gameplay results will follow on the same source.
+## In game at Cascade Cove
+
+![Looking through the rocks at the open sea](crest-smooth.png)
+
+| View | Earlier alpha.54 | Alpha.58 |
+| --- | --- | --- |
+| Wave face | ![Previous wave face](../alpha54/plane-lip-smooth.png) | ![Translucent wave face](plane-lip-smooth.png) |
+| Guest at the boat | ![Previous waterline](../alpha54/crest.png) | ![Waterline along the wood](driver-crest.png) |
+
+The cameras match. The boat drifts and the waves continue between captures.
+
+The [five views](study.json) use the same world, positions, targets, clear noon, high quality, seven chunks and 1024 × 576 window as [alpha.57](../alpha57/study.json). The 24 fps cap is for inspection. It says nothing about throughput. The live server stopped at different wave phases between builds. Each row below holds one packet while the client cycles through the available materials.
+
+| View | Server step | Held packet | Smooth quads, first and return | Water error | Supply steps on resume |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Curtain](curtain-smooth.png) | 198 | 196 | 2,239 | 0 | 28 |
+| [Channel](channel-smooth.png) | 329 | 328 | 2,465 | 0 | 28 |
+| [Crest](crest-realistic.png) | 461 | 460 | 2,444 | 0 | 28 |
+| [Estuary](estuary-smooth.png) | 593 | 592 | 2,195 | 0 | 28 |
+| [Window](window-smooth.png) | 724 | 724 | 2,236 | 0 | 28 |
+
+All 26 views drew water. The return check compares submitted geometry counts. Turning wetness off in the channel removed 290 quads. The save reached step 753 with 13,742,120 units. The [Realistic estuary](estuary-realistic.png) still shows repetitive diagonal ripples.
+
+## A wave cannot row a boat
+
+| Guest on a dedicated server | Blades entering | Active trails | Hull cells | Lagoon |
+| --- | ---: | ---: | ---: | ---: |
+| [Resting](driver-before-stroke.png) | 0 | 0 | 12 | 1 |
+| [Turning](driver-stroke.png) | 2 | 2 | 13 | 1 |
+| [Gliding](driver-wake.png) | 2 | 2 | 14 | 1 |
+| [After release](driver-rowing.png) | 2 | 0 | 16 | 1 |
+
+A [half-loaded chest boat](driver-seat-above.png) with one driver rode the same 49-cell addition as before. The [server counters and guest view](driver.json) recorded zero strokes and zero blade contacts before steering. The keel moved between Y 62.410 and 62.526 across ten samples. [The earlier camera](driver-crest.png) kept its fixed reference point while the boat moved freely. The gauge sampled at Y 63.267 after the wave. The gunwale is visible and the bilge stayed dry.
+
+The boat travelled 3.975 blocks and turned 79.998°. At release and again at the last reading, the server reported two strokes and 1,035 milliradians. The [independent save read](clock-footprint.json) at step 889 found one boat with a paddle angle of 1.0353 radians. Water stored at step 870 and on disk was exactly 13,158,031 + 62,720 = 13,220,751 units with no unresolved cells or water aboard.
+
+## Following a wave through the waterline
+
+The [crossing](crossing.json) held step 480 and packet 478 for twelve material and camera combinations. From [below](plane-under-smooth.png) to [water level](plane-level-smooth.png), the lip and the [high view](plane-high-smooth.png), each drew 336 offshore quads. Opening, blocking, reopening and closing the inlet yielded 336, 0, 336 and 0. Supply resumed for 21 steps. Switching particle density from all to minimal and back gave 2, 0 and 2 grains with zero violet pixels in those three window captures.
+
+| Inlet | Smooth | Realistic | Geometry control |
+| --- | ---: | ---: | ---: |
+| Rows with a four-pixel jump ≥ 32 of 255, out of 88 | 0 | [2](plane-high-realistic.png) | 67 |
+| Median of the largest jump in each row | 15.17 | 15.50 | 84 |
+| Columns with an underwater jump ≥ 32 of 255, out of 316 | 0 | 0 | 316 |
+| Median of the largest underwater jump in each column | 2.33 | 2 | 148.67 |
+
+The two flagged Realistic samples are at pixel (406, 339) and (148, 399). The largest jump was 33. [Alpha.57](../alpha57/crossing.json) had no flagged Realistic rows. That local regression remains visible in the numbers.
+
+The broad pale bands at the edges of the [previous inlet](../alpha57/plane-high-smooth.png) have gone. In the high view, mean RGB intensity across rows 337–348 at x=20–160 fell from 171.9 to 91.9. At x=853–953 it fell from 149.5 to 95.2. The centre at x=425–596 stayed close at 115.8 and 114.9. At the lip the middle 80% of pixel intensities across x=427–633 and y=279–329 spans 101–152, up from 112–133. Camera, weather, time, packet **number** and terrain match. The wave states differ slightly at that step, with 13,948,171 units in this run and 13,954,938 previously. Both balance exactly.
