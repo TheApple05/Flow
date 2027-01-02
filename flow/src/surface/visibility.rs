@@ -51,15 +51,21 @@ impl Frustum {
     /// Expand each plane by the greatest possible increase of the dot
     /// product as the water rises. Reuse one visibility list through the
     /// entire interpolation interval, even when the crest crosses a plane.
-    pub(crate) fn rising(mut self, height: f32) -> Self {
+    pub(crate) fn rising(self, height: f32) -> Self {
+        self.expanded(0., height)
+    }
+
+    // Support of a box extending sideways by radius and upwards by
+    // height. Shift the planes once before testing the centre lines.
+    pub(crate) fn expanded(mut self, radius: f32, height: f32) -> Self {
         for p in &mut self.0 {
-            p[3] += p[1].max(0.) * height;
+            p[3] += p[1].max(0.) * height + (p[0].abs() + p[2].abs()) * radius;
         }
         self
     }
 
     #[inline]
-    pub(crate) fn excludes(&self, corners: &[[f32; 3]; 4]) -> bool {
+    pub(crate) fn excludes<const N: usize>(&self, corners: &[[f32; 3]; N]) -> bool {
         self.0.iter().any(|&[a, b, c, d]| {
             corners
                 .iter()

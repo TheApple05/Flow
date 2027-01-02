@@ -1994,6 +1994,13 @@ impl Mesh {
             && mat.effects & 2 != 0
             && !now.distant
             && !matches!(mat.quality, 1 | 4);
+        // A free edge reaches at most 1.46 * (0.55 + 0.56 + 0.32 * 1.64)
+        // blocks from its centre, plus 1.46 * (0.72 + 0.23 * 1.64)
+        // for a filament. A shared edge moves less. All keep the same Y.
+        // The lip and the landing get their own exact quad tests below.
+        let envelope = self
+            .frustum
+            .map(|f| f.expanded(if fray { 4.25 } else { 2.5 }, 0.));
         let mut previous = [(0u8, 0_f32); TRACK];
         let mut edge = |d: Thread, lane: usize, right: bool| {
             let other = if right {
@@ -2112,22 +2119,33 @@ impl Mesh {
             let Some(mut a) = points.next() else {
                 continue;
             };
-            let mut rim = edges(a);
+            let mut rim = None;
             if a.age == 0
                 && let Some(p) = now.mouth
             {
                 let mut lip = a;
                 lip.pos[2] -= 1.72;
                 lip.pos[1] = p[1] - 0.095;
-                segment(edges(lip), rim, a.jet);
+                let next = edges(a);
+                segment(edges(lip), next, a.jet);
+                rim = Some(next);
             }
             for b in points {
-                let next = edges(b);
-                if b.linked && (now.distant || b.age == a.age + 1) {
-                    segment(rim, next, b.jet);
-                }
+                // Both ends must be outside the same enlarged plane.
+                // On re-entry, reconstruct the last hidden endpoint so
+                // the first visible segment still starts at its true rim.
+                rim = if b.linked
+                    && (now.distant || b.age == a.age + 1)
+                    && !envelope.is_some_and(|f| f.excludes(&[a.pos, b.pos]))
+                {
+                    let top = rim.unwrap_or_else(|| edges(a));
+                    let next = edges(b);
+                    segment(top, next, b.jet);
+                    Some(next)
+                } else {
+                    None
+                };
                 a = b;
-                rim = next;
             }
             if let Some(last) = path[end]
                 && let Some(i) = crate::surf::cell_at(last.pos[0], last.pos[2])
@@ -2143,7 +2161,7 @@ impl Mesh {
                 if last.pos[1] - h < reach.min(4.1) && last.pos[1] + 1. >= h {
                     let mut end = last;
                     end.pos[1] = h - 0.09;
-                    segment(rim, edges(end), end.jet);
+                    segment(rim.unwrap_or_else(|| edges(last)), edges(end), end.jet);
                     if lane == LANES / 2 {
                         plume = Some(end.pos);
                     }

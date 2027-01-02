@@ -88,6 +88,79 @@ mod tests {
     }
 
     #[test]
+    fn a_partly_visible_fall_keeps_every_strand_and_wisp_in_order() {
+        use super::super::{Bead, Mesh, tests::water_scene};
+        let (mut frame, mut mat) = water_scene();
+        frame.now.mouth = Some([8., 56., 8.]);
+        frame.now.step = 33;
+        for lane in 0..2 {
+            for age in 1..=56 {
+                let p = Bead {
+                    pos: [7.5 + f32::from(lane), 56.2 - f32::from(age), 8.],
+                    linked: age != 27,
+                    lane,
+                    age,
+                    jet: 15,
+                    speed: [0.; 3],
+                    spill: None,
+                    crest: None,
+                };
+                frame.now.air.push(p);
+                frame.prev.as_mut().unwrap().air.push(Bead {
+                    pos: [p.pos[0] - 0.5, p.pos[1] + 0.4, 8.5],
+                    ..p
+                });
+            }
+        }
+        // Pan from the impact to just above the lip. Include a narrow
+        // side view where the frayed edge can appear before its centre.
+        for offset in [
+            [-8., 0., -17.],
+            [-8., -26., -13.],
+            [-8., -58., -15.],
+            [-17., -23., -12.],
+        ] {
+            let clip = Frustum::new(I, P, offset).unwrap();
+            mat.eye = std::array::from_fn(|k| mat.origin[k] - f64::from(offset[k]));
+            for style in 1..=3 {
+                mat.style = style;
+                for alpha in [0., 0.375, 0.875, 1.] {
+                    let draw = |frustum| {
+                        let mut m = Mesh {
+                            frustum,
+                            ..Default::default()
+                        };
+                        m.cell.clone_from(&frame.now.cells);
+                        m.fall(&frame, mat, alpha);
+                        m
+                    };
+                    let full = draw(None);
+                    let seen = draw(Some(clip));
+                    assert!(seen.quads.len() < full.quads.len());
+                    if style == 2 {
+                        assert!(!full.filaments.is_empty());
+                    }
+                    for (all, actual) in [
+                        (&full.quads, &seen.quads),
+                        (&full.filaments, &seen.filaments),
+                    ] {
+                        let expected = all.iter().filter(|q| {
+                            let relative = q
+                                .corners
+                                .map(|p| std::array::from_fn(|k| (p[k] - mat.origin[k]) as f32));
+                            !clip.excludes(&relative)
+                        });
+                        assert!(
+                            expected.eq(actual.iter()),
+                            "offset={offset:?} style={style} alpha={alpha}"
+                        );
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
     fn local_water_is_tested_with_view_rotation_and_translation() {
         // Rotate a camera looking down +X to view space -Z, one block bob.
         let v = [

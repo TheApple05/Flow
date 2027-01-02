@@ -6,7 +6,7 @@ import re
 from pathlib import Path
 
 from flow_basin import Client, require, volume
-from flow_cove_sites import DAM, TANK
+from flow_cove_sites import DAM, GATE, TANK
 
 
 def shelf_volume(c, box):
@@ -415,6 +415,7 @@ def gates(c, guest=None, *, observe_dam=None):
                 server["units"] == total, f"{place} {action}: server budget {server}"
             )
             readings = []
+            sill = []
             for user in (c, guest) if guest else (c,):
                 blocks = user.blocks(box)
                 wet = volume(blocks)
@@ -433,6 +434,23 @@ def gates(c, guest=None, *, observe_dam=None):
                 below = sum(v for p, v in wet.items() if p[0] > wall)
                 require(below > 0, "no downstream water")
                 readings.append(below)
+                if place == "dam" and observe_dam:
+                    # Reuse this exact client sample. A wet lip beside air
+                    # can show water, but only a transfer proves a spill.
+                    # The loaded box omits air in the blocks reply.
+                    x, y, z0, _, _, z1 = GATE
+                    sill.append(
+                        [
+                            [
+                                h,
+                                z,
+                                wet.get((x + 1, h, z), 0),
+                                blocks.get((x + 2, h, z), "air"),
+                            ]
+                            for h in (y, y - 1)
+                            for z in range(z0, z1 + 1)
+                        ]
+                    )
             if action == closing:
                 require(
                     len(set(readings)) == 1,
@@ -444,6 +462,8 @@ def gates(c, guest=None, *, observe_dam=None):
                 "server": server["units"],
                 "steps": server["steps"],
             }
+            if sill:
+                row["sill_y_z_eighths_next_block"] = sill
             observations.append(row)
             if place == "dam" and observe_dam:
                 observe_dam(len(observations))
