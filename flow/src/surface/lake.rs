@@ -2,7 +2,7 @@
 //! level pool can still reflect the opposite bank. Keep the distant view
 //! in the same buffer as the detailed water and invalidate it from the
 //! client's chunk journal. No new chunks, water, or simulation cells.
-use super::{Water, inland, motion::Reach};
+use super::{Sediment, Substrate, Water, inland, motion::Reach};
 use mod_api::*;
 use std::collections::{HashMap, HashSet, VecDeque};
 
@@ -34,13 +34,15 @@ struct Tile {
 // Other water levels, roofed pools and missing columns have no mirror
 // plane here. Four-by-four maxima let a ray cross empty water quickly
 // without skipping an isolated post, rock, or thin tree.
-fn encode(cells: &[[f32; 4]; 256]) -> Tile {
+fn encode(cells: &[[f32; 4]; 256], level: f32) -> Tile {
     let mut data = Vec::with_capacity(STRIDE * 16);
     let mut wet = 0;
     let mut maxima = [-2048_f32; 16];
     for (i, &cell) in cells.iter().enumerate() {
         let k = (i / 64) * 4 + (i % 16) / 4;
-        maxima[k] = maxima[k].max(cell[0]).max(cell[2]);
+        // On water the first word now carries the material of the bed.
+        let height = if cell[1] < 0. { level } else { cell[0] };
+        maxima[k] = maxima[k].max(height).max(cell[2]);
         wet += usize::from(cell[1] < 0.);
         inland::write(&mut data, cell);
     }
@@ -54,7 +56,43 @@ fn encode(cells: &[[f32; 4]; 256]) -> Tile {
     }
 }
 
-fn sample(host: &dyn ClientHost, key: Key, y: i32, source: BlockState) -> Option<Tile> {
+// A source already has a known height. Reuse its two slots for the
+// same bed and light data on both sides of the detailed mesh. All
+// integers through 2^24 are exactly representable in an f32, including
+// the negative sign and unit offset that distinguish water from land.
+fn rgb565(value: u32) -> u32 {
+    ((value >> 8) & 0xf800) | ((value >> 5) & 0x07e0) | ((value >> 3) & 0x001f)
+}
+
+fn wet_material(
+    layers: i32,
+    bed: u32,
+    light: [u8; 2],
+    biome: u32,
+    soil: Substrate,
+    swamp: bool,
+) -> [f32; 2] {
+    let sky = u32::from(light[0].min(15));
+    let lamp = u32::from(light[1].min(15));
+    let rock = rgb565(bed) | (sky << 16) | (lamp << 20);
+    let soil = match soil {
+        Substrate::Other => 0,
+        Substrate::Loose => 1,
+        Substrate::Mud => 2,
+    };
+    let surface =
+        layers.clamp(0, 31) as u32 | (soil << 5) | (u32::from(swamp) << 7) | (rgb565(biome) << 8);
+    [rock as f32, -((surface + 1) as f32)]
+}
+
+fn sample(
+    host: &dyn ClientHost,
+    level: LevelRef,
+    key: Key,
+    y: i32,
+    source: BlockState,
+    soil: &Sediment,
+) -> Option<Tile> {
     let points: Vec<_> = (0..256)
         .map(|i| (16 * key[0] + i % 16, 16 * key[1] + i / 16))
         .collect();
@@ -78,13 +116,14 @@ fn sample(host: &dyn ClientHost, key: Key, y: i32, source: BlockState) -> Option
     let beds = if wet.is_empty() {
         Vec::new()
     } else {
-        host.client_surface_heights(&wet, Heightmap::OceanFloor)
+        host.client_surface_columns(&wet, Heightmap::OceanFloor)
             .ok()?
     };
     if beds.len() != wet.len() {
         return None;
     }
     let mut beds = beds.into_iter();
+    let mut biomes = HashMap::new();
     let states = host.block_states();
     let mut colors = HashMap::new();
     let mut color = |b: BlockState| {
@@ -100,8 +139,19 @@ fn sample(host: &dyn ClientHost, key: Key, y: i32, source: BlockState) -> Option
         if b.block == source && b.height == y + 1 {
             cell[0] -= 1. / 9.;
             if let Some(bed) = beds.next().flatten() {
-                // Overhanging foliage can count as a floor on this map.
-                cell[1] = -(cell[0] - bed as f32).clamp(1. / 9., 32.);
+                let biome = *biomes.entry(b.biome.as_str()).or_insert_with(|| {
+                    level
+                        .biome_effects(host, &b.biome)
+                        .map_or(0x3f76e4, |v| v.water)
+                });
+                cell[..2].copy_from_slice(&wet_material(
+                    b.height - bed.height,
+                    color(bed.block) as u32,
+                    [b.sky_light, b.block_light],
+                    biome,
+                    soil.at(Some(&bed)),
+                    b.biome.ends_with("swamp"),
+                ));
             }
         } else {
             cell[1] = color(b.block);
@@ -113,7 +163,7 @@ fn sample(host: &dyn ClientHost, key: Key, y: i32, source: BlockState) -> Option
             cell[3] = color(top.block);
         }
     }
-    Some(encode(&cells))
+    Some(encode(&cells, y as f32 + 8. / 9.))
 }
 
 #[derive(Default)]
@@ -271,8 +321,9 @@ impl Lake {
         let Some(source) = crate::terrain::source_water() else {
             return;
         };
+        let soil = Sediment::lookup(host);
         for p in self.work(edits).into_iter().flatten() {
-            if let Some(tile) = sample(host, p, y, source) {
+            if let Some(tile) = sample(host, level, p, y, source, &soil) {
                 self.tiles.insert(p, tile);
             }
         }
@@ -423,13 +474,27 @@ mod tests {
     }
 
     #[test]
+    fn reflect_the_bed_not_the_water_map_color_even_in_a_deep_cell() {
+        // Check the words read by the shader independently of the bit packer.
+        let [rock, water] = wet_material(15, 0xff8000, [13, 9], 0x0080ff, Substrate::Mud, true);
+        assert_eq!(rock as u32, 0x9d_fc00);
+        assert_eq!((-water) as u32 - 1, 0x041f_cf);
+        let [rock, water] = wet_material(72, 0xffffff, [15, 15], 0xffffff, Substrate::Loose, true);
+        assert_eq!(rock as u32, 0xff_ffff);
+        assert_eq!((-water) as u32 - 1, 0xffff_bf);
+        let bare = wet_material(-2, 0, [0; 2], 0, Substrate::Other, false);
+        assert_eq!(bare, [0., -1.]);
+    }
+
+    #[test]
     fn a_post_and_a_crown_survive_the_coarse_ray_step_at_their_true_height() {
-        let mut cells = [[66.89, -3., -2048., 0.]; 256];
+        let [bed, wet] = wet_material(3, 0xffffff, [15, 15], 0x3f76e4, Substrate::Loose, false);
+        let mut cells = [[bed, wet, -2048., 0.]; 256];
         cells[15] = [69., 0., -2048., 0.];
         // Only the post replaces water. Leave the water and depth
         // beneath the overhanging crown intact.
         cells[8 * 16 + 2][2..].copy_from_slice(&[79., 5.]);
-        let tile = encode(&cells);
+        let tile = encode(&cells, 66.89);
         let max = |i: usize| {
             let off = (256 + i) * 16;
             f32::from_le_bytes(tile.data[off..off + 4].try_into().unwrap())

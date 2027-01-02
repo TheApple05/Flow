@@ -518,6 +518,32 @@ enum Substrate {
     Loose,
     Other,
 }
+struct Sediment([Option<BlockKey>; 6]);
+
+impl Sediment {
+    fn lookup(host: &dyn ClientHost) -> Self {
+        Self(
+            [
+                "minecraft:mud",
+                "minecraft:dirt",
+                "minecraft:clay",
+                "minecraft:sand",
+                "minecraft:red_sand",
+                "minecraft:gravel",
+            ]
+            .map(|s| host.block_key(s)),
+        )
+    }
+
+    fn at(&self, bed: Option<&SurfaceColumn>) -> Substrate {
+        match bed.map(|b| b.block.block()) {
+            Some(k) if Some(k) == self.0[0] => Substrate::Mud,
+            Some(k) if self.0.contains(&Some(k)) => Substrate::Loose,
+            _ => Substrate::Other,
+        }
+    }
+}
+
 fn blend(a: [u8; 3], b: [u8; 3], amount: f32) -> [u8; 3] {
     std::array::from_fn(|i| {
         (f32::from(a[i]) * (1.0 - amount) + f32::from(b[i]) * amount).round() as u8
@@ -865,15 +891,7 @@ impl WaterScene {
         }
         .unwrap_or_default()
         .into_iter();
-        let sediment = [
-            "minecraft:mud",
-            "minecraft:dirt",
-            "minecraft:clay",
-            "minecraft:sand",
-            "minecraft:red_sand",
-            "minecraft:gravel",
-        ]
-        .map(|s| host.block_key(s));
+        let sediment = Sediment::lookup(host);
         let mut next: Vec<_> = columns
             .iter()
             .map(|column| {
@@ -902,11 +920,7 @@ impl WaterScene {
                                     .map(|[r, g, b, _]| [r, g, b])
                             })
                         });
-                        let basin = match bed.map(|b| b.block.block()) {
-                            Some(k) if Some(k) == sediment[0] => Substrate::Mud,
-                            Some(k) if sediment.contains(&Some(k)) => Substrate::Loose,
-                            _ => Substrate::Other,
-                        };
+                        let basin = sediment.at(bed);
                         let swamp = c.biome.ends_with("swamp");
                         let biome = *biomes.entry(c.biome.as_str()).or_insert_with_key(|name| {
                             level
@@ -2204,7 +2218,11 @@ fn draw_water(
                 f32::from(
                     u8::from(scene.options.enabled("refraction"))
                         + 2 * u8::from(scene.options.enabled("depth"))
-                        + 4 * u8::from(scene.options.enabled("transparency")),
+                        + 4 * u8::from(scene.options.enabled("transparency"))
+                        + 16 * u8::from(scene.options.enabled("biome"))
+                        + 32 * u8::from(scene.options.enabled("mud"))
+                        + 64 * u8::from(scene.options.enabled("sediment"))
+                        + 128 * u8::from(scene.options.enabled("algae")),
                 ),
                 f32::from(scene.options.enabled("ripples")),
             ];

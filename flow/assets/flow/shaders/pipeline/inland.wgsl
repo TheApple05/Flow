@@ -129,13 +129,39 @@ fn lake_coverage(local:vec2<f32>) -> f32 {
     if lake_tile(cell+side)==0 {room=min(room,length(d));}
     return smoothstep(0.0,7.0,room);
 }
-fn lake_depth(pos:vec3<f32>) -> f32 {
-    if banks[2].w<=0.0 || abs(pos.y-banks[2].z)>0.42 { return 0.0; }
-    let cell=vec2<i32>(floor(pos.xz+banks[2].xy));
+fn lake_material(local:vec2<f32>) -> vec2<f32> {
+    let cell=vec2<i32>(floor(local+banks[2].xy));
     let tile=lake_tile(cell);
-    if tile==0 { return 0.0; }
+    if tile==0 { return vec2<f32>(0.0); }
     let q=cell%16;
-    return max(0.0,-banks[tile+q.y*16+q.x].y);
+    return banks[tile+q.y*16+q.x].xy;
+}
+fn linear565(code:u32) -> vec3<f32> {
+    let rgb=vec3<f32>(vec3<u32>((code>>11u)&31u,(code>>5u)&63u,code&31u))/vec3<f32>(31.0,63.0,31.0);
+    return rgb*rgb;
+}
+
+// Both meshes read one column. The texture of a blue water block is
+// never a substitute for the rock or silt underneath a full source.
+fn lake_tint(site:u32, options:u32, depth:f32, storm:f32) -> vec4<f32> {
+    let soil=(site>>5u)&3u;
+    var tint=vec3<f32>(0.016,0.216,0.33);
+    if (options&16u)!=0u {tint=mix(tint,linear565(site>>8u),0.57);}
+    var amount=0.0;
+    if (site&128u)!=0u && (options&128u)!=0u {
+        tint=mix(tint,vec3<f32>(0.069,0.20,0.031),0.36);
+        amount+=0.18;
+    }
+    if soil==2u && (options&32u)!=0u {
+        tint=mix(tint,vec3<f32>(0.166,0.084,0.04),0.48);
+        amount+=0.4;
+    }
+    if soil!=0u && (options&64u)!=0u {
+        let s=(0.16+0.6*storm)/(1.0+depth*0.15);
+        amount+=s;
+        tint=mix(tint,vec3<f32>(0.476,0.30,0.136),s);
+    }
+    return vec4<f32>(tint,min(amount,1.0));
 }
 
 // March the reflected ray through the loaded height field. Step to
@@ -218,14 +244,26 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let home=bank_cell(position.xz);
     let edges=min(position.xz, vec2<f32>(banks[0].w)-position.xz);
     let margin=min(edges.x,edges.y);
-    let outer=lake_depth(position);
-    let lake=outer>0.0 && eye.y>0.0;
+    var column_data=vec2<f32>(0.0);
+    if banks[2].w>0.0 && eye.y>0.0 && abs(position.y-banks[2].z)<=0.42 {
+        column_data=lake_material(position.xz);
+    }
+    let lake=column_data.y<0.0;
     if distant {
         if !lake || (margin>=1.0 && home>=0 && banks[home+1].z>0.0) { discard; }
     } else if home<0 { discard; }
-    var bottom=vec4<f32>(position.y-outer,0.0,1.0,0.0);
-    var surface=vec4<f32>(-2048.0,0.0,outer,0.0);
-    if !distant {
+    var bottom=vec4<f32>(0.0);
+    var surface=vec4<f32>(0.0);
+    var dye=input.color.rgb;
+    if lake {
+        let site=u32(-column_data.y)-1u;
+        let rock=u32(column_data.x);
+        let deep=max(1.0/9.0,f32(site&31u)-1.0/9.0);
+        let material=lake_tint(site,options,deep,thunder);
+        bottom=vec4<f32>(banks[2].z-deep,column_data.x,f32((rock>>16u)&15u)/15.0,f32(rock>>20u)/15.0);
+        surface=vec4<f32>(-2048.0,0.0,deep,material.w);
+        dye=material.xyz;
+    } else {
         bottom=banks[home];
         surface=banks[home+1];
     }
@@ -254,7 +292,7 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let low=vec2<f32>(cos(drift+0.62*sin(wind)),sin(wind+0.79*cos(drift)));
     let near_sea=smoothstep(1.8,4.2,depth)*smoothstep(0.53,0.96,up.y);
     let rolling=!voxel && water_side>=0.0;
-    let drive=clamp(roughness+impact,0.0,1.0)*banks[1].w;
+    let drive=clamp(select(roughness,0.0,lake)+impact,0.0,1.0)*banks[1].w;
     let moving=select(0.0,drive,rolling);
     let fine=1.0-smoothstep(0.014,0.062,footprint);
     var slope=micro*agitation*detail*banks[1].w;
@@ -281,8 +319,10 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
         let gust=sin(swell+0.91*sin(dot(p,vec2<f32>(4.0,7.0))+0.33*t));
         let energy=0.12+0.88*smoothstep(-0.43,0.78,gust);
         let chop=vec2<f32>(cos(wind+0.84*shear),sin(drift+0.57*bow));
-        let ruffle=low*broad*0.009+chop*0.018*detail+micro*(0.011*detail+0.016*fine);
-        let strength=(0.26+energy*0.91+thunder*1.25)*banks[1].w;
+        let crosswind=sin(0.46*drift-0.63*wind+0.93*gust+0.27*t);
+        let folds=vec2<f32>(cos(wind+1.47*crosswind),sin(1.33*drift+0.68*gust));
+        let ruffle=(low*0.011+folds*0.012)*broad+chop*0.018*detail+micro*(0.012*detail+0.016*fine);
+        let strength=(0.21+energy*1.21+thunder*1.25)*banks[1].w;
         slope=mix(slope,ruffle*strength+contact.xy,1.0-smoothstep(0.02,0.48,impact));
     }
     let normal=normalize(up+vec3<f32>(slope.x,0.0,slope.y));
@@ -317,9 +357,23 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     // bound and limit the path through a clear water column by Snell's law.
     let column=depth/max(0.15,-refracted.y);
     let distance_in_water=select(0.0,min(path,min(column,32.0)),depth_fade);
-    let next=bank_cell(position.xz+refracted.xz*min(distance_in_water,8.0));
-    var destination=bottom;
-    if refraction && next>=0 {destination=banks[next];}
+    let bent=position.xz+refracted.xz*min(distance_in_water,8.0);
+    var floor_color=vec3<f32>(0.0);
+    if lake {
+        // A bent path may cross the near survey boundary in either
+        // direction. Read the same material beyond that edge.
+        var hit=column_data;
+        if refraction && distance_in_water<10.0 {
+            let next=lake_material(bent);
+            if next.y<0.0 { hit=next; }
+        }
+        floor_color=linear565(u32(hit.x))*(1.0-smoothstep(4.0,10.0,distance_in_water));
+    } else {
+        let next=bank_cell(bent);
+        var destination=bottom;
+        if refraction && next>=0 {destination=banks[next];}
+        floor_color=bank_color(destination.y);
+    }
     let through=exp(-distance_in_water*vec3<f32>(0.58,0.169,0.089))*(1.0-turbidity);
     // Extinction of the bed and light returned by the water have
     // different colours. Preserve clear windows over gravel and let a
@@ -328,7 +382,6 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let clear_shoal=select(vec3<f32>(0.018,0.33,0.31),vec3<f32>(0.024,0.39,0.34),real);
     let dark=mix(clear_shoal,vec3<f32>(0.002,0.023,0.071),body);
     let tint_weight=mix(0.41-0.23*body,0.87,turbidity);
-    let dye=select(input.color.rgb,vec3<f32>(0.026,0.17,0.24),distant);
     var blue=mix(dark,dye,tint_weight);
     if lake {
         // In long paths the clay and gravel lose contrast. Mineral
@@ -339,7 +392,7 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let glow=vec3<f32>(1.0,0.52,0.17)*bottom.w*bottom.w;
     let shelter_light=1.0-contact.z*vec3<f32>(0.65,0.56,0.43);
     let incident=daylight*(0.23+0.75*bottom.z)*shelter_light+glow;
-    let bed=bank_color(destination.y)*through;
+    let bed=floor_color*through;
     let water=(blue+bed*mix(0.52,0.34,body))*incident;
     // Reflected light arrives before transmission. Dividing its weight
     // by the final opacity keeps the bank and horizon visible at grazing
@@ -383,10 +436,18 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let lace=0.17*shear+0.11*bow+0.12*ripple+0.078*sin(wind*11.0+3.12*bow);
     let thread=1.0-smoothstep(0.015,0.12,abs(lace-0.064));
     let rushing=smoothstep(0.10,0.43,slope_length)*moving;
-    let air=0.94*impact+0.53*crest+0.68*rushing;
-    let dense=smoothstep(0.52,1.06,air+lace*detail*max(roughness,impact));
-    let film=fine*thread*smoothstep(0.1,0.84,air)*0.83;
-    let flecks=thread*front*smoothstep(0.09,0.58,0.56+0.26*ripple-0.27*shear);
+    // A steep facet, its breaking crest and a recent impulse can all
+    // describe the same patch of air. Adding them filled the entire
+    // sloping quad with white, even above a very thin veil of water.
+    let jet=max(crest*0.71,rushing*0.64);
+    let air=max(impact,jet);
+    let streak=sin(1.61*bow+0.83*shear+0.47*wind-1.13*t);
+    let pocket=0.5+0.5*streak;
+    let froth=air*(0.61+0.34*pocket+0.34*lace*detail);
+    let volume=smoothstep(0.0,0.17,min(depth,path))*0.92;
+    let dense=smoothstep(0.62,1.08,froth)*volume;
+    let film=fine*thread*smoothstep(0.1,0.84,air)*0.77*volume;
+    let flecks=thread*front*volume*smoothstep(0.09,0.58,0.56+0.26*ripple-0.27*shear);
     let foam=select(0.0,max(max(dense,film),0.94*flecks),foam_enabled);
     color=mix(color,vec3<f32>(0.77,0.93,0.95)*(daylight+glow),foam);
     if voxel && detail>0.0 {
@@ -430,5 +491,6 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     // The base tint already includes its own alpha. Remove just that
     // factor, then apply the true optical opacity once in this pass.
     let tint=select(1.0,clamp((153.0+60.0*turbidity+42.0*min(1.0,depth*0.12))/255.0,0.6,1.0),transparent);
-    return vec4<f32>(color,alpha*min(1.0,input.color.a/(ring*tint))*weight);
+    let coverage=select(min(1.0,input.color.a/(ring*tint)),1.0,lake);
+    return vec4<f32>(color,alpha*coverage*weight);
 }
