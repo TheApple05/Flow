@@ -20,3 +20,5 @@ Mirror Lake uses a different path. Each 4 × 4 group now stores the highest obst
 | --- | ---: | ---: | --- |
 | [Flow](flow.json) | 85 | 497,299 | `b8c5bfc0c72740fd1813b01c0f5c23d47ab27298ff99d550440ab1caec7e97c3` |
 | [Flow Visuals](visuals.json) | 24 | 168,194 | `e006c3a0dc9434073ce5643a69f087982d8853b202ff9851af3144815197bc73` |
+
+The [unmodified Windows launcher](install.json) compiled both the full client and dedicated server on 26.4.1 nightly `0632bb9`. The [two optimized libraries](libraries.json) have different binary hashes and share one installed source digest. The launcher reported no omitted mods or trial builds. These receipts show what was installed. Each live check verifies the library hashes before opening the world.
