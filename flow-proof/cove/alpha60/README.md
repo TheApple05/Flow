@@ -28,3 +28,79 @@ The [optimized SDK suite](tests.txt) passed 326 tests with zero failures and the
 | [Flow Visuals](visuals.json) | 151,472 | 23 | `f83f9a4aa0f91845006a60d9f018c6906ffb10efa80ca04e2a3f23a281ce0d23` |
 
 The [unmodified Horizon launcher 0.2.178](install.json) built the Windows x64 client in 71 seconds and the dedicated server in 78 seconds on the prepared stock toolchain. Each has only Flow. Both [native library hashes](libraries.json) match the files on disk. The common installed source is `202d3c77c6f2a1031a55f1516a80233127c185c9a19f85ac945c0e47dd809997`. These are unsigned native mods. Install on a disposable copy and use matching clients and server.
+
+## One wave from four heights
+
+| View | Alpha.59 | Alpha.60 |
+| --- | --- | --- |
+| From the surface | ![Broad glossy creases](../alpha59/plane-lip-smooth.png) | ![Crossing ripples and the turquoise crest](plane-lip-smooth.png) |
+| From above | ![Raised view before](../alpha59/plane-high-smooth.png) | ![Raised view after](plane-high-smooth.png) |
+| From below | ![Uniform underside](../alpha59/plane-under-smooth.png) | ![Ridges overhead](plane-under-smooth.png) |
+
+[Level with the surface](plane-level-smooth.png) · [Realistic above](plane-high-realistic.png) · [Realistic below](plane-under-realistic.png) · [Measurements](crossing.json)
+
+The first three columns of numbers below measure fine detail in **Smooth** at 1,024 × 576. The three versions held the same numbered water packet, 478, at step 480 with the same viewpoint, sun, settings and world. The last two held 13,949,564 and 13,947,192 units respectively. Small wave and entity differences remain. The two squid in the new underwater frame are outside both sampled squares.
+
+| 128 × 128 square, top left (x,y) | [Alpha.58](../alpha58/crossing.json) | [Alpha.59](../alpha59/crossing.json) | Alpha.60 |
+| --- | ---: | ---: | ---: |
+| Waterline (240,408) | 4.71 | 2.06 | 5.25 |
+| Waterline (480,395) | 7.63 | 5.64 | 7.84 |
+| Waterline (630,420) | 6.87 | 4.68 | 7.40 |
+| Raised (423,360) | 1.79 | 0.98 | 1.85 |
+| Raised (563,420) | 2.92 | 2.05 | 3.42 |
+| Submerged (330,14) | 0.26 | 0.25 | 0.99 |
+| Submerged (540,54) | 0.21 | 0.22 | 1.31 |
+
+For each square, take the mean of the three RGB channels on a 0–255 scale. Subtract the square’s mean. Multiply by a separable Hann window. From the unnormalised 2D Fourier transform, sum squared magnitudes between 24 inclusive and 52 exclusive cycles per square. Divide by the pixel count and by the sum of squared window weights, then take the square root. This measures RMS contrast at wavelengths of about 2.5 to 5.3 pixels. It cannot distinguish fine detail from noise on its own.
+
+The close view has more fine ripples and fewer broad dark outlines. Strong parallel silver streaks remain at lower right. A small violet dot is still visible in the lip shot. The underwater view shows moving folds above an indistinct distant bed. Across the same camera line, neither style flagged any of the 316 underwater columns or 88 inlet rows. The geometry control flagged 316 and 67. The largest four-pixel change in the raised view reached 30.67 in Smooth and 31.33 in Realistic. The three live underwater particle samples had zero violet pixels and 3, 0 and 1 grains.
+
+All twelve poses submitted the same packet. Closing the inlet, reopening and closing it again changed the outer quad count from 336 to zero, 336 and zero. The simulation resumed for 21 steps. The final save held 13,560,044 units at step 846, with no unexplained water.
+
+## Back to the original cameras
+
+| Scene | Alpha.54 | Alpha.60 |
+| --- | --- | --- |
+| Incoming waves | ![Before, from the shelter](../alpha54/crest-smooth.png) | ![Short ripples over the darker troughs](crest-smooth.png) |
+| Guest on shore | ![The old turquoise band under the hull](../alpha54/crest.png) | ![Timber meets a curved trough in the water](driver-crest.png) |
+
+In the first pair, compare the foreground, especially the light on the bed and the broken reflection to the right of the rock. The second pair uses the same shore viewpoint. The boat drifts, so its position, the size of the rider in frame and the water phase differ. The bright slab under the bow has gone in this view. The [Realistic view](crest-realistic.png) still has conspicuous parallel lines near the edge.
+
+### Returning to Smooth
+
+At 1,024 × 576 on High with seven chunks and a 24 FPS cap, [all 26 submissions](study.json) drew geometry. Each position held the same water packet across its style changes. Compare the first and last Smooth frames at each position. The [return image](crest-smooth-return.png) for each has `-return` after the style name. The last two columns show the mean absolute difference over all RGB samples on a 0–255 scale and the largest absolute change in any channel.
+
+| Camera | Packet | First and last draw count | Mean | Maximum |
+| --- | ---: | ---: | ---: | ---: |
+| [Curtain](curtain-smooth.png) | 184 | 2,306 | 0.8316 | 7 |
+| [Channel](channel-smooth.png) | 316 | 2,369 | 0.0698 | 2 |
+| [Breaking wave](crest-smooth.png) | 451 | 2,475 | 0.0004 | 1 |
+| [Estuary](estuary-smooth.png) | 583 | 2,171 | 0.0041 | 2 |
+| [Swimmer](window-smooth.png) | 712 | 2,269 | 1.7821 | 12 |
+
+The largest difference was under the surface, where 3,346 of 589,824 pixels changed by more than eight in any channel. The [channel without wet banks](channel-wetness-off.png) submitted 296 fewer quads. Each time the simulation resumed it advanced 28 steps. The final save held 13,944,170 units at step 743. Every recorded water balance closed.
+
+[Realistic waterfall](channel-realistic.png) · [Smooth estuary](estuary-smooth.png) · [Realistic estuary](estuary-realistic.png)
+
+### A guest watches the rower
+
+The [two-player test](driver.json) used the same [Cove](../world.json) on a dedicated server. [Before input](driver-before-stroke.png), a passing wave left the paddle at rest. The guest saw 12 hull cells and no blade entries. The [first stroke](driver-stroke.png) made one dip and the [second](driver-wake.png) made two in total. After release the angle held at 232 milliradians and the two dips faded. The [occupied boat](driver-rowing.png) travelled 6.533 blocks and turned 79.999 degrees with a half load. The [seat](driver-seat-above.png) remained dry.
+
+The starting 13,158,031 units plus the 62,720-unit wave give 13,220,751 units. That agrees with the server and the [stopped save](clock-footprint.json) at step 914. The save retained one rider and a paddle angle of 0.23184 radians.
+
+## Flood, restart and recover
+
+| After reboarding in alpha.59 | After reboarding in alpha.60 |
+| --- | --- |
+| ![Pale triangle under the left side of the bow](../alpha59/capsize-seated.png) | ![Small broken reflections below the bow](capsize-seated.png) |
+
+The isolated [two-client run](capsize.json) started with 13,157,944 units. The independent paddle test above had 87 more. Compare conservation within each run. The boats rise and drift between shots.
+
+1. A slow 212,992-unit wave left 3,072 units in the [hold](capsize-flooded.png). All 3,072 survived the dedicated server restart. Bailing returned the water. The [empty hull](capsize-afloat.png) rose from Y 60.030 to 62.672.
+2. After two successive moves under one eighth of a block, the fast wave delivered another 212,992 units. The third charge reached 106.2% of the capsize threshold and ejected the rider. Both clients reported [180° of roll](capsize-inverted.png) and blocked boarding.
+3. An empty-hand click at 1.463 blocks [righted the boat](capsize-after-attempt.png) without boarding it. At 1.994 blocks the next click seated one rider. The half-loaded boat stayed dry over [4.011 blocks and a 59.377° turn](capsize-rowing.png).
+4. The server at step 2,040 and the [save at step 2,055](rescue-footprint.json) both held 13,583,928 units. This accounts for both waves, including water that briefly occupied the boat.
+
+In the new view the pale triangle below the bow is gone. Several small facets still catch the light beneath the rider. This covers a settled start. It leaves the [drifting case](../alpha59/drift.json) open.
+
+[Upstream main at the boat test](https://github.com/horizon-rust/horizon/commit/545ce6e7c176ca549d9383160e2918f0310c685f) changed a mob benchmark. The [tested runtime](install.json) stayed fixed. These local functional checks establish neither a frame rate comparison nor a result on separate computers.
