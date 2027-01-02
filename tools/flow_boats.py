@@ -424,7 +424,10 @@ def click_hull(c, g, out, folder, name):
         at = motion(g, ("Pos", "Motion"))
         trial["approach"].append(at)
         x, y, z = at["Pos"]
-        if y >= 62.25 and abs(at["Motion"][1]) < 0.055:
+        vx, vy, vz = at["Motion"]
+        # A crest can leave an overturned boat almost level but still
+        # drifting sideways. Allow it to slow before the approach.
+        if y >= 62.25 and abs(vy) < 0.055 and math.hypot(vx, vz) < 0.05:
             break
         c.call("wait", 10)
     else:
