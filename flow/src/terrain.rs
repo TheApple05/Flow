@@ -717,8 +717,13 @@ impl SectionGeometry for Water {
         let sheet = material::Sheet::current();
         let track = Columns::bit(oy >> 4).is_some();
         let mut hints = Vec::new();
-        let tile = |cx: &mut dyn SectionGeometryContext, positions, color, light| {
-            let (id, uvs) = sheet.sample(color, positions, origin);
+        let tile = |cx: &mut dyn SectionGeometryContext, positions, color, light, wall| {
+            let (id, uvs, color) = if let Some((top, foot)) = wall {
+                sheet.wall(color, positions, origin, top, foot)
+            } else {
+                let (id, uv) = sheet.sample(color, positions, origin);
+                (id, uv, color)
+            };
             cx.add(
                 id,
                 SectionQuad {
@@ -817,7 +822,7 @@ impl SectionGeometry for Water {
                             let height = cap.iter().map(|v| v[1] - y as f32).sum::<f32>() * 0.25;
                             shade = film_tint(shade, height);
                         }
-                        if !tile(cx, cap, shade, light) {
+                        if !tile(cx, cap, shade, light, None) {
                             return;
                         }
                     }
@@ -833,14 +838,14 @@ impl SectionGeometry for Water {
                         } else {
                             tint_side
                         };
-                        if !tile(cx, side, shade, light) {
+                        if !tile(cx, side, shade, light, Some((top, depth == 1))) {
                             return;
                         }
                     }
                     if bottom != Boundary::Hidden {
                         let underside =
                             bottom.inset([base[3], base[2], base[1], base[0]], [0, -1, 0]);
-                        if !tile(cx, underside, tint_side, light) {
+                        if !tile(cx, underside, tint_side, light, None) {
                             return;
                         }
                     }

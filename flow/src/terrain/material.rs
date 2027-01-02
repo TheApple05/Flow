@@ -50,6 +50,39 @@ impl Sheet {
         }
     }
 
+    // The second half of the same atlas contains a side-on view. The
+    // light rim belongs only to the free surface. A deep column must
+    // never repeat that rim on every block or at a section boundary.
+    pub(super) fn wall(
+        self,
+        tint: u32,
+        positions: [[f32; 3]; 4],
+        origin: [i32; 3],
+        top: bool,
+        foot: bool,
+    ) -> (&'static str, [[f32; 2]; 4], u32) {
+        if !matches!(self, Self::Pack) {
+            let (id, uv) = self.sample(tint, positions, origin);
+            return (id, uv, tint);
+        }
+        let u = ((((tint >> 24) + 8) / 17) as f32 + 0.5) / 16.;
+        let head = if top { 8.5 } else { 13.5 };
+        let toe = if foot { 15.5 } else { 13.5 };
+        let uv = [head, toe, toe, head].map(|row| [u, row / 16.]);
+        // The atlas carries the absorption colour. Keep a contribution
+        // from the biome and let perpendicular facets catch different sky.
+        let exposure = if positions[0][0] == positions[3][0] {
+            219
+        } else {
+            255
+        };
+        let channel = |shift: u32| {
+            let hue = (tint >> shift) & 255;
+            ((hue + 3 * 255) * exposure / 1020) << shift
+        };
+        (ID, uv, channel(16) | channel(8) | channel(0))
+    }
+
     pub(super) fn sample(
         self,
         color: u32,
@@ -69,7 +102,7 @@ impl Sheet {
                     let x = origin[0] + x.round() as i32;
                     let z = origin[2] + z.round() as i32;
                     let s = field(x, z);
-                    [u, 0.5 + s * (a as f32 / 255.)]
+                    [u, (4.0 + 7.0 * s * (a as f32 / 255.)) / 16.]
                 });
                 (ID, uv)
             }
@@ -120,11 +153,29 @@ fn palette() -> Vec<u8> {
     data.extend([0x78, 0x01, 1]);
     data.extend(len.to_le_bytes());
     data.extend((!len).to_le_bytes());
+    // Texel centres 0..7 retain the original horizontal transmission
+    // range. Below them the air interface scatters white, longer paths
+    // lose red first, and the foot gets less light from the open sky.
+    let wall = [
+        [218, 255, 249, 255],
+        [95, 227, 222, 196],
+        [51, 208, 211, 179],
+        [31, 185, 197, 189],
+        [22, 162, 182, 214],
+        [18, 137, 164, 239],
+        [13, 113, 142, 247],
+        [9, 81, 110, 255],
+    ];
     for row in 0..16_u8 {
         data.push(0);
-        let light = 210 + 3 * row;
         for x in 0..16_u8 {
-            data.extend([light, light, light, x * 17]);
+            if row < 8 {
+                let light = 210 + row * 45 / 7;
+                data.extend([light, light, light, x * 17]);
+            } else {
+                let [r, g, b, a] = wall[usize::from(row - 8)];
+                data.extend([r, g, b, ((u16::from(x) * u16::from(a) + 7) / 15) as u8]);
+            }
         }
     }
     let (mut a, mut b) = (1u32, 0u32);
@@ -160,6 +211,30 @@ mod tests {
             last = coverage;
         }
     }
+    #[test]
+    fn only_the_top_of_a_column_has_a_lit_rim_and_thin_films_stay_clear() {
+        let png = palette();
+        let quad = [[1., 1., 0.], [1., 0., 0.], [1., 0., 1.], [1., 1., 1.]];
+        let pixels = |tint, surface, foot| {
+            let (id, uv, _) = Sheet::Pack.wall(tint, quad, [0; 3], surface, foot);
+            assert_eq!(id, ID);
+            uv.map(|[u, v]| {
+                let offset = 49 + 65 * (v * 16.) as usize + 4 * (u * 16.) as usize;
+                <[u8; 4]>::try_from(&png[offset..offset + 4]).unwrap()
+            })
+        };
+        let tint = super::super::tint(0x3f76e4, 4, true);
+        let head = pixels(tint, true, false);
+        let middle = pixels(tint, false, false);
+        let bottom = pixels(tint, false, true);
+        assert_eq!(head[1], middle[0]);
+        assert_eq!(middle[1], bottom[0]);
+        assert!(head[0][0] > middle[0][0] * 4);
+        assert!(bottom[1][1] < middle[0][1]);
+        let film = pixels(super::super::film_tint(tint, 0.11), true, true);
+        assert!(film.iter().all(|p| p[3] < head[0][3] / 2));
+    }
+
     #[test]
     fn opposite_sections_share_uvs_and_a_missing_sprite_keeps_water_visible() {
         for x in [-29999984, -16, 0, 16, 29999984] {

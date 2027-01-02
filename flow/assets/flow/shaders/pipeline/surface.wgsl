@@ -51,13 +51,28 @@ fn pipeline_fragment(input: PipelineInput) -> vec4<f32> {
             let flow=sqrt(clamp(input.color.a,0.0,1.0));
             let edge=0.18*seam+0.31*braid+0.08*ribbon;
             let tongue=smoothstep(-0.52,0.34,edge+0.92*flow-0.40);
-            let torn=max(0.0,thread+0.22*broken+0.11*seam);
-            let churn=select(0.0,smoothstep(0.18,0.85,torn),(bits&2u)!=0u);
-            let clean=mix(vec3<f32>(0.012,0.086,0.099),vec3<f32>(0.048,0.40,0.38),veil);
-            let milk=mix(vec3<f32>(0.38,0.72,0.74),vec3<f32>(0.98,0.99,0.94),froth);
-            let pale=mix(clean,milk,churn*(0.48+0.44*flow));
-            let cover=(0.19+0.64*tongue+0.14*glint)*(0.72+0.28*flow);
-            return vec4<f32>((pale+0.68*glint)*sky,cover);
+            // At the lip a continuous sheet turns the sky towards the
+            // viewer. Ridges farther down split and entrain air. Travel
+            // time and drop are continuous through stacked cells.
+            let lip=1.0-smoothstep(0.0,0.39,drop);
+            let trail=smoothstep(0.08,1.67,drop+0.14*seam);
+            let rib=0.48*shoulder+0.37*braid+0.15*detail*ribbon;
+            let along=vec3<f32>(abs(up.z),0.0,abs(up.x));
+            let eye=normalize(frame.eye-input.position);
+            let facing=select(-up,up,dot(eye,up)>0.0);
+            let roll=vec3<f32>(0.0,1.31*lip+0.24*rib,0.0);
+            let normal=normalize(facing+along*(0.53*rib+0.15*seam)+roll);
+            let ray=reflect(-eye,normal);
+            let highlight=smoothstep(0.03,0.5,ray.y)*(1.0-smoothstep(0.48,0.99,ray.y));
+            let torn=thread+0.18*trail+0.105*seam+0.064*detail*spray;
+            let churn=select(0.0,smoothstep(0.28,0.82,torn)*(0.21+0.79*trail),(bits&2u)!=0u);
+            let clean=mix(vec3<f32>(0.005,0.057,0.098),vec3<f32>(0.063,0.55,0.47),veil);
+            let shine=(0.21+0.59*highlight)*vec3<f32>(0.73,0.93,1.0);
+            let fold=mix(clean,shine,0.28*lip+0.61*highlight);
+            let milk=mix(vec3<f32>(0.38,0.75,0.78),vec3<f32>(0.98,0.99,0.94),froth);
+            let pale=mix(fold,milk,churn*(0.48+0.52*flow));
+            let cover=(0.11+0.73*tongue+0.13*highlight)*(0.65+0.35*flow);
+            return vec4<f32>((pale+0.69*glint)*sky,cover);
         }
         return vec4<f32>((pearl+glint)*sky,alpha);
     }

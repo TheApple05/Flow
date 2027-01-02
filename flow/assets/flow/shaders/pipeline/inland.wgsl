@@ -11,26 +11,39 @@ fn bank_color(t:f32) -> vec3<f32> {
     let rgb=vec3<f32>(vec3<u32>(n>>16u,(n>>8u)&255u,n&255u))/255.0;
     return rgb*rgb;
 }
-// A wetting surface rises at the wall, tipping its normal toward the
-// pool. Check only the two nearest faces of this block. An internal seam
-// between two open water columns cannot bend the reflection.
-fn rim_slope(p:vec3<f32>, detail:f32) -> vec2<f32> {
+// Two nearby columns are enough for the meniscus, the strip of shade
+// under a bank and the thin end of a descending surface. All three
+// disappear before the middle of the cell. No texture moves in a pond.
+fn bank_contact(p:vec3<f32>, level:f32, detail:f32) -> vec4<f32> {
     let f=fract(p.xz);
     let d=min(f,1.0-f);
     let ds=select(vec2<f32>(-1.0),vec2<f32>(1.0),f>vec2<f32>(0.5));
     var slope=vec2<f32>(0.0);
+    var shade=0.0;
+    var thin=0.0;
     for(var k=0;k<2;k++) {
-        if d[k]>=0.115 {continue;}
+        if d[k]>=0.48 {continue;}
         var next=floor(p.xz)+0.5;
         next[k]+=ds[k];
         let idx=bank_cell(next);
-        if idx<0 || banks[idx+1].z>0.0 {continue;}
+        if idx<0 {continue;}
         let wall=banks[idx].x;
-        let contact=smoothstep(-0.055,0.06,wall-p.y);
-        let lip=1.0-d[k]*(1.0/0.115);
-        slope[k]=-ds[k]*0.58*lip*lip*contact;
+        let water=banks[idx+1].z;
+        let lip=1.0-smoothstep(0.0,0.125,d[k]);
+        if water>0.0 {
+            // Check still levels. Motion of the camera or the crest cannot
+            // turn a shared edge between two level cells into a white line.
+            let step_down=smoothstep(0.37,1.27,level-wall-water);
+            thin=max(thin,step_down*lip);
+        } else {
+            let rise=wall-p.y;
+            let contact=smoothstep(-0.055,0.06,rise);
+            slope[k]=-ds[k]*0.65*lip*lip*contact;
+            let cover=contact*(0.52+0.48*smoothstep(0.0,1.5,rise));
+            shade=max(shade,cover*(1.0-smoothstep(0.0,0.48,d[k])));
+        }
     }
-    return slope*detail;
+    return vec4<f32>(slope,shade,thin)*detail;
 }
 fn river_mirror(pos:vec3<f32>, ray:vec3<f32>, daylight:vec3<f32>, sky:vec3<f32>) -> vec3<f32> {
     // Visit each crossed column, including one-block walls and banks
@@ -139,8 +152,10 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
         let fold=0.86*micro+0.76*train+0.68*up.xz*bow;
         slope+=fold*(select(0.131,0.187,real)+0.034*open+0.04*thunder)*moving*detail;
     }
-    if !voxel && detail>0.04 && up.y>0.68 {
-        slope+=rim_slope(position,detail);
+    var contact=vec4<f32>(0.0);
+    if detail>0.04 && up.y>0.68 && water_side>=0.0 {
+        contact=bank_contact(position,bottom.x+depth,detail);
+        if !voxel {slope+=contact.xy;}
     }
     let normal=normalize(up+vec3<f32>(slope.x,0.0,slope.y));
     let cosine=clamp(abs(dot(normal,eye)),0.0,1.0);
@@ -172,10 +187,19 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let next=bank_cell(position.xz+refracted.xz*min(distance_in_water,8.0));
     let destination=banks[select(home,next,refraction && next>=0)];
     let through=exp(-distance_in_water*vec3<f32>(0.58,0.169,0.089))*(1.0-turbidity);
-    let dark=mix(vec3<f32>(0.025,0.32,0.29),vec3<f32>(0.002,0.029,0.096),smoothstep(2.0,15.0,distance_in_water));
-    let blue=mix(dark,input.color.rgb,0.39+0.48*turbidity);
+    // Extinction of the bed and light returned by the water have
+    // different colours. Preserve clear windows over gravel and let a
+    // deep column lose green gradually, before the sky reflects in it.
+    let body=smoothstep(0.54,select(9.6,7.4,real),distance_in_water);
+    let clear_shoal=select(vec3<f32>(0.018,0.33,0.31),vec3<f32>(0.024,0.39,0.34),real);
+    let dark=mix(clear_shoal,vec3<f32>(0.002,0.023,0.071),body);
+    let tint_weight=mix(0.41-0.23*body,0.87,turbidity);
+    let blue=mix(dark,input.color.rgb,tint_weight);
     let glow=vec3<f32>(1.0,0.52,0.17)*bottom.w*bottom.w;
-    let water=(blue+bank_color(destination.y)*through*0.42)*(daylight*(0.23+0.75*bottom.z)+glow);
+    let shelter_light=1.0-contact.z*vec3<f32>(0.65,0.56,0.43);
+    let incident=daylight*(0.23+0.75*bottom.z)*shelter_light+glow;
+    let bed=bank_color(destination.y)*through;
+    let water=(blue+bed*mix(0.52,0.34,body))*incident;
     // Reflected light arrives before transmission. Dividing its weight
     // by the final opacity keeps the bank and horizon visible at grazing
     // angles even when the bed remains visible looking down.
@@ -189,7 +213,8 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let ridge=exp(-14.0*abs(reflected.y-0.105))*smoothstep(-0.1,0.06,reflected.y)*fine*shape;
     let facing=select(1.0,mix(0.20,1.0,smoothstep(-0.06,0.16,dot(eye,normal))),rolling);
     let thin=smoothstep(0.01,0.51,min(path,depth));
-    let haze=clamp(0.066+0.14*thin+0.85*scattered+0.09*thunder+0.13*shape*(1.0-exposure),0.0,1.0);
+    let haze=clamp(0.052+0.11*thin+0.92*scattered+0.09*thunder
+                   +0.13*shape*(1.0-exposure)+0.18*contact.z,0.0,1.0);
     let glint=clamp(0.35*glare,0.0,1.0);
     let fringe=front*(0.17+0.58*smoothstep(0.32,0.82,0.65*bow+0.49*shear));
     // A low ray across open water catches the next facet, especially
@@ -203,7 +228,9 @@ fn pipeline_fragment(input:PipelineInput) -> vec4<f32> {
     let flash=vec3<f32>(1.0,0.83,0.54)*1.7*glare*glare*shape;
     let clear=mix(water*split+blue_light,vec3<f32>(0.008,0.043,0.079)*daylight,
                   0.46*shape*(1.0-exposure)*(1.0-turbidity));
-    var color=mix(clear,mirror+flash,silver/opacity);
+    let edge_light=contact.w*(0.18+0.82*shape)*(1.0-turbidity);
+    let lip_light=vec3<f32>(0.047,0.42,0.35)*edge_light*incident;
+    var color=mix(clear+lip_light,mirror+flash,silver/opacity);
     // A sloping surface can pass through eye height without crossing
     // the camera. Its geometric plane determines which side we see.
     if water_side<0.0 {

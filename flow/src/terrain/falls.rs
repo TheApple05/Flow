@@ -75,7 +75,7 @@ impl Index {
                                 p,
                                 sides: cell.sides,
                                 light: cell.light,
-                                height: 1.,
+                                cap: [1.; 4],
                                 units: 0,
                             });
                         }
@@ -91,7 +91,7 @@ struct Sample {
     p: Pos,
     sides: u8,
     light: [u8; 2],
-    height: f64,
+    cap: [f32; 4],
     units: u8,
 }
 
@@ -108,8 +108,65 @@ pub(crate) struct Falls {
     pub(crate) faces: Vec<PipelineQuad>,
     pub(crate) submitted: usize,
     pub(crate) nearby: usize,
+    pub(crate) validated: [usize; 3],
     pub(crate) pours: usize,
     recent: std::collections::BTreeMap<Pos, (i64, Spill)>,
+}
+
+// A falling face meets exactly the same two upper corners as the
+// terrain. Use current, loaded neighbours, including one across a
+// section boundary. A full column cannot be pulled down by a thin one.
+fn spill_cap(
+    host: &dyn ClientHost,
+    level: LevelRef,
+    keys: super::Keys,
+    p: Pos,
+    sides: u8,
+) -> Option<[f32; 4]> {
+    let height = |q: Pos| {
+        let [x, y, z] = q;
+        if keys.wet(level.block_state(host, [x, y + 1, z])?.block()) {
+            return Some(1.);
+        }
+        let f = level.fluid_state(host, q)?;
+        if f.falling {
+            Some(1.)
+        } else {
+            (f.amount > 0).then_some(f64::from(f.amount.min(8)) / 9.)
+        }
+    };
+    let own = height(p)?;
+    if own >= 1. {
+        return Some([1.; 4]);
+    }
+    let [x, y, z] = p;
+    let mut cap = [own as f32; 4];
+    for (k, [dx, dz]) in [[-1, -1], [-1, 1], [1, 1], [1, -1]].into_iter().enumerate() {
+        if sides & ((1 << k) | (1 << ((k + 3) % 4))) == 0 {
+            continue;
+        }
+        let mut edge = super::WaterCorner::default();
+        edge.water(own);
+        for [i, j] in [[dx, 0], [0, dz], [dx, dz]] {
+            let q = [x + i, y, z + j];
+            let Some(b) = level.block_state(host, q).map(|s| s.block()) else {
+                continue;
+            };
+            if keys.wet(b) {
+                if let Some(h) = height(q) {
+                    edge.water(h);
+                }
+            } else if keys.air.contains(&b)
+                && let Some(under) = level.block_state(host, [x + i, y - 1, z + j])
+                && !keys.wet(under.block())
+                && !keys.air.contains(&under.block())
+            {
+                edge.dry_bed();
+            }
+        }
+        cap[k] = edge.level() as f32;
+    }
+    Some(cap)
 }
 
 fn face(cell: &Sample, head: f64, side: usize, flags: u8) -> PipelineQuad {
@@ -118,7 +175,9 @@ fn face(cell: &Sample, head: f64, side: usize, flags: u8) -> PipelineQuad {
     // horizontal phase continuous at the 256-block fold and between sides.
     let a = [[0, 0], [0, 1], [1, 1], [1, 0]];
     let [[u, v], [r, s]] = [a[side], a[(side + 1) % 4]];
-    let corners = [[u, 1, v], [u, 0, v], [r, 0, s], [r, 1, s]];
+    let h = f64::from(cell.cap[side]);
+    let end = f64::from(cell.cap[(side + 1) % 4]);
+    let corners = [(u, h, v), (u, 0., v), (r, 0., s), (r, end, s)];
     let base = (x + z).rem_euclid(256) as f32;
     // Full-height stock falling water uses the first band. The second
     // band carries partial finite cells and measured discharge in alpha.
@@ -128,13 +187,12 @@ fn face(cell: &Sample, head: f64, side: usize, flags: u8) -> PipelineQuad {
     } else {
         u32::from(cell.units) * 255 / 8
     };
-    let dy = |b| f64::from(b) * cell.height;
     PipelineQuad::new(
-        corners.map(|[a, b, c]| [f64::from(x + a), f64::from(y) + dy(b), f64::from(z + c)]),
-        corners.map(|[a, b, c]| {
+        corners.map(|(a, b, c)| [f64::from(x + a), f64::from(y) + b, f64::from(z + c)]),
+        corners.map(|(a, b, c)| {
             [
                 base + (a + c) as f32 - band,
-                (head - f64::from(y) - dy(b)) as f32 + 512. * f32::from(flags),
+                (head - f64::from(y) - b) as f32 + 512. * f32::from(flags),
             ]
         }),
         (opacity << 24) | 0xffffff,
@@ -170,6 +228,7 @@ impl Falls {
         foam: bool,
     ) {
         self.nearby = 0;
+        self.validated = [0; 3];
         self.pours = 0;
         self.expire(now);
         self.cells.clear();
@@ -193,7 +252,7 @@ impl Falls {
                     p: s.p,
                     sides: s.sides,
                     light: [0, 0],
-                    height: 1.,
+                    cap: [1.; 4],
                     units: s.units,
                 });
             }
@@ -209,6 +268,7 @@ impl Falls {
         }
         // A delayed mesh job or an edit can leave an obsolete hint. Never
         // turn a source, a standing pool or a closed face into a waterfall.
+        let [mut wet, mut matched, mut open] = [0usize; 3];
         self.cells.retain_mut(|s| {
             let Some(state) = level.block_state(host, s.p) else {
                 return false;
@@ -216,42 +276,40 @@ impl Falls {
             if state.block() != keys.water {
                 return false;
             }
-            let [x, y, z] = s.p;
+            wet += 1;
             let falling = super::falling(state, || {
                 level.fluid_state(host, s.p).is_some_and(|w| w.falling)
             });
             if falling != (s.units == 0) {
                 return false;
             }
-            if s.units != 0 {
-                let above = [x, y + 1, z];
-                let Some(block) = level.block(host, above) else {
-                    return false;
-                };
-                if !keys.wet(block) {
-                    let Some(fluid) = level.fluid_state(host, s.p) else {
-                        return false;
-                    };
-                    s.height = f64::from(fluid.amount.min(8)) / 9.;
-                    if s.height <= 0. {
-                        return false;
-                    }
-                }
-                s.light = [LightLayer::Sky, LightLayer::Block].map(|layer| {
-                    level.brightness(host, layer, s.p).unwrap_or(0).clamp(0, 15) as u8
-                });
-            }
+            matched += 1;
+            let [x, y, z] = s.p;
             for (k, [u, v]) in SIDES.into_iter().enumerate() {
                 if s.sides & (1 << k) != 0
                     && !level
-                        .block(host, [x + u, y, z + v])
-                        .is_some_and(|b| keys.air.contains(&b))
+                        .block_state(host, [x + u, y, z + v])
+                        .is_some_and(|b| keys.air.contains(&b.block()))
                 {
                     s.sides &= !(1 << k);
                 }
             }
-            s.sides != 0
+            if s.sides == 0 {
+                return false;
+            }
+            open += 1;
+            if s.units != 0 {
+                let Some(cap) = spill_cap(host, level, *keys, s.p, s.sides) else {
+                    return false;
+                };
+                s.cap = cap;
+                s.light = [LightLayer::Sky, LightLayer::Block].map(|layer| {
+                    level.brightness(host, layer, s.p).unwrap_or(0).clamp(0, 15) as u8
+                });
+            }
+            true
         });
+        self.validated = [wet, matched, open];
         self.build(style, sun, foam);
     }
 
@@ -264,7 +322,7 @@ impl Falls {
         for c in &self.cells {
             let [x, y, z] = c.p;
             if last != Some([x, y + 1, z]) {
-                head = f64::from(y) + c.height;
+                head = f64::from(y) + f64::from(c.cap.into_iter().fold(0., f32::max));
             }
             last = Some(c.p);
             let [sky, lamp] = c.light;
@@ -305,12 +363,12 @@ mod tests {
             p: top.p,
             sides: top.sides,
             units: top.units,
-            height: 0.25,
+            cap: [0.25; 4],
             light: [13, 1],
         };
         let lower = Sample {
             p: [-2, 8, 1],
-            height: 1.,
+            cap: [1.; 4],
             ..upper
         };
         falls.cells.extend([lower, upper]);
@@ -325,6 +383,35 @@ mod tests {
         assert_eq!(b.uv[1][1] - a.uv[0][1], 1.25);
         assert_eq!(a.color >> 24, 63);
         assert!(a.uv[0][0] < -600.);
+    }
+
+    #[test]
+    fn finite_spill_rides_the_two_sloping_edges_and_joins_the_face_below() {
+        let cell = Sample {
+            p: [15, 31, -1],
+            sides: 4,
+            cap: [1., 1., 0.375, 0.75],
+            units: 4,
+            light: [15, 0],
+        };
+        let low = Sample {
+            p: [15, 30, -1],
+            cap: [1.; 4],
+            ..cell
+        };
+        let mut falls = Falls::default();
+        falls.cells.extend([low, cell]);
+        falls.build(1, 0.25, true);
+        let [a, b] = falls.faces.as_slice() else {
+            unreachable!()
+        };
+        assert_eq!(a.corners[0], [16., 31.375, 0.]);
+        assert_eq!(a.corners[3], [16., 31.75, -1.]);
+        for (i, j) in [(1, 0), (2, 3)] {
+            assert_eq!(a.corners[i], b.corners[j]);
+            assert_eq!(a.uv[i], b.uv[j]);
+        }
+        assert_eq!(a.uv[0][1] - a.uv[3][1], 0.375);
     }
 
     #[test]

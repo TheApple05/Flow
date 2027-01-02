@@ -196,8 +196,9 @@ fn edit(client: &mut Client, host: &dyn ClientHost, cmd: &CommandInvocation) -> 
         [_, s] if s == "graph" => return crate::menu::server_status(),
         [_, s] if s == "terrain" => {
             let [inland, simple] = client.scene.submitted;
+            let [wet, matched, open] = client.scene.falls.validated;
             return format!(
-                "{} inland={inland} simple={simple} beads={} exits={} line={} falling={} fall_near={} fall_faces={} spill_faces={} surface_pipeline={}",
+                "{} inland={inland} simple={simple} beads={} exits={} line={} falling={} fall_near={} fall_faces={} spill_faces={} surface_pipeline={} fall_water={wet} fall_kind={matched} fall_open={open}",
                 crate::terrain::report(),
                 client.scene.lens.visible,
                 client.scene.lens.exits,
@@ -1290,6 +1291,8 @@ pub fn tick(host: &mut dyn ClientHost) {
         );
     } else if !options.enabled("optics") {
         scene.falls.faces.clear();
+        scene.falls.nearby = 0;
+        scene.falls.validated = [0; 3];
         scene.falls.pours = 0;
     }
     scene.drift();
