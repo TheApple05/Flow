@@ -32,3 +32,50 @@ The [optimized suite](tests.txt) passed 326 tests with one isolated profile skip
 | [Flow Visuals](visuals.json) | 150,776 | 23 | `fea83101d25ee838ea043d4e99526f8039c0b7d2e29a374e997dcadd99905666` |
 
 The [unmodified Horizon launcher 0.2.178](install.json) built the Windows x64 client in 73 seconds and the dedicated server in 83 seconds on the prepared stock toolchain. Each has only Flow. Both [native library hashes](libraries.json) match the files on disk. The common installed source is `943374538810086927510785304a47b73f04cc0e73c745dd66b242bf859285dd`. These are unsigned native mods. Install on a disposable copy and use matching clients and server.
+
+## Opening and closing the village sluice
+
+| Same near camera | First opening |
+| --- | --- |
+| [Alpha.58 · no falling faces](../alpha58/gates-sluice-1-near.png) | ![Before](../alpha58/gates-sluice-1-near.png) |
+| [Alpha.59 · two falling faces](gates-sluice-1-near.png) | ![Discharge on the sill](gates-sluice-1-near.png) |
+
+At the [first opening](gates.json), the near client saw 15 candidate cells and drew two exposed faces. The [far client](gates-sluice-1-far.png) saw 23 and drew one. These are independent views at different instants. The counts include only faces still exposed when that client rebuilt its mesh. Neither camera used a simple fallback. [Before opening](gates-sluice-0-near.png) and after closing a second time ([near](gates-sluice-4-near.png), [far](gates-sluice-4-far.png)) there were zero on both.
+
+**Visual gap.** The near player sees small white streams along the bottom of the sill. From above, most of the gate still looks like a flat wall. [When reopened](gates-sluice-3-near.png) only a small rim shows. This passes the transfer and expiry checks. It leaves the connection from the lip down to the gravel hard to read.
+
+**Gameplay.** Both players reported the same downstream readings of 165, 314, 783 and 879 eighths over two cycles with all 4,488 eighths accounted for. The separate tank retained 800. The boat travelled 7.8125 blocks downstream and turned 1.906°. The guest rejoined. The dedicated server restarted with the gate active, distant simulation advancing and zero shore balance error.
+
+## Five cameras at Cascade Cove
+
+![The estuary under the timber pier](estuary-smooth.png)
+
+[Wave from the strait](crest-smooth.png) · [Realistic](crest-realistic.png) · [Channel at the foot of the fall](channel-smooth.png) · [Underwater](window-smooth.png) · [Style replay](study.json)
+
+The stock client opened the public Cove world at 1,024 × 576, seven chunks and a 24 FPS cap. All 26 submissions drew geometry. Within each camera Smooth, Realistic, Voxel, the geometry control and the return to Smooth used one water packet. Each camera reported a zero return delta and zero water error. The final save held 13,903,544 units at step 745. This is a functional run. The frame cap cannot establish performance.
+
+| Estuary | First patch | Second | Third |
+| --- | ---: | ---: | ---: |
+| [Alpha.58 Smooth](../alpha58/estuary-smooth.png) | 13.3% | 15.2% | 21.8% |
+| [Alpha.59 Smooth](estuary-smooth.png) | 13.1% | 22.0% | 19.4% |
+| [Alpha.58 Realistic](../alpha58/estuary-realistic.png) | 13.7% | 13.8% | 20.0% |
+| [Alpha.59 Realistic](estuary-realistic.png) | 13.0% | 22.1% | 16.7% |
+
+Each number is the strongest ten-degree sector’s share of spatial power between 7 and 32 cycles in a 128 × 128 pixel square at (129,420), (272,410) or (135,387). Subtract the mean of RGB intensity and apply a separable Hann window before taking the Fourier transform. Opposing directions share a bin. The [geometry control](estuary-geometry.png) has only 0.23 to 0.37 levels of RMS contrast in this band against 4.96 to 6.33 for Smooth. The [return](estuary-smooth-return.png) gave the same figures. The camera positions match across versions but the water steps differ, 593 versus 586. The new creases change direction locally. The second patch still shows conspicuous stripes. There is no uniform reduction in repetition.
+
+## Across the waterline
+
+![From just above the water](plane-lip-smooth.png)
+
+[Looking up from below](plane-under-smooth.png) · [Raised camera in Smooth](plane-high-smooth.png) · [Raised camera in Realistic](plane-high-realistic.png) · [All four elevations](crossing.json)
+
+The crossing held packet 478, step 480, in the same twelve poses as [alpha.58](../alpha58/crossing.json). The water volumes differ by 1,393 out of about 13.95 million units. The run resumed for 21 steps and the final save at step 848 balanced. A wall shut off the 336 outer quads. Reopening brought back 336 and sealing again left zero.
+
+| Screen check | Smooth | Realistic | Geometry control |
+| --- | ---: | ---: | ---: |
+| Raised inlet rows flagged out of 88 | 0 | 0 | 67 |
+| Underwater columns flagged out of 316 | 0 | 0 | 316 |
+
+The [previous Realistic view](../alpha58/plane-high-realistic.png) flagged two rows. Peak four-pixel change dropped from 33 to 31.33 out of 255. This is close to the threshold. In the raised Smooth view, mean RGB on the left, right and middle samples is 91.9, 95.2 and 115.1. At the lip, the middle 80% of values in the upper sample span 52.33 levels. The pale side bands have stayed away. Some nearby creases have an oily outline and the underside looks very smooth. The restored underwater view drew three grains and no violet pixels. The test for violet pixels covers the underwater views. A separate small purple square is visible at the lower right of the lip view.
+
+Before the crossing, [upstream main](https://github.com/horizon-rust/horizon/commit/0002909688f70863bb8e4c397f78a834b4793f75) changed zombie villager cures. It did not change this water path. The stock runtime and installed libraries stayed fixed.
