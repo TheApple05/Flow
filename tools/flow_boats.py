@@ -246,13 +246,33 @@ def wave(c, gap):
         c.command("tick unfreeze")
 
 
-def prepare(c, g, out, flooding=True):
+def advance_to(c, out, target):
+    """Step a frozen dedicated world by solver time, independent of client launch time."""
+    before = status(c)
+    gap = target - before["step"]
+    require(0 <= gap <= 225, f"missed shore step {target} at {before['step']}")
+    if gap:
+        c.command(f"tick step {gap}")
+        c.call("wait", gap + 15)
+    now = status(c)
+    require(now["step"] == target, f"expected shore step {target}, got {now['step']}")
+    out.setdefault("setup", []).append({
+        k: now[k] for k in ("step", "stored", "feed", "in", "out", "error")
+    })
+    return now
+
+
+def prepare(c, g, out, flooding=True, *, align=False):
     watch(g)
+    if align:
+        advance_to(c, out, 200)
     c.command("gamemode creative @s")
     c.command("tp @s 0.5 65 13")
     c.call("wait-for", "loaded", "--timeout", 48)
     c.command("weather clear 12000")
     c.command("time set noon")
+    # The reference had 225 feed steps and 372 steps before launch.
+    cutoff = {"waves 0": 215, "tide false": 220, "dryfall": 225} if align else {}
     for action in (
         "waves 0",
         "tide false",
@@ -265,10 +285,17 @@ def prepare(c, g, out, flooding=True):
         "shoreeffect sinking false",
         "shoreeffect capsize false",
     ):
+        if action in cutoff:
+            advance_to(c, out, cutoff[action])
         c.command("flow " + action)
         c.call("wait", 3)
-    c.call("wait", 110)
-    out["start"] = status(c)
+    if align:
+        out["start"] = advance_to(c, out, 372)
+        require(out["start"]["feed"] == 199125, "wrong waterfall dose")
+        c.command("tick unfreeze")
+    else:
+        c.call("wait", 110)
+        out["start"] = status(c)
 
 
 def chest(c):
@@ -280,7 +307,7 @@ def chest(c):
 
 def driver_crest(c, g, out, folder):
     """Reproduce the seated failure independently of where a capsize ends."""
-    prepare(c, g, out, flooding=False)
+    prepare(c, g, out, flooding=False, align=True)
     c.command("summon minecraft:oak_chest_boat 1.63306 62.85 11.62678")
     c.call("wait", 6)
     chest(c)
@@ -288,9 +315,12 @@ def driver_crest(c, g, out, folder):
     c.call("wait", 46)
     out["before"] = hull(g)
     trace = out["contact"] = [contact(c, g)]
+    # Preserve the original absolute height gate, but record the actual
+    # wave response even if the loaded boat starts lower than the control.
+    out["height_in_range"] = 62.38 < trace[0]["pos"][1] < 62.8
     require(
         out["before"]["riders"] == 1 and out["before"]["water"] == 0
-        and out["before"]["cargo"] == 50 and 62.38 < trace[0]["pos"][1] < 62.8,
+        and out["before"]["cargo"] == 50,
         "failed to establish the dry, occupied berth",
     )
     out["gauge_before"] = feedback(g, "sample 1 63 11", "Flow gauge")
@@ -323,6 +353,7 @@ def driver_crest(c, g, out, folder):
     row(c, g, out, folder)
     out["final"] = status(g)
     require(out["final"]["stored"] == out["balance"]["stored"], "rowing changed storage")
+    require(out["height_in_range"], "driver started outside the reference height range")
 
 
 def load(c, g, out, folder):

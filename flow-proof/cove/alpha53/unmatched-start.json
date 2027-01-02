@@ -1,0 +1,142 @@
+{
+  "horizon": "0632bb989214233e82dcd837950a521c15d97d02",
+  "mod_source": "3b905a86c36f29a4621db9d4af4f4c49a4ee610c78a7b215d7a46e87429ca7dd",
+  "ok": false,
+  "world_sha256": "823b1f4b1ef1d5f8a90d4d09480cfb1bcedaf720e39be144a4bfc0600748a196",
+  "start": {
+    "step": 357,
+    "stored": 13348869,
+    "start": 13070336,
+    "feed": 187620,
+    "in": 2037854,
+    "out": 1946941,
+    "rain": 0,
+    "evap": 0,
+    "edits": 0,
+    "error": 0,
+    "air": 10,
+    "splashes": 8395,
+    "joined": 9445,
+    "impacts": 1060,
+    "cells": 830,
+    "crest_mm": 740,
+    "writes": 12010,
+    "bytes": 2731248,
+    "pushes": 18,
+    "ocean": 0,
+    "waves": 0,
+    "dirty": 0,
+    "held": 0,
+    "body_ml": 252720,
+    "shelves": 0,
+    "perched": 0,
+    "remote_steps": 0,
+    "mapped": 1,
+    "ridge_bytes": 0,
+    "ridge_updates": 0,
+    "coating": 9,
+    "strides": 0,
+    "strokes": 0,
+    "drips": 0,
+    "prints": 0,
+    "breaking": 1,
+    "breaking_units": 6,
+    "plants": 57,
+    "surveyed": 1280,
+    "fish_wakes": 0,
+    "turns": 0,
+    "impact_x_cm": 1995,
+    "impact_y_cm": 29,
+    "impact_z_cm": 846
+  },
+  "before": {
+    "riders": 1,
+    "cargo": 50,
+    "water": 0,
+    "pitch": -3,
+    "roll": 0,
+    "slip": 0,
+    "inverted": false,
+    "recovery": false,
+    "draft_mm": 255,
+    "modes": 1,
+    "wet": 4,
+    "beam_mm": 2,
+    "heel_permille": 38,
+    "age": 1
+  },
+  "contact": [
+    {
+      "pos": [
+        0.5408886677162984,
+        62.298579085524324,
+        11.591117657005652
+      ],
+      "bounds": [
+        -1,
+        62,
+        10,
+        1,
+        63,
+        12
+      ],
+      "water": [
+        [
+          -1,
+          62,
+          10,
+          6
+        ],
+        [
+          -1,
+          62,
+          11,
+          6
+        ],
+        [
+          -1,
+          62,
+          12,
+          6
+        ],
+        [
+          0,
+          62,
+          10,
+          6
+        ],
+        [
+          0,
+          62,
+          11,
+          6
+        ],
+        [
+          0,
+          62,
+          12,
+          6
+        ],
+        [
+          1,
+          62,
+          10,
+          6
+        ],
+        [
+          1,
+          62,
+          11,
+          6
+        ],
+        [
+          1,
+          62,
+          12,
+          6
+        ]
+      ],
+      "rail_clearance": 0.19441241885765947
+    }
+  ]
+}
